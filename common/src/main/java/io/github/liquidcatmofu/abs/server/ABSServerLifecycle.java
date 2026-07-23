@@ -11,7 +11,10 @@ import net.minecraft.world.level.storage.LevelResource;
 
 public class ABSServerLifecycle {
     public static void register() {
-        PlayerEvent.PLAYER_QUIT.register(WebRpcService::playerDisconnected);
+        PlayerEvent.PLAYER_QUIT.register(player -> {
+            AudioTransferService.playerDisconnected(player.getUUID());
+            WebRpcService.playerDisconnected(player);
+        });
 
         LifecycleEvent.SERVER_STARTING.register(server -> {
             var worldRoot = server.getWorldPath(LevelResource.ROOT);

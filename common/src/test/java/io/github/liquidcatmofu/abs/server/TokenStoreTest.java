@@ -73,6 +73,18 @@ class TokenStoreTest {
     }
 
     @Test
+    void disconnectRevokesOnlyThePlayersOutstandingTokens() {
+        UUID playerToken = TokenStore.generate(Path.of("player.ogg"), PLAYER, 1_000L);
+        UUID otherToken = TokenStore.generate(Path.of("other.ogg"), OTHER_PLAYER, 1_000L);
+
+        TokenStore.discardAll(PLAYER);
+
+        assertEquals(Optional.empty(), TokenStore.consume(playerToken, PLAYER, 1_001L));
+        assertEquals(Optional.of(Path.of("other.ogg")),
+                TokenStore.consume(otherToken, OTHER_PLAYER, 1_001L));
+    }
+
+    @Test
     void concurrentConsumersCannotBothClaimToken() throws Exception {
         UUID token = TokenStore.generate(Path.of("audio.ogg"), PLAYER, 1_000L);
         CountDownLatch start = new CountDownLatch(1);

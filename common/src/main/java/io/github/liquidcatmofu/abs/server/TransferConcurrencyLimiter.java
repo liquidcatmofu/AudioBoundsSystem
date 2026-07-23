@@ -33,6 +33,11 @@ final class TransferConcurrencyLimiter {
         else byPlayer.put(playerUuid, count - 1);
     }
 
+    synchronized void releaseAll(UUID playerUuid) {
+        Integer count = byPlayer.remove(playerUuid);
+        if (count != null) active -= count;
+    }
+
     synchronized void clear() {
         active = 0;
         byPlayer.clear();

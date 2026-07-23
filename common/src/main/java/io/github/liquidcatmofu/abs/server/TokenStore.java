@@ -48,6 +48,11 @@ public final class TokenStore {
         if (entry != null && playerUuid.equals(entry.playerUuid())) store.remove(token, entry);
     }
 
+    static void discardAll(UUID playerUuid) {
+        if (playerUuid == null) return;
+        store.entrySet().removeIf(entry -> playerUuid.equals(entry.getValue().playerUuid()));
+    }
+
     private static void purgeExpired(long nowMs) {
         store.entrySet().removeIf(e -> nowMs > e.getValue().expiryMs());
     }

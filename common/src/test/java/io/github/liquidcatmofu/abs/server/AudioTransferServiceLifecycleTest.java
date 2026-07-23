@@ -41,4 +41,18 @@ class AudioTransferServiceLifecycleTest {
 
         assertTrue(TokenStore.consume(token, player).isEmpty());
     }
+
+    @Test
+    void disconnectingPlayerRevokesOnlyTheirOutstandingTokens() {
+        AudioTransferService.start();
+        UUID disconnected = UUID.randomUUID();
+        UUID connected = UUID.randomUUID();
+        UUID disconnectedToken = AudioTransferService.generateToken(Path.of("left.ogg"), disconnected);
+        UUID connectedToken = AudioTransferService.generateToken(Path.of("stayed.ogg"), connected);
+
+        AudioTransferService.playerDisconnected(disconnected);
+
+        assertTrue(TokenStore.consume(disconnectedToken, disconnected).isEmpty());
+        assertTrue(TokenStore.consume(connectedToken, connected).isPresent());
+    }
 }

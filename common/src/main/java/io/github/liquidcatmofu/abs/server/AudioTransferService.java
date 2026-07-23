@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -32,6 +33,7 @@ public final class AudioTransferService {
 
     private static final TransferConcurrencyLimiter transferLimiter =
             new TransferConcurrencyLimiter(MAX_ACTIVE_TRANSFERS, MAX_TRANSFERS_PER_PLAYER);
+    private static final ConcurrentHashMap<UUID, UUID> activeTransfers = new ConcurrentHashMap<>();
     private static volatile ScheduledExecutorService executor;
 
     private AudioTransferService() {}
@@ -49,6 +51,8 @@ public final class AudioTransferService {
         ScheduledExecutorService running = executor;
         executor = null;
         TokenStore.clear();
+        activeTransfers.clear();
+        transferLimiter.clear();
         if (running == null) return;
         running.shutdownNow();
         try {
@@ -56,7 +60,6 @@ public final class AudioTransferService {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        transferLimiter.clear();
     }
 
     public static boolean isRunning() {
@@ -71,6 +74,13 @@ public final class AudioTransferService {
         TokenStore.discard(token, playerUuid);
     }
 
+    public static void playerDisconnected(UUID playerUuid) {
+        if (playerUuid == null) return;
+        TokenStore.discardAll(playerUuid);
+        activeTransfers.entrySet().removeIf(entry -> playerUuid.equals(entry.getValue()));
+        transferLimiter.releaseAll(playerUuid);
+    }
+
     public static void request(ServerPlayer player, UUID token) {
         ScheduledExecutorService running = executor;
         if (running == null) {
@@ -81,31 +91,39 @@ public final class AudioTransferService {
             sendError(player, token, "Audio transfer service is busy", true);
             return;
         }
+        UUID playerUuid = player.getUUID();
+        if (activeTransfers.putIfAbsent(token, playerUuid) != null) {
+            transferLimiter.release(playerUuid);
+            sendError(player, token, "Audio transfer is already in progress", false);
+            return;
+        }
         try {
             running.execute(() -> {
-                Path path = TokenStore.consume(token, player.getUUID()).orElse(null);
+                if (!isActive(token, playerUuid)) return;
+                Path path = TokenStore.consume(token, playerUuid).orElse(null);
                 if (path == null) {
                     sendError(player, token, "Audio request expired or was already used", false);
-                    transferLimiter.release(player.getUUID());
+                    finishTransfer(token, playerUuid);
                     return;
                 }
                 try {
                     byte[] audio = readAudio(path);
-                    sendBatch(running, player, token, audio, 0);
+                    sendBatch(running, player, playerUuid, token, audio, 0);
                 } catch (Exception e) {
                     AudioBoundsSystem.LOGGER.warn("ABS: failed to transfer audio for {}", player.getGameProfile().getName(), e);
                     sendError(player, token, "Audio transfer failed", false);
-                    transferLimiter.release(player.getUUID());
+                    finishTransfer(token, playerUuid);
                 }
             });
         } catch (RejectedExecutionException e) {
-            transferLimiter.release(player.getUUID());
+            finishTransfer(token, playerUuid);
             sendError(player, token, "Audio transfer service is stopping", true);
         }
     }
 
-    private static void sendBatch(ScheduledExecutorService running, ServerPlayer player, UUID token,
-                                  byte[] audio, int startOffset) {
+    private static void sendBatch(ScheduledExecutorService running, ServerPlayer player, UUID playerUuid,
+                                  UUID token, byte[] audio, int startOffset) {
+        if (!isActive(token, playerUuid)) return;
         int offset = startOffset;
         try {
             for (int sent = 0; sent < CHUNKS_PER_BATCH && offset < audio.length; sent++) {
@@ -119,23 +137,33 @@ public final class AudioTransferService {
             }
 
             if (offset >= audio.length) {
-                transferLimiter.release(player.getUUID());
+                finishTransfer(token, playerUuid);
                 return;
             }
             int nextOffset = offset;
-            running.schedule(() -> sendBatch(running, player, token, audio, nextOffset),
+            running.schedule(() -> sendBatch(running, player, playerUuid, token, audio, nextOffset),
                     BATCH_DELAY_MILLIS, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             sendError(player, token, "Audio transfer interrupted", false);
-            transferLimiter.release(player.getUUID());
+            finishTransfer(token, playerUuid);
         } catch (RejectedExecutionException e) {
             sendError(player, token, "Audio transfer service is stopping", true);
-            transferLimiter.release(player.getUUID());
+            finishTransfer(token, playerUuid);
         } catch (Exception e) {
             AudioBoundsSystem.LOGGER.warn("ABS: failed to send audio chunks to {}", player.getGameProfile().getName(), e);
             sendError(player, token, "Audio transfer failed", false);
-            transferLimiter.release(player.getUUID());
+            finishTransfer(token, playerUuid);
+        }
+    }
+
+    private static boolean isActive(UUID token, UUID playerUuid) {
+        return playerUuid.equals(activeTransfers.get(token));
+    }
+
+    private static void finishTransfer(UUID token, UUID playerUuid) {
+        if (activeTransfers.remove(token, playerUuid)) {
+            transferLimiter.release(playerUuid);
         }
     }
 

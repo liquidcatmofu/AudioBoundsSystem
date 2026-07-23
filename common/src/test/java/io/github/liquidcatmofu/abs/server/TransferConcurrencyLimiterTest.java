@@ -44,4 +44,17 @@ class TransferConcurrencyLimiterTest {
 
         assertFalse(limiter.tryAcquire(UUID.randomUUID()));
     }
+
+    @Test
+    void disconnectReleasesAllCapacityHeldByThePlayer() {
+        TransferConcurrencyLimiter limiter = new TransferConcurrencyLimiter(2, 2);
+        UUID disconnected = UUID.randomUUID();
+
+        assertTrue(limiter.tryAcquire(disconnected));
+        assertTrue(limiter.tryAcquire(disconnected));
+        limiter.releaseAll(disconnected);
+
+        assertTrue(limiter.tryAcquire(UUID.randomUUID()));
+        assertTrue(limiter.tryAcquire(UUID.randomUUID()));
+    }
 }
