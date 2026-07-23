@@ -79,10 +79,16 @@ public final class FfmpegTranscoder {
     private static byte[] transcode(Path inputFile, Path outputOgg, Path ffmpegLog,
                                     String executable, String ext, long inputSize)
             throws IOException, InterruptedException {
-            ProcessBuilder pb = new ProcessBuilder(buildCommand(executable, inputFile, outputOgg));
-            pb.redirectErrorStream(true);
-            pb.redirectOutput(ffmpegLog.toFile());
-            Process proc = pb.start();
+        ProcessBuilder pb = new ProcessBuilder(buildCommand(executable, inputFile, outputOgg));
+        pb.redirectErrorStream(true);
+        pb.redirectOutput(ffmpegLog.toFile());
+        Process proc;
+        try {
+            proc = pb.start();
+        } catch (IOException e) {
+            throw new IOException("Unable to start FFmpeg executable '" + executable
+                    + "'. Check that the configured path exists and is executable.", e);
+        }
         int exit;
         try {
             exit = ExternalProcessRunner.await(proc, TRANSCODE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
@@ -90,12 +96,12 @@ public final class FfmpegTranscoder {
             throw new IOException("ffmpeg timed out after " + TRANSCODE_TIMEOUT_SECONDS + " seconds: "
                     + readDiagnostic(ffmpegLog), e);
         }
-            if (exit != 0) {
-                throw new IOException("ffmpeg failed (exit=" + exit + "): " + readDiagnostic(ffmpegLog));
-            }
-            AudioBoundsSystem.LOGGER.info("ABS: transcoded {} bytes ({}) -> {} bytes Ogg",
-                    inputSize, ext, Files.size(outputOgg));
-            return Files.readAllBytes(outputOgg);
+        if (exit != 0) {
+            throw new IOException("ffmpeg failed (exit=" + exit + "): " + readDiagnostic(ffmpegLog));
+        }
+        AudioBoundsSystem.LOGGER.info("ABS: transcoded {} bytes ({}) -> {} bytes Ogg",
+                inputSize, ext, Files.size(outputOgg));
+        return Files.readAllBytes(outputOgg);
     }
 
     static List<String> buildCommand(String executable, Path inputFile, Path outputOgg) {
