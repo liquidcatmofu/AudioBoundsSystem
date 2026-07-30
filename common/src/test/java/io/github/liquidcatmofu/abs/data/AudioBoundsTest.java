@@ -55,4 +55,35 @@ class AudioBoundsTest {
             assertEquals(0.0, curve.gain(1.01), EPSILON, curve.name());
         }
     }
+
+    @Test
+    void everyShapeReachesItsSilentBoundary() {
+        AudioBounds sphere = new AudioBounds(BoundsShape.SPHERE, 10, 1, 1, 1);
+        AudioBounds box = new AudioBounds(BoundsShape.BOX, 1, 20, 10, 8);
+        AudioBounds cylinder = new AudioBounds(BoundsShape.CYLINDER, 5, 1, 1, 8);
+        AudioBounds hemisphere = new AudioBounds(BoundsShape.HEMISPHERE, 10, 1, 1, 8);
+
+        assertEquals(1.0, sphere.normalizedDistance(10, 0, 0), EPSILON);
+        assertTrue(sphere.normalizedDistance(10.01, 0, 0) > 1.0);
+        assertEquals(1.0, box.normalizedDistance(0, 4, 0), EPSILON);
+        assertTrue(box.normalizedDistance(0, 4.01, 0) > 1.0);
+        assertEquals(1.0, cylinder.normalizedDistance(0, 4, 0), EPSILON);
+        assertTrue(cylinder.normalizedDistance(0, 4.01, 0) > 1.0);
+        assertEquals(1.0, hemisphere.normalizedDistance(0, 8, 0), EPSILON);
+        assertTrue(hemisphere.normalizedDistance(0, 8.01, 0) > 1.0);
+    }
+
+    @Test
+    void invalidDimensionsCannotProduceNonFinitePlaybackDistance() {
+        AudioBounds bounds = new AudioBounds(null,
+                Double.NaN, 0.0, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY);
+
+        assertEquals(BoundsShape.SPHERE, bounds.getShape());
+        assertEquals(AudioBounds.MIN_DIMENSION, bounds.getRadius(), EPSILON);
+        assertEquals(AudioBounds.MIN_DIMENSION, bounds.getWidth(), EPSILON);
+        assertEquals(AudioBounds.MIN_DIMENSION, bounds.getDepth(), EPSILON);
+        assertEquals(AudioBounds.MIN_DIMENSION, bounds.getHeight(), EPSILON);
+        assertTrue(Double.isFinite(bounds.normalizedDistance(0, 0, 0)));
+        assertTrue(bounds.normalizedDistance(1, 0, 0) > 1.0);
+    }
 }

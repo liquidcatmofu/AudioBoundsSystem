@@ -12,6 +12,8 @@ import net.minecraft.nbt.CompoundTag;
  */
 public final class AudioBounds {
     public static final AudioBounds DEFAULT = new AudioBounds(BoundsShape.SPHERE, 16, 16, 16, 16);
+    public static final double MIN_DIMENSION = 0.1D;
+    public static final double MAX_DIMENSION = 1024.0D;
 
     private static final String KEY_SHAPE  = "Shape";
     private static final String KEY_RADIUS = "Radius";
@@ -26,11 +28,11 @@ public final class AudioBounds {
     private final double height;
 
     public AudioBounds(BoundsShape shape, double radius, double width, double depth, double height) {
-        this.shape  = shape;
-        this.radius = radius;
-        this.width  = width;
-        this.depth  = depth;
-        this.height = height;
+        this.shape  = shape == null ? BoundsShape.SPHERE : shape;
+        this.radius = normalizeDimension(radius);
+        this.width  = normalizeDimension(width);
+        this.depth  = normalizeDimension(depth);
+        this.height = normalizeDimension(height);
     }
 
     public BoundsShape getShape()  { return shape;  }
@@ -73,5 +75,10 @@ public final class AudioBounds {
             tag.getDouble(KEY_DEPTH),
             tag.getDouble(KEY_HEIGHT)
         );
+    }
+
+    private static double normalizeDimension(double value) {
+        if (!Double.isFinite(value)) return MIN_DIMENSION;
+        return Math.max(MIN_DIMENSION, Math.min(MAX_DIMENSION, value));
     }
 }
