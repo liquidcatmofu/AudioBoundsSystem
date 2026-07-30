@@ -5,6 +5,7 @@ import io.github.liquidcatmofu.abs.tts.config.TTSConfig;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSSynthesisException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -22,6 +23,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 
 class VoiceVoxCompatibleProviderTest {
+    @TempDir
+    java.nio.file.Path tempDir;
+
     @AfterEach
     void restoreConfig() {
         TTSConfig.set(TTSConfig.DEFAULT);
@@ -124,6 +128,39 @@ class VoiceVoxCompatibleProviderTest {
                             () -> provider.synthesizeToOgg("test", "1", Map.of())));
 
             assertEquals(TTSSynthesisException.Kind.TIMEOUT, error.kind());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void classifiesAnInvalidFfmpegPathAsATranscodeFailure() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/audio_query", exchange -> {
+            byte[] body = "{}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/synthesis", exchange -> {
+            byte[] body = "RIFF-fake-wav".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String missingFfmpeg = tempDir.resolve("missing-ffmpeg").toString();
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            TTSConfig.set(new TTSConfig(missingFfmpeg,
+                    Map.of("test-provider", url), TTSConfig.DEFAULT.cacheMaxBytes()));
+
+            TTSSynthesisException error = assertThrows(TTSSynthesisException.class,
+                    () -> new VoiceVoxCompatibleProvider("test-provider", "Test", url)
+                            .synthesizeToOgg("test", "1", Map.of()));
+
+            assertEquals(TTSSynthesisException.Kind.TRANSCODE, error.kind());
+            assertTrue(error.getMessage().contains(missingFfmpeg));
         } finally {
             server.stop(0);
         }

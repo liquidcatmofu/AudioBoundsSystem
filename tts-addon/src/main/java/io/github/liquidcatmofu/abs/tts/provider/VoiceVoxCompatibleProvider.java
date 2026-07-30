@@ -205,7 +205,12 @@ public class VoiceVoxCompatibleProvider implements TTSProvider {
         }
 
         // 4. WAV → Ogg Vorbis
-        return FfmpegTranscoder.toOgg(wav, TTSConfig.get().ffmpegPath());
+        try {
+            return FfmpegTranscoder.toOgg(wav, TTSConfig.get().ffmpegPath());
+        } catch (IOException e) {
+            throw new TTSSynthesisException(TTSSynthesisException.Kind.TRANSCODE,
+                    "FFmpeg conversion failed: " + e.getMessage(), e);
+        }
     }
 
     private TTSSynthesisException providerHttpError(String endpoint, int status, HttpURLConnection connection) {

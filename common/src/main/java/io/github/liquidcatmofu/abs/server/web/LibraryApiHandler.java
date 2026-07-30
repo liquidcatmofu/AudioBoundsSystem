@@ -520,7 +520,7 @@ public class LibraryApiHandler implements HttpHandler {
         return false;
     }
 
-    private void sendSynthesisError(HttpExchange exchange, TTSSynthesisException error) throws IOException {
+    static void sendSynthesisError(HttpExchange exchange, TTSSynthesisException error) throws IOException {
         switch (error.kind()) {
             case UNAVAILABLE -> WebAuthHelper.sendError(exchange, 503, "TTS Provider に接続できません");
             case TIMEOUT -> WebAuthHelper.sendError(exchange, 504, "TTS Provider がタイムアウトしました");
@@ -528,6 +528,8 @@ public class LibraryApiHandler implements HttpHandler {
                     "TTS Provider がエラーを返しました (HTTP " + error.providerStatus() + ")");
             case INVALID_RESPONSE -> WebAuthHelper.sendError(exchange, 502,
                     "TTS Provider の応答を解析できませんでした");
+            case TRANSCODE -> WebAuthHelper.sendError(exchange, 502,
+                    "FFmpegで音声を変換できませんでした。abs-tts.toml の ffmpeg.path を確認してください");
         }
     }
 

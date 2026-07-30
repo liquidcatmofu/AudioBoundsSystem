@@ -2,7 +2,7 @@ package io.github.liquidcatmofu.abs.ttsbridge;
 
 /** Provider failures which Core may safely map to user-facing status and diagnostics. */
 public final class TTSSynthesisException extends Exception {
-    public enum Kind { UNAVAILABLE, TIMEOUT, HTTP_ERROR, INVALID_RESPONSE }
+    public enum Kind { UNAVAILABLE, TIMEOUT, HTTP_ERROR, INVALID_RESPONSE, TRANSCODE }
 
     private final Kind kind;
     private final int providerStatus;
