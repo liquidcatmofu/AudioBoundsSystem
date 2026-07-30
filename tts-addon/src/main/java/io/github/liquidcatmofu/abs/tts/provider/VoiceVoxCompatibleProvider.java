@@ -46,11 +46,17 @@ public class VoiceVoxCompatibleProvider implements TTSProvider {
     private final String id;
     private final String displayName;
     private final String defaultUrl;
+    private final Timeouts timeouts;
 
     public VoiceVoxCompatibleProvider(String id, String displayName, String defaultUrl) {
+        this(id, displayName, defaultUrl, Timeouts.DEFAULT);
+    }
+
+    VoiceVoxCompatibleProvider(String id, String displayName, String defaultUrl, Timeouts timeouts) {
         this.id = id;
         this.displayName = displayName;
         this.defaultUrl = defaultUrl;
+        this.timeouts = timeouts;
     }
 
     /** TTSConfig にエンジン固有の URL オーバーライドがあればそちらを優先する。 */
@@ -66,7 +72,8 @@ public class VoiceVoxCompatibleProvider implements TTSProvider {
     public boolean isAvailable() {
         HttpURLConnection con = null;
         try {
-            con = open(baseUrl() + "/version", "GET", 500, 500);
+            con = open(baseUrl() + "/version", "GET",
+                    timeouts.availabilityMs(), timeouts.availabilityMs());
             return con.getResponseCode() == 200;
         } catch (Exception e) {
             TTSAddon.LOGGER.debug("ABS TTS: {} not available at {}: {}", id, baseUrl(), e.toString());
@@ -81,7 +88,8 @@ public class VoiceVoxCompatibleProvider implements TTSProvider {
         List<TTSSpeaker> speakers = new ArrayList<>();
         HttpURLConnection con = null;
         try {
-            con = open(baseUrl() + "/speakers", "GET", 5000, 10000);
+            con = open(baseUrl() + "/speakers", "GET",
+                    timeouts.connectMs(), timeouts.speakersReadMs());
             if (con.getResponseCode() != 200) return speakers;
             String body = readString(con.getInputStream(), con.getContentLengthLong(),
                     MAX_JSON_RESPONSE_BYTES, "speaker response");
@@ -141,7 +149,8 @@ public class VoiceVoxCompatibleProvider implements TTSProvider {
         // 1. audio_query
         String audioQueryJson;
         HttpURLConnection queryCon = open(
-                base + "/audio_query?text=" + encodedText + "&speaker=" + speakerId, "POST", 5000, 30000);
+                base + "/audio_query?text=" + encodedText + "&speaker=" + speakerId, "POST",
+                timeouts.connectMs(), timeouts.queryReadMs());
         try {
             queryCon.setDoOutput(true);
             queryCon.getOutputStream().close();
@@ -178,7 +187,8 @@ public class VoiceVoxCompatibleProvider implements TTSProvider {
 
         // 3. synthesis → WAV
         byte[] wav;
-        HttpURLConnection synthCon = open(base + "/synthesis?speaker=" + speakerId, "POST", 5000, 60000);
+        HttpURLConnection synthCon = open(base + "/synthesis?speaker=" + speakerId, "POST",
+                timeouts.connectMs(), timeouts.synthesisReadMs());
         try {
             synthCon.setDoOutput(true);
             synthCon.setRequestProperty("Content-Type", "application/json");
@@ -243,5 +253,17 @@ public class VoiceVoxCompatibleProvider implements TTSProvider {
             int length = Math.min(bytes.length, MAX_ERROR_RESPONSE_BYTES);
             return new String(bytes, 0, length, StandardCharsets.UTF_8) + (truncated ? "…" : "");
         } catch (Exception e) { return ""; }
+    }
+
+    record Timeouts(int availabilityMs, int connectMs, int speakersReadMs,
+                    int queryReadMs, int synthesisReadMs) {
+        static final Timeouts DEFAULT = new Timeouts(500, 5_000, 10_000, 30_000, 60_000);
+
+        Timeouts {
+            if (availabilityMs < 1 || connectMs < 1 || speakersReadMs < 1
+                    || queryReadMs < 1 || synthesisReadMs < 1) {
+                throw new IllegalArgumentException("Provider timeouts must be positive");
+            }
+        }
     }
 }

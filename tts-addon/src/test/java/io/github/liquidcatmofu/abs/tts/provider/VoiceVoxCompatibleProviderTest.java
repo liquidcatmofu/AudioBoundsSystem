@@ -8,8 +8,10 @@ import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.net.InetSocketAddress;
+import java.time.Duration;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -17,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 
 class VoiceVoxCompatibleProviderTest {
     @AfterEach
@@ -77,6 +80,50 @@ class VoiceVoxCompatibleProviderTest {
             TTSSynthesisException error = assertThrows(TTSSynthesisException.class,
                     () -> provider(server).synthesizeToOgg("test", "1", Map.of()));
             assertEquals(TTSSynthesisException.Kind.INVALID_RESPONSE, error.kind());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void classifiesStoppedProviderAsUnavailable() throws Exception {
+        int unusedPort;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            unusedPort = socket.getLocalPort();
+        }
+        var provider = new VoiceVoxCompatibleProvider(
+                "stopped-provider", "Stopped", "http://127.0.0.1:" + unusedPort);
+
+        TTSSynthesisException error = assertThrows(TTSSynthesisException.class,
+                () -> provider.synthesizeToOgg("test", "1", Map.of()));
+
+        assertEquals(TTSSynthesisException.Kind.UNAVAILABLE, error.kind());
+    }
+
+    @Test
+    void boundsAnUnresponsiveProviderWithAClassifiedTimeout() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/audio_query", exchange -> {
+            try {
+                Thread.sleep(1_000);
+                exchange.sendResponseHeaders(200, 0);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            var timeouts = new VoiceVoxCompatibleProvider.Timeouts(50, 50, 50, 50, 50);
+            var provider = new VoiceVoxCompatibleProvider("timeout-provider", "Timeout", url, timeouts);
+
+            TTSSynthesisException error = assertTimeout(Duration.ofSeconds(2),
+                    () -> assertThrows(TTSSynthesisException.class,
+                            () -> provider.synthesizeToOgg("test", "1", Map.of())));
+
+            assertEquals(TTSSynthesisException.Kind.TIMEOUT, error.kind());
         } finally {
             server.stop(0);
         }
