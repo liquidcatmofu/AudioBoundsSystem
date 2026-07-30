@@ -109,25 +109,16 @@ public final class ABSGameTests {
         AudioControllerBlockEntity controller = (AudioControllerBlockEntity) helper.getBlockEntity(controllerPos);
         SpeakerBlockEntity speaker = (SpeakerBlockEntity) helper.getBlockEntity(speakerPos);
 
-        String folderId = "gametest";
-        String audioId = "controller_fixture";
-        Path metadata = ABSLibrary.getRoot().resolve(folderId).resolve("audio").resolve(audioId + ".json");
-        Path cache = ServerAudioCache.getDirectory().resolve(audioId + ".ogg");
+        AudioFixture fixture;
         try {
-            byte[] ogg = minimalOgg(48_000, 48_000);
-            Files.createDirectories(metadata.getParent());
-            Files.write(cache, ogg);
-            String json = "{\"id\":\"" + audioId + "\",\"displayName\":\"GameTest\","
-                    + "\"cacheFile\":\"" + cache.getFileName() + "\",\"contentHash\":\""
-                    + AudioContent.sha256(ogg) + "\"}";
-            Files.writeString(metadata, json, StandardCharsets.UTF_8);
+            fixture = createAudioFixture("controller_fixture", 20);
         } catch (Exception e) {
             helper.fail("Could not create controller audio fixture: " + e);
             return;
         }
 
         controller.applyLoadedConfig("gametest-controller", List.of(new BlockPos(1, 0, 0)),
-                Map.of(15, List.of("lib:" + folderId + "/audio/" + audioId)),
+                Map.of(15, List.of(fixture.ref())),
                 RedstoneMode.PULSE, ControllerRetriggerMode.RESTART);
         controller.triggerSignal(helper.getLevel(), 15);
         helper.assertTrue(speaker.isPlaying(), "Controller did not start its target speaker");
@@ -136,13 +127,99 @@ public final class ABSGameTests {
         helper.runAfterDelay(25, () -> {
             try {
                 helper.assertTrue(!speaker.isPlaying(), "Target speaker did not finish fixture playback");
-                Files.deleteIfExists(metadata);
-                Files.deleteIfExists(cache);
+                fixture.close();
                 helper.succeed();
             } catch (Exception e) {
                 helper.fail("Could not complete controller fixture test: " + e);
             }
         });
+    }
+
+    @GameTest(template = "empty")
+    public static void speakerHonorsLevelAndPulseTransitions(GameTestHelper helper) {
+        BlockPos speakerPos = new BlockPos(1, 1, 1);
+        helper.setBlock(speakerPos, ABSBlocks.SPEAKER.get());
+        SpeakerBlockEntity speaker = (SpeakerBlockEntity) helper.getBlockEntity(speakerPos);
+
+        try (AudioFixture fixture = createAudioFixture("speaker_signal_fixture", 40)) {
+            speaker.applyLoadedConfig(AudioBounds.DEFAULT, FalloffCurve.LINEAR, RedstoneMode.LEVEL,
+                    fixture.ref(), false, "", "", "");
+
+            speaker.syncRedstoneState(helper.getLevel(), true);
+            helper.assertTrue(speaker.isPlaying(), "LEVEL did not start when powered");
+            speaker.syncRedstoneState(helper.getLevel(), false);
+            helper.assertTrue(!speaker.isPlaying(), "LEVEL did not stop when power was removed");
+
+            speaker.setRedstoneMode(RedstoneMode.PULSE);
+            speaker.syncRedstoneState(helper.getLevel(), true);
+            helper.assertTrue(speaker.isPlaying(), "PULSE rising edge did not start playback");
+            speaker.syncRedstoneState(helper.getLevel(), true);
+            helper.assertTrue(speaker.isPlaying(), "Steady PULSE signal retriggered playback");
+            speaker.syncRedstoneState(helper.getLevel(), false);
+            helper.assertTrue(speaker.isPlaying(), "PULSE falling edge changed playback");
+            speaker.syncRedstoneState(helper.getLevel(), true);
+            helper.assertTrue(!speaker.isPlaying(), "Second PULSE rising edge did not toggle playback");
+
+            helper.succeed();
+        } catch (Exception e) {
+            helper.fail("Could not verify speaker signal transitions: " + e);
+        }
+    }
+
+    @GameTest(template = "empty")
+    public static void controllerHonorsStopAndRestartRetriggers(GameTestHelper helper) {
+        BlockPos controllerPos = new BlockPos(1, 1, 1);
+        BlockPos speakerPos = new BlockPos(2, 1, 1);
+        helper.setBlock(controllerPos, ABSBlocks.AUDIO_CONTROLLER.get());
+        helper.setBlock(speakerPos, ABSBlocks.SPEAKER.get());
+        AudioControllerBlockEntity controller = (AudioControllerBlockEntity) helper.getBlockEntity(controllerPos);
+        SpeakerBlockEntity speaker = (SpeakerBlockEntity) helper.getBlockEntity(speakerPos);
+
+        try (AudioFixture fixture = createAudioFixture("controller_retrigger_fixture", 40)) {
+            List<BlockPos> targets = List.of(new BlockPos(1, 0, 0));
+            Map<Integer, List<String>> queues = Map.of(15, List.of(fixture.ref()));
+
+            controller.applyLoadedConfig("stop-controller", targets, queues,
+                    RedstoneMode.PULSE, ControllerRetriggerMode.STOP);
+            controller.triggerSignal(helper.getLevel(), 15);
+            helper.assertTrue(speaker.isPlaying(), "Controller STOP fixture did not start");
+            controller.triggerSignal(helper.getLevel(), 15);
+            helper.assertTrue(!speaker.isPlaying(), "STOP retrigger did not stop playback");
+
+            controller.applyLoadedConfig("restart-controller", targets, queues,
+                    RedstoneMode.PULSE, ControllerRetriggerMode.RESTART);
+            controller.triggerSignal(helper.getLevel(), 15);
+            helper.assertTrue(speaker.isPlaying(), "Controller RESTART fixture did not start");
+            controller.triggerSignal(helper.getLevel(), 15);
+            helper.assertTrue(speaker.isPlaying(), "RESTART retrigger did not restart playback");
+
+            controller.stopPlayback(helper.getLevel());
+            helper.succeed();
+        } catch (Exception e) {
+            helper.fail("Could not verify controller retrigger behavior: " + e);
+        }
+    }
+
+    private static AudioFixture createAudioFixture(String audioId, int durationTicks) throws Exception {
+        String folderId = "gametest";
+        Path metadata = ABSLibrary.getRoot().resolve(folderId).resolve("audio").resolve(audioId + ".json");
+        Path cache = ServerAudioCache.getDirectory().resolve(audioId + ".ogg");
+        byte[] ogg = minimalOgg(48_000, 48_000L * durationTicks / 20L);
+        Files.createDirectories(metadata.getParent());
+        Files.write(cache, ogg);
+        String json = "{\"id\":\"" + audioId + "\",\"displayName\":\"GameTest\","
+                + "\"cacheFile\":\"" + cache.getFileName() + "\",\"contentHash\":\""
+                + AudioContent.sha256(ogg) + "\"}";
+        Files.writeString(metadata, json, StandardCharsets.UTF_8);
+        return new AudioFixture("lib:" + folderId + "/audio/" + audioId, metadata, cache);
+    }
+
+    private record AudioFixture(String ref, Path metadata, Path cache) implements AutoCloseable {
+        @Override
+        public void close() throws Exception {
+            Files.deleteIfExists(metadata);
+            Files.deleteIfExists(cache);
+        }
     }
 
     private static byte[] minimalOgg(int sampleRate, long granulePosition) {
