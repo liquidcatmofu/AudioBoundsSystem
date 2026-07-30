@@ -11,6 +11,8 @@ import dev.architectury.platform.Platform;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Path;
+
 public final class TTSAddon {
     public static final String MOD_ID = "abs_tts";
     public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
@@ -18,7 +20,8 @@ public final class TTSAddon {
     private TTSAddon() {}
 
     public static void init() {
-        TTSConfig.load(Platform.getConfigFolder().resolve("abs-tts.toml"));
+        Path configPath = Platform.getConfigFolder().resolve("abs-tts.toml");
+        TTSConfig.load(configPath);
         // VOICEVOX 互換 API を持つエンジンを一括登録（起動中のもののみ UI に表示される）
         TTSProviderRegistry.register(new VoiceVoxCompatibleProvider("voicevox",    "VOICEVOX",        defaultUrl("voicevox")));
         TTSProviderRegistry.register(new VoiceVoxCompatibleProvider("coeiroink",   "COEIROINK",       defaultUrl("coeiroink")));
@@ -27,8 +30,10 @@ public final class TTSAddon {
         TTSProviderRegistry.register(new VoiceVoxCompatibleProvider("lmroid",      "LMROID",          defaultUrl("lmroid")));
         TTSBridgeRegistry.set(new AddonTTSBridge());
 
-        LifecycleEvent.SERVER_STARTING.register(server -> TTSAudioCache.init(
-                server.getWorldPath(LevelResource.ROOT), TTSConfig.get().cacheMaxBytes()));
+        LifecycleEvent.SERVER_STARTING.register(server -> {
+            TTSConfig config = TTSConfig.load(configPath);
+            TTSAudioCache.init(server.getWorldPath(LevelResource.ROOT), config.cacheMaxBytes());
+        });
         TTSAddonCommand.register();
         LOGGER.info("ABS TTS Addon initialized");
     }

@@ -1,7 +1,9 @@
 package io.github.liquidcatmofu.abs.tts.provider;
 
 import com.sun.net.httpserver.HttpServer;
+import io.github.liquidcatmofu.abs.tts.config.TTSConfig;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSSynthesisException;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
@@ -12,9 +14,16 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VoiceVoxCompatibleProviderTest {
+    @AfterEach
+    void restoreConfig() {
+        TTSConfig.set(TTSConfig.DEFAULT);
+    }
+
     @Test
     void acceptsAResponseAtTheLimit() throws Exception {
         byte[] response = "12345".getBytes(StandardCharsets.UTF_8);
@@ -71,6 +80,41 @@ class VoiceVoxCompatibleProviderTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void followsProviderUrlChangesWithoutRecreatingTheProvider() throws Exception {
+        HttpServer first = versionServer(200);
+        HttpServer second = versionServer(503);
+        first.start();
+        second.start();
+        try {
+            var provider = new VoiceVoxCompatibleProvider(
+                    "test-provider", "Test", "http://127.0.0.1:1");
+            TTSConfig.set(configFor(first));
+            assertTrue(provider.isAvailable());
+
+            TTSConfig.set(configFor(second));
+            assertFalse(provider.isAvailable());
+        } finally {
+            first.stop(0);
+            second.stop(0);
+        }
+    }
+
+    private static HttpServer versionServer(int status) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/version", exchange -> {
+            exchange.sendResponseHeaders(status, -1);
+            exchange.close();
+        });
+        return server;
+    }
+
+    private static TTSConfig configFor(HttpServer server) {
+        return new TTSConfig("ffmpeg",
+                Map.of("test-provider", "http://127.0.0.1:" + server.getAddress().getPort()),
+                TTSConfig.DEFAULT.cacheMaxBytes());
     }
 
     private static VoiceVoxCompatibleProvider provider(HttpServer server) {
