@@ -55,7 +55,7 @@ public class SpeakerBlockEntity extends BlockEntity {
 
     // 再生状態はトランジェント（NBT 保存しない）
     private boolean playing = false;
-    private boolean needsInitialRedstoneSync = false;
+    private boolean needsInitialRedstoneSync = true;
     private long playbackEndsAtTick = -1L;
 
     public SpeakerBlockEntity(BlockPos pos, BlockState state) {
@@ -148,26 +148,13 @@ public class SpeakerBlockEntity extends BlockEntity {
     }
 
     public void syncRedstoneState(ServerLevel level, boolean powered) {
-        if (this.redstonePowered == powered) {
-            return;
-        }
+        boolean wasPowered = this.redstonePowered;
         this.redstonePowered = powered;
-        switch (redstoneMode) {
-            case LEVEL -> {
-                if (powered) {
-                    startPlaying(level);
-                } else {
-                    stopPlaying(level);
-                }
-            }
-            case PULSE -> {
-                if (powered) {
-                    if (playing) {
-                        stopPlaying(level);
-                    } else {
-                        startPlaying(level);
-                    }
-                }
+        switch (SpeakerSignalTransition.onSignalChange(
+                redstoneMode, wasPowered, powered, playing)) {
+            case START -> startPlaying(level);
+            case STOP -> stopPlaying(level);
+            case NONE -> {
             }
         }
     }
