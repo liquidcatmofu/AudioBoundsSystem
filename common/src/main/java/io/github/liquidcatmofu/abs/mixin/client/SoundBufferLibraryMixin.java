@@ -38,7 +38,7 @@ public class SoundBufferLibraryMixin {
         if (bytes == null) return;
 
         try {
-            float playbackOffsetSeconds = ABSDynamicSoundStore.getPlaybackOffset(loc);
+            ABSDynamicSoundStore.PlaybackStart playbackStart = ABSDynamicSoundStore.getPlaybackStart(loc);
             AudioStream stream;
             if (looping) {
                 stream = new LoopingAudioStream(
@@ -48,11 +48,13 @@ public class SoundBufferLibraryMixin {
             } else {
                 stream = new OggAudioStream(new ByteArrayInputStream(bytes));
             }
-            if (playbackOffsetSeconds > 0.0F) {
-                stream = new SkippingAudioStream(stream, playbackOffsetSeconds);
+            if (playbackStart != null && playbackStart.offsetSeconds() > 0.0F) {
+                stream = new SkippingAudioStream(
+                        stream, playbackStart.offsetSeconds(), playbackStart.referenceNanos());
             }
             AudioBoundsSystem.LOGGER.debug(
-                    "ABS: prepared dynamic audio {} at offset {}s", loc, playbackOffsetSeconds);
+                    "ABS: prepared dynamic audio {} at offset {}s", loc,
+                    playbackStart == null ? 0.0F : playbackStart.offsetSeconds());
             cir.setReturnValue(stream);
         } catch (IOException e) {
             AudioBoundsSystem.LOGGER.error("ABS: Failed to create audio stream for {}", loc, e);

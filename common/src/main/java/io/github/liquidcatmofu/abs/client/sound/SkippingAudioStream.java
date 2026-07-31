@@ -5,18 +5,34 @@ import net.minecraft.client.sounds.AudioStream;
 import javax.sound.sampled.AudioFormat;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.function.LongSupplier;
 
 public final class SkippingAudioStream implements AudioStream {
     private static final int MAX_SKIP_CHUNK_BYTES = 256 * 1024;
+    private static final double NANOS_PER_SECOND = 1_000_000_000.0D;
 
     private final AudioStream delegate;
-    private long remainingSkipBytes;
+    private final double initialOffsetSeconds;
+    private final long referenceNanos;
+    private final LongSupplier nanoTime;
+    private final float frameRate;
+    private final int frameSize;
+    private long skippedBytes;
+    private boolean started;
 
-    public SkippingAudioStream(AudioStream delegate, float offsetSeconds) {
+    public SkippingAudioStream(AudioStream delegate, float offsetSeconds, long referenceNanos) {
+        this(delegate, offsetSeconds, referenceNanos, System::nanoTime);
+    }
+
+    SkippingAudioStream(AudioStream delegate, float offsetSeconds, long referenceNanos,
+                        LongSupplier nanoTime) {
         this.delegate = delegate;
         AudioFormat format = delegate.getFormat();
-        long framesToSkip = (long) (Math.max(0.0F, offsetSeconds) * format.getFrameRate());
-        this.remainingSkipBytes = framesToSkip * format.getFrameSize();
+        this.initialOffsetSeconds = Math.max(0.0F, offsetSeconds);
+        this.referenceNanos = referenceNanos;
+        this.nanoTime = nanoTime;
+        this.frameRate = format.getFrameRate();
+        this.frameSize = format.getFrameSize();
     }
 
     @Override
@@ -26,21 +42,37 @@ public final class SkippingAudioStream implements AudioStream {
 
     @Override
     public ByteBuffer read(int capacity) throws IOException {
-        while (remainingSkipBytes > 0L) {
+        if (started) {
+            return delegate.read(capacity);
+        }
+
+        while (true) {
+            long remainingSkipBytes = Math.max(0L, targetSkipBytes() - skippedBytes);
+            if (remainingSkipBytes == 0L) {
+                started = true;
+                return delegate.read(capacity);
+            }
             long requested = Math.min(remainingSkipBytes + Math.max(0, capacity), MAX_SKIP_CHUNK_BYTES);
             ByteBuffer decoded = delegate.read((int) Math.max(1L, requested));
             if (decoded == null || !decoded.hasRemaining()) {
                 return decoded;
             }
 
-            int skipped = (int) Math.min(remainingSkipBytes, decoded.remaining());
+            int skipped = (int) Math.min(
+                    Math.max(0L, targetSkipBytes() - skippedBytes), decoded.remaining());
             decoded.position(decoded.position() + skipped);
-            remainingSkipBytes -= skipped;
+            skippedBytes += skipped;
             if (decoded.hasRemaining()) {
+                started = true;
                 return decoded.slice();
             }
         }
-        return delegate.read(capacity);
+    }
+
+    private long targetSkipBytes() {
+        long elapsedNanos = Math.max(0L, nanoTime.getAsLong() - referenceNanos);
+        double targetSeconds = initialOffsetSeconds + elapsedNanos / NANOS_PER_SECOND;
+        return (long) (targetSeconds * frameRate) * frameSize;
     }
 
     @Override
