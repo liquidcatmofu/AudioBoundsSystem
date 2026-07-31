@@ -59,6 +59,7 @@ public class SpeakerBlockEntity extends BlockEntity {
     private boolean playing = false;
     private boolean needsInitialRedstoneSync = true;
     private long playbackEndsAtTick = -1L;
+    private long playbackStartedAtNanos = -1L;
 
     public SpeakerBlockEntity(BlockPos pos, BlockState state) {
         super(ABSBlockEntities.SPEAKER.get(), pos, state);
@@ -190,6 +191,7 @@ public class SpeakerBlockEntity extends BlockEntity {
 
         playing = true;
         playbackEndsAtTick = level.getGameTime() + durationTicks;
+        playbackStartedAtNanos = System.nanoTime();
         SpeakerPlaybackTracker.track(level, worldPosition);
 
         for (ServerPlayer player : level.players()) {
@@ -214,16 +216,17 @@ public class SpeakerBlockEntity extends BlockEntity {
             return;
         }
         String contentHash = AudioContent.isSha256(resolved.contentHash()) ? resolved.contentHash() : "";
-        long playbackOffsetTicks = PlaybackTiming.offsetTicks(
-                durationTicks, playbackEndsAtTick, serverLevel.getGameTime());
-        if (playbackOffsetTicks >= durationTicks) return;
-        sendPlaybackTo(player, resolved.path(), contentHash, durationTicks, playbackOffsetTicks);
+        long playbackOffsetMillis = PlaybackTiming.offsetMillis(
+                durationTicks, playbackStartedAtNanos, System.nanoTime());
+        if (playbackOffsetMillis >= durationTicks * 50L) return;
+        sendPlaybackTo(player, resolved.path(), contentHash, durationTicks, playbackOffsetMillis);
     }
 
     /** 範囲内の全プレイヤーへ StopAudioPacket を送信して再生を停止する。 */
     public void stopPlaying(ServerLevel level) {
         playing = false;
         playbackEndsAtTick = -1L;
+        playbackStartedAtNanos = -1L;
         SpeakerPlaybackTracker.untrack(level, worldPosition);
         Vec3 center = Vec3.atCenterOf(worldPosition);
         double maxRange = getMaxRange() * 2;
@@ -238,18 +241,20 @@ public class SpeakerBlockEntity extends BlockEntity {
     }
 
     private void sendPlaybackTo(ServerPlayer player, Path path, String contentHash,
-                                long durationTicks, long playbackOffsetTicks) {
+                                long durationTicks, long playbackOffsetMillis) {
         if (!isWithinDeliveryRange(player)) return;
         UUID token = AudioTransferService.generateToken(path, player.getUUID());
         int boundedDurationTicks = (int) Math.min(Integer.MAX_VALUE, durationTicks);
-        int boundedOffsetTicks = (int) Math.min(boundedDurationTicks, playbackOffsetTicks);
+        long boundedOffsetMillis = Math.min(boundedDurationTicks * 50L, playbackOffsetMillis);
+        int elapsedSubtitleTicks = (int) Math.min(
+                boundedDurationTicks, (boundedOffsetMillis + 49L) / 50L);
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         new PlayAudioPacket(worldPosition, token, contentHash,
                 subtitleEnabled ? displayTrackTitle() : "",
                 subtitleEnabled ? subtitle : "",
                 boundedDurationTicks,
-                boundedOffsetTicks,
-                boundedDurationTicks - boundedOffsetTicks).write(buf);
+                boundedOffsetMillis,
+                boundedDurationTicks - elapsedSubtitleTicks).write(buf);
         NetworkManager.sendToPlayer(player, ABSNetwork.PLAY_AUDIO, buf);
     }
 
@@ -348,6 +353,7 @@ public class SpeakerBlockEntity extends BlockEntity {
             } else {
                 speaker.playing = false;
                 speaker.playbackEndsAtTick = -1L;
+                speaker.playbackStartedAtNanos = -1L;
                 SpeakerPlaybackTracker.untrack(serverLevel, pos);
             }
         }

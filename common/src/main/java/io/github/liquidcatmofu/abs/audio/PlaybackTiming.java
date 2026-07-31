@@ -6,16 +6,18 @@ public final class PlaybackTiming {
 
     private PlaybackTiming() {}
 
-    public static long offsetTicks(long durationTicks, long playbackEndsAtTick, long currentTick) {
+    public static long offsetMillis(long durationTicks, long playbackStartedAtNanos, long currentNanos) {
         if (durationTicks <= 0L) {
             return 0L;
         }
-        long remainingTicks = Math.max(0L, playbackEndsAtTick - currentTick);
-        return Math.min(durationTicks, Math.max(0L, durationTicks - remainingTicks));
+        long durationMillis = durationTicks > Long.MAX_VALUE / 50L
+                ? Long.MAX_VALUE : durationTicks * 50L;
+        long elapsedNanos = Math.max(0L, currentNanos - playbackStartedAtNanos);
+        return Math.min(durationMillis, elapsedNanos / 1_000_000L);
     }
 
-    public static float offsetSeconds(int initialOffsetTicks, long transferElapsedNanos) {
-        double initialSeconds = Math.max(0, initialOffsetTicks) / TICKS_PER_SECOND;
+    public static float offsetSeconds(long initialOffsetMillis, long transferElapsedNanos) {
+        double initialSeconds = Math.max(0L, initialOffsetMillis) / 1_000.0D;
         double transferSeconds = Math.max(0L, transferElapsedNanos) / NANOS_PER_SECOND;
         return (float) (initialSeconds + transferSeconds);
     }

@@ -50,7 +50,7 @@ public final class SpeakerAudioManager {
     private SpeakerAudioManager() {}
 
     public void play(BlockPos pos, UUID token, String contentHash,
-                     int audioDurationTicks, int playbackOffsetTicks) {
+                     int audioDurationTicks, long playbackOffsetMillis) {
         stopDownload(pos);
         String verifiedHash = ClientAudioCache.isValidHash(contentHash) ? contentHash : "";
         DownloadOperation operation = new DownloadOperation(token);
@@ -83,7 +83,7 @@ public final class SpeakerAudioManager {
                     }
 
                     float playbackOffsetSeconds = PlaybackTiming.offsetSeconds(
-                            playbackOffsetTicks, operation.elapsedNanos());
+                            playbackOffsetMillis, operation.elapsedNanos());
                     if (PlaybackTiming.hasEnded(audioDurationTicks, playbackOffsetSeconds)) {
                         AudioBoundsSystem.LOGGER.debug(
                                 "ABS: skipped speaker audio at {} because playback ended during transfer", pos);
