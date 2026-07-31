@@ -305,10 +305,11 @@ public final class ABSNetwork {
 
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, PLAY_AUDIO, (buf, ctx) -> {
             PlayAudioPacket packet = PlayAudioPacket.read(buf);
+            long receivedAtNanos = System.nanoTime();
             ctx.queue(() -> ClientPacketHandler.onPlayAudio(
                     packet.pos(), packet.token(), packet.contentHash(), packet.trackTitle(),
                     packet.subtitle(), packet.audioDurationTicks(), packet.playbackOffsetMillis(),
-                    packet.subtitleDurationTicks()));
+                    packet.subtitleDurationTicks(), receivedAtNanos));
         });
 
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, STOP_AUDIO, (buf, ctx) -> {

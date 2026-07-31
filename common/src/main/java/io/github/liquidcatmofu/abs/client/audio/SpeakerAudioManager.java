@@ -50,10 +50,10 @@ public final class SpeakerAudioManager {
     private SpeakerAudioManager() {}
 
     public void play(BlockPos pos, UUID token, String contentHash,
-                     int audioDurationTicks, long playbackOffsetMillis) {
+                     int audioDurationTicks, long playbackOffsetMillis, long receivedAtNanos) {
         stopDownload(pos);
         String verifiedHash = ClientAudioCache.isValidHash(contentHash) ? contentHash : "";
-        DownloadOperation operation = new DownloadOperation(token);
+        DownloadOperation operation = new DownloadOperation(token, receivedAtNanos);
         downloads.put(pos, operation);
         operation.setTask(downloadExecutor.submit(() -> {
             byte[] bytes = null;
@@ -296,12 +296,13 @@ public final class SpeakerAudioManager {
                 new ChunkedTransferAssembler(AudioTransferService.MAX_AUDIO_BYTES);
         private volatile CompletableFuture<byte[]> result = new CompletableFuture<>();
         private final UUID token;
-        private final long startedAtNanos = System.nanoTime();
+        private final long startedAtNanos;
         private volatile Future<?> task;
         private volatile boolean cancelled;
 
-        private DownloadOperation(UUID token) {
+        private DownloadOperation(UUID token, long startedAtNanos) {
             this.token = token;
+            this.startedAtNanos = startedAtNanos;
         }
 
         private void setTask(Future<?> task) {

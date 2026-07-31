@@ -17,9 +17,14 @@ public final class ClientPacketHandler {
 
     public static void onPlayAudio(BlockPos pos, UUID token, String contentHash,
                                    String trackTitle, String subtitle, int audioDurationTicks,
-                                   long playbackOffsetMillis, int subtitleDurationTicks) {
-        SpeakerAudioManager.INSTANCE.play(pos, token, contentHash, audioDurationTicks, playbackOffsetMillis);
-        SubtitleOverlayManager.INSTANCE.show(pos, trackTitle, subtitle, subtitleDurationTicks);
+                                   long playbackOffsetMillis, int subtitleDurationTicks,
+                                   long receivedAtNanos) {
+        SpeakerAudioManager.INSTANCE.play(
+                pos, token, contentHash, audioDurationTicks, playbackOffsetMillis, receivedAtNanos);
+        long queuedNanos = Math.max(0L, System.nanoTime() - receivedAtNanos);
+        int queuedTicks = (int) Math.min(Integer.MAX_VALUE, queuedNanos / 50_000_000L);
+        SubtitleOverlayManager.INSTANCE.show(
+                pos, trackTitle, subtitle, Math.max(0, subtitleDurationTicks - queuedTicks));
     }
 
     public static void onStopAudio(BlockPos pos) {
