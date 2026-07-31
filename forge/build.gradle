@@ -46,9 +46,18 @@ loom {
         }
     }
     runs {
+        client {
+            defaultMainClass "io.github.liquidcatmofu.abs.forge.ForgeDevelopmentLauncher"
+        }
+
+        server {
+            defaultMainClass "io.github.liquidcatmofu.abs.forge.ForgeDevelopmentLauncher"
+        }
+
         clientOne {
             client()
             name "Forge Client One"
+            defaultMainClass "io.github.liquidcatmofu.abs.forge.ForgeDevelopmentLauncher"
             runDir "run-client-one"
             programArg "--username"
             programArg "PlayerOne"
@@ -57,6 +66,7 @@ loom {
         clientTwo {
             client()
             name "Forge Client Two"
+            defaultMainClass "io.github.liquidcatmofu.abs.forge.ForgeDevelopmentLauncher"
             runDir "run-client-two"
             programArg "--username"
             programArg "PlayerTwo"
@@ -161,8 +171,17 @@ processResources {
 shadowJar {
     configurations = [project.configurations.shadowBundle]
     archiveClassifier = 'dev-shadow'
+    exclude 'io/github/liquidcatmofu/abs/forge/ForgeDevelopmentLauncher.class'
 }
 
 remapJar {
     input.set shadowJar.archiveFile
+}
+
+jar {
+    exclude 'io/github/liquidcatmofu/abs/forge/ForgeDevelopmentLauncher.class'
+}
+
+sourcesJar {
+    exclude 'io/github/liquidcatmofu/abs/forge/ForgeDevelopmentLauncher.java'
 }
