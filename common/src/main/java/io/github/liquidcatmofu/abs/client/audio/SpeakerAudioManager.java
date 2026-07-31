@@ -48,6 +48,11 @@ public final class SpeakerAudioManager {
 
     private SpeakerAudioManager() {}
 
+    public void play(BlockPos pos, UUID token, String contentHash,
+                     int audioDurationTicks, int playbackOffsetTicks) {
+        play(pos, token, contentHash);
+    }
+
     public void play(BlockPos pos, UUID token, String contentHash) {
         stopDownload(pos);
         String verifiedHash = ClientAudioCache.isValidHash(contentHash) ? contentHash : "";

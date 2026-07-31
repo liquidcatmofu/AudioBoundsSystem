@@ -4,6 +4,7 @@ import dev.architectury.networking.NetworkManager;
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
 import io.github.liquidcatmofu.abs.audio.OggAudioDuration;
 import io.github.liquidcatmofu.abs.audio.AudioContent;
+import io.github.liquidcatmofu.abs.audio.PlaybackTiming;
 import io.github.liquidcatmofu.abs.data.AudioBounds;
 import io.github.liquidcatmofu.abs.data.FalloffCurve;
 import io.github.liquidcatmofu.abs.data.RedstoneMode;
@@ -192,7 +193,7 @@ public class SpeakerBlockEntity extends BlockEntity {
         SpeakerPlaybackTracker.track(level, worldPosition);
 
         for (ServerPlayer player : level.players()) {
-            sendPlaybackTo(player, path, contentHash, durationTicks);
+            sendPlaybackTo(player, path, contentHash, durationTicks, 0L);
         }
     }
 
@@ -213,7 +214,10 @@ public class SpeakerBlockEntity extends BlockEntity {
             return;
         }
         String contentHash = AudioContent.isSha256(resolved.contentHash()) ? resolved.contentHash() : "";
-        sendPlaybackTo(player, resolved.path(), contentHash, durationTicks);
+        long playbackOffsetTicks = PlaybackTiming.offsetTicks(
+                durationTicks, playbackEndsAtTick, serverLevel.getGameTime());
+        if (playbackOffsetTicks >= durationTicks) return;
+        sendPlaybackTo(player, resolved.path(), contentHash, durationTicks, playbackOffsetTicks);
     }
 
     /** 範囲内の全プレイヤーへ StopAudioPacket を送信して再生を停止する。 */
@@ -233,14 +237,19 @@ public class SpeakerBlockEntity extends BlockEntity {
         }
     }
 
-    private void sendPlaybackTo(ServerPlayer player, Path path, String contentHash, long durationTicks) {
+    private void sendPlaybackTo(ServerPlayer player, Path path, String contentHash,
+                                long durationTicks, long playbackOffsetTicks) {
         if (!isWithinDeliveryRange(player)) return;
         UUID token = AudioTransferService.generateToken(path, player.getUUID());
+        int boundedDurationTicks = (int) Math.min(Integer.MAX_VALUE, durationTicks);
+        int boundedOffsetTicks = (int) Math.min(boundedDurationTicks, playbackOffsetTicks);
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         new PlayAudioPacket(worldPosition, token, contentHash,
                 subtitleEnabled ? displayTrackTitle() : "",
                 subtitleEnabled ? subtitle : "",
-                (int) Math.min(Integer.MAX_VALUE, durationTicks)).write(buf);
+                boundedDurationTicks,
+                boundedOffsetTicks,
+                boundedDurationTicks - boundedOffsetTicks).write(buf);
         NetworkManager.sendToPlayer(player, ABSNetwork.PLAY_AUDIO, buf);
     }
 

@@ -16,8 +16,9 @@ public final class ClientPacketHandler {
     private ClientPacketHandler() {}
 
     public static void onPlayAudio(BlockPos pos, UUID token, String contentHash,
-                                   String trackTitle, String subtitle, int subtitleDurationTicks) {
-        SpeakerAudioManager.INSTANCE.play(pos, token, contentHash);
+                                   String trackTitle, String subtitle, int audioDurationTicks,
+                                   int playbackOffsetTicks, int subtitleDurationTicks) {
+        SpeakerAudioManager.INSTANCE.play(pos, token, contentHash, audioDurationTicks, playbackOffsetTicks);
         SubtitleOverlayManager.INSTANCE.show(pos, trackTitle, subtitle, subtitleDurationTicks);
     }
 
