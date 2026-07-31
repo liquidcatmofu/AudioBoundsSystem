@@ -16,7 +16,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -31,9 +30,8 @@ public final class AudioTransferService {
     private static final int CHUNKS_PER_BATCH = 8;
     private static final long BATCH_DELAY_MILLIS = 50;
 
-    private static final TransferConcurrencyLimiter transferLimiter =
-            new TransferConcurrencyLimiter(MAX_ACTIVE_TRANSFERS, MAX_TRANSFERS_PER_PLAYER);
-    private static final ConcurrentHashMap<UUID, UUID> activeTransfers = new ConcurrentHashMap<>();
+    private static final ActiveAudioTransfers activeTransfers =
+            new ActiveAudioTransfers(MAX_ACTIVE_TRANSFERS, MAX_TRANSFERS_PER_PLAYER);
     private static volatile ScheduledExecutorService executor;
 
     private AudioTransferService() {}
@@ -52,7 +50,6 @@ public final class AudioTransferService {
         executor = null;
         TokenStore.clear();
         activeTransfers.clear();
-        transferLimiter.clear();
         if (running == null) return;
         running.shutdownNow();
         try {
@@ -77,8 +74,7 @@ public final class AudioTransferService {
     public static void playerDisconnected(UUID playerUuid) {
         if (playerUuid == null) return;
         TokenStore.discardAll(playerUuid);
-        activeTransfers.entrySet().removeIf(entry -> playerUuid.equals(entry.getValue()));
-        transferLimiter.releaseAll(playerUuid);
+        activeTransfers.disconnect(playerUuid);
     }
 
     public static void request(ServerPlayer player, UUID token) {
@@ -87,15 +83,18 @@ public final class AudioTransferService {
             sendError(player, token, "Audio transfer service is stopped", true);
             return;
         }
-        if (!transferLimiter.tryAcquire(player.getUUID())) {
-            sendError(player, token, "Audio transfer service is busy", true);
-            return;
-        }
         UUID playerUuid = player.getUUID();
-        if (activeTransfers.putIfAbsent(token, playerUuid) != null) {
-            transferLimiter.release(playerUuid);
-            sendError(player, token, "Audio transfer is already in progress", false);
-            return;
+        switch (activeTransfers.start(token, playerUuid)) {
+            case BUSY -> {
+                sendError(player, token, "Audio transfer service is busy", true);
+                return;
+            }
+            case DUPLICATE -> {
+                sendError(player, token, "Audio transfer is already in progress", false);
+                return;
+            }
+            case STARTED -> {
+            }
         }
         try {
             running.execute(() -> {
@@ -158,13 +157,11 @@ public final class AudioTransferService {
     }
 
     private static boolean isActive(UUID token, UUID playerUuid) {
-        return playerUuid.equals(activeTransfers.get(token));
+        return activeTransfers.isActive(token, playerUuid);
     }
 
     private static void finishTransfer(UUID token, UUID playerUuid) {
-        if (activeTransfers.remove(token, playerUuid)) {
-            transferLimiter.release(playerUuid);
-        }
+        activeTransfers.finish(token, playerUuid);
     }
 
     private static byte[] readAudio(Path path) throws IOException {
