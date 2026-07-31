@@ -2,7 +2,6 @@ package io.github.liquidcatmofu.abs.client.audio;
 
 import dev.architectury.networking.NetworkManager;
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
-import io.github.liquidcatmofu.abs.audio.AudioContent;
 import io.github.liquidcatmofu.abs.audio.PlaybackTiming;
 import io.github.liquidcatmofu.abs.client.sound.ABSDynamicSoundStore;
 import io.github.liquidcatmofu.abs.client.sound.ABSSpeakerSoundInstance;
@@ -32,7 +31,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.locks.ReentrantLock;
 
 @Environment(EnvType.CLIENT)
 public final class SpeakerAudioManager {
@@ -42,7 +40,7 @@ public final class SpeakerAudioManager {
     private final Map<BlockPos, ABSSpeakerSoundInstance> activeSources = new HashMap<>();
     private final Map<BlockPos, DownloadOperation> downloads = new HashMap<>();
     private final ConcurrentHashMap<UUID, DownloadOperation> transfers = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, ReentrantLock> hashLocks = new ConcurrentHashMap<>();
+    private final ClientAudioCacheLoader cacheLoader = new ClientAudioCacheLoader();
     private final ExecutorService downloadExecutor = Executors.newFixedThreadPool(2, new AudioDownloadThreadFactory());
     private volatile ClientAudioCache diskCache;
     private volatile boolean diskCacheInitializationAttempted;
@@ -202,45 +200,10 @@ public final class SpeakerAudioManager {
 
     private byte[] loadAudio(UUID token, String contentHash, DownloadOperation operation)
             throws IOException, InterruptedException {
-        if (contentHash.isEmpty()) {
-            byte[] downloaded = requestAudio(token, operation);
-            if (downloaded != null) AudioContent.requireOgg(downloaded);
-            return downloaded;
-        }
-
-        ReentrantLock lock = hashLocks.computeIfAbsent(contentHash, ignored -> new ReentrantLock());
-        lock.lockInterruptibly();
-        try {
-            ClientAudioCache cache = diskCache();
-            if (cache != null) {
-                var cached = cache.get(contentHash);
-                if (cached.isPresent()) {
-                    AudioBoundsSystem.LOGGER.debug("ABS: client audio cache hit {}", contentHash);
-                    discardToken(token);
-                    return cached.get();
-                }
-            }
-
-            byte[] downloaded = requestAudio(token, operation);
-            if (downloaded == null) return null;
-            AudioContent.requireOgg(downloaded);
-            if (!contentHash.equals(AudioContent.sha256(downloaded))) {
-                throw new IOException("Downloaded audio hash does not match play metadata");
-            }
-            if (cache != null) {
-                try {
-                    cache.put(contentHash, downloaded);
-                } catch (IOException e) {
-                    AudioBoundsSystem.LOGGER.warn("ABS: failed to write client audio cache", e);
-                }
-            }
-            return downloaded;
-        } finally {
-            lock.unlock();
-            if (!lock.hasQueuedThreads()) {
-                hashLocks.remove(contentHash, lock);
-            }
-        }
+        ClientAudioCache cache = ClientAudioCache.isValidHash(contentHash) ? diskCache() : null;
+        return cacheLoader.load(contentHash, cache,
+                () -> requestAudio(token, operation), () -> discardToken(token),
+                e -> AudioBoundsSystem.LOGGER.warn("ABS: failed to write client audio cache", e));
     }
 
     private ClientAudioCache diskCache() {
