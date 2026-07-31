@@ -3,6 +3,7 @@ package io.github.liquidcatmofu.abs.client.audio;
 import dev.architectury.networking.NetworkManager;
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
 import io.github.liquidcatmofu.abs.audio.AudioContent;
+import io.github.liquidcatmofu.abs.audio.PlaybackTiming;
 import io.github.liquidcatmofu.abs.client.sound.ABSDynamicSoundStore;
 import io.github.liquidcatmofu.abs.client.sound.ABSSpeakerSoundInstance;
 import io.github.liquidcatmofu.abs.network.ABSNetwork;
@@ -50,10 +51,6 @@ public final class SpeakerAudioManager {
 
     public void play(BlockPos pos, UUID token, String contentHash,
                      int audioDurationTicks, int playbackOffsetTicks) {
-        play(pos, token, contentHash);
-    }
-
-    public void play(BlockPos pos, UUID token, String contentHash) {
         stopDownload(pos);
         String verifiedHash = ClientAudioCache.isValidHash(contentHash) ? contentHash : "";
         DownloadOperation operation = new DownloadOperation(token);
@@ -85,6 +82,14 @@ public final class SpeakerAudioManager {
                         return;
                     }
 
+                    float playbackOffsetSeconds = PlaybackTiming.offsetSeconds(
+                            playbackOffsetTicks, operation.elapsedNanos());
+                    if (PlaybackTiming.hasEnded(audioDurationTicks, playbackOffsetSeconds)) {
+                        AudioBoundsSystem.LOGGER.debug(
+                                "ABS: skipped speaker audio at {} because playback ended during transfer", pos);
+                        return;
+                    }
+
                     stop(pos);
 
                     String resourceKey = verifiedHash.isEmpty() ? token.toString() : verifiedHash;
@@ -94,7 +99,8 @@ public final class SpeakerAudioManager {
                             && completedBytes[1] == 0x67 && completedBytes[2] == 0x67 && completedBytes[3] == 0x53;
                     AudioBoundsSystem.LOGGER.debug("ABS [DIAG] play: stored {} bytes at {} isOgg={}", completedBytes.length, dynamicLoc, isOgg);
 
-                    ABSSpeakerSoundInstance instance = new ABSSpeakerSoundInstance(dynamicLoc, pos);
+                    ABSSpeakerSoundInstance instance = new ABSSpeakerSoundInstance(
+                            dynamicLoc, pos, playbackOffsetSeconds);
                     activeSources.put(pos, instance);
                     AudioBoundsSystem.LOGGER.debug("ABS [DIAG] play: calling SoundManager.play for {}", pos);
                     Minecraft.getInstance().getSoundManager().play(instance);
@@ -291,6 +297,7 @@ public final class SpeakerAudioManager {
                 new ChunkedTransferAssembler(AudioTransferService.MAX_AUDIO_BYTES);
         private volatile CompletableFuture<byte[]> result = new CompletableFuture<>();
         private final UUID token;
+        private final long startedAtNanos = System.nanoTime();
         private volatile Future<?> task;
         private volatile boolean cancelled;
 
@@ -321,6 +328,10 @@ public final class SpeakerAudioManager {
 
         private boolean isCancelled() {
             return cancelled;
+        }
+
+        private long elapsedNanos() {
+            return System.nanoTime() - startedAtNanos;
         }
 
         private synchronized void complete(byte[] bytes) {
