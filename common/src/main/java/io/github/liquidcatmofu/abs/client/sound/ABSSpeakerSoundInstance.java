@@ -21,14 +21,11 @@ import net.minecraft.world.phys.Vec3;
 public class ABSSpeakerSoundInstance extends AbstractSoundInstance implements TickableSoundInstance {
     private final ResourceLocation dynamicResourceLoc;
     private final BlockPos speakerPos;
-    private final float playbackOffsetSeconds;
 
-    public ABSSpeakerSoundInstance(ResourceLocation dynamicResourceLoc, BlockPos pos,
-                                   float playbackOffsetSeconds) {
+    public ABSSpeakerSoundInstance(ResourceLocation dynamicResourceLoc, BlockPos pos) {
         super(toSoundId(dynamicResourceLoc), SoundSource.BLOCKS, RandomSource.create());
         this.dynamicResourceLoc = dynamicResourceLoc;
         this.speakerPos = pos;
-        this.playbackOffsetSeconds = Math.max(0.0F, playbackOffsetSeconds);
         this.looping = false;
         this.attenuation = Attenuation.NONE;
         this.x = pos.getX() + 0.5;
@@ -99,10 +96,6 @@ public class ABSSpeakerSoundInstance extends AbstractSoundInstance implements Ti
 
     public BlockPos getSpeakerPos() {
         return speakerPos;
-    }
-
-    public float getPlaybackOffsetSeconds() {
-        return playbackOffsetSeconds;
     }
 
     private static ResourceLocation toSoundId(ResourceLocation dynamicResourceLoc) {

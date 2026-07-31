@@ -3,6 +3,7 @@ package io.github.liquidcatmofu.abs.mixin.client;
 import com.mojang.blaze3d.audio.OggAudioStream;
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
 import io.github.liquidcatmofu.abs.client.sound.ABSDynamicSoundStore;
+import io.github.liquidcatmofu.abs.client.sound.SkippingAudioStream;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.sounds.AudioStream;
@@ -37,6 +38,7 @@ public class SoundBufferLibraryMixin {
         if (bytes == null) return;
 
         try {
+            float playbackOffsetSeconds = ABSDynamicSoundStore.getPlaybackOffset(loc);
             AudioStream stream;
             if (looping) {
                 stream = new LoopingAudioStream(
@@ -46,6 +48,11 @@ public class SoundBufferLibraryMixin {
             } else {
                 stream = new OggAudioStream(new ByteArrayInputStream(bytes));
             }
+            if (playbackOffsetSeconds > 0.0F) {
+                stream = new SkippingAudioStream(stream, playbackOffsetSeconds);
+            }
+            AudioBoundsSystem.LOGGER.debug(
+                    "ABS: prepared dynamic audio {} at offset {}s", loc, playbackOffsetSeconds);
             cir.setReturnValue(stream);
         } catch (IOException e) {
             AudioBoundsSystem.LOGGER.error("ABS: Failed to create audio stream for {}", loc, e);

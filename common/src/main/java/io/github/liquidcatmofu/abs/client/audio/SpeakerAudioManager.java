@@ -92,15 +92,14 @@ public final class SpeakerAudioManager {
 
                     stop(pos);
 
-                    String resourceKey = verifiedHash.isEmpty() ? token.toString() : verifiedHash;
+                    String resourceKey = token.toString();
                     ResourceLocation dynamicLoc = new ResourceLocation("abs", "sounds/dynamic/" + resourceKey + ".ogg");
-                    ABSDynamicSoundStore.put(dynamicLoc, completedBytes);
+                    ABSDynamicSoundStore.put(dynamicLoc, completedBytes, playbackOffsetSeconds);
                     boolean isOgg = completedBytes.length >= 4 && completedBytes[0] == 0x4F
                             && completedBytes[1] == 0x67 && completedBytes[2] == 0x67 && completedBytes[3] == 0x53;
                     AudioBoundsSystem.LOGGER.debug("ABS [DIAG] play: stored {} bytes at {} isOgg={}", completedBytes.length, dynamicLoc, isOgg);
 
-                    ABSSpeakerSoundInstance instance = new ABSSpeakerSoundInstance(
-                            dynamicLoc, pos, playbackOffsetSeconds);
+                    ABSSpeakerSoundInstance instance = new ABSSpeakerSoundInstance(dynamicLoc, pos);
                     activeSources.put(pos, instance);
                     AudioBoundsSystem.LOGGER.debug("ABS [DIAG] play: calling SoundManager.play for {}", pos);
                     Minecraft.getInstance().getSoundManager().play(instance);
