@@ -6,9 +6,19 @@ import java.util.UUID;
 
 final class ActiveAudioTransfers {
     enum StartResult {
-        STARTED,
-        BUSY,
-        DUPLICATE
+        STARTED(false),
+        BUSY(true),
+        DUPLICATE(false);
+
+        private final boolean retryable;
+
+        StartResult(boolean retryable) {
+            this.retryable = retryable;
+        }
+
+        boolean retryable() {
+            return retryable;
+        }
     }
 
     private final TransferConcurrencyLimiter limiter;

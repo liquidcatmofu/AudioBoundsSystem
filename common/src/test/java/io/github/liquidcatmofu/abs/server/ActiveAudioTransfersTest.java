@@ -1,5 +1,6 @@
 package io.github.liquidcatmofu.abs.server;
 
+import io.github.liquidcatmofu.abs.client.audio.AudioTransferRetryPolicy;
 import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
@@ -54,5 +55,60 @@ class ActiveAudioTransfersTest {
         assertEquals(STARTED, transfers.start(token, player));
         assertEquals(DUPLICATE, transfers.start(token, player));
         assertEquals(STARTED, transfers.start(UUID.randomUUID(), player));
+    }
+
+    @Test
+    void busyTransferRetriesAndStartsAfterCapacityIsReleased() {
+        ActiveAudioTransfers transfers = new ActiveAudioTransfers(2, 2);
+        UUID player = UUID.randomUUID();
+        UUID firstToken = UUID.randomUUID();
+        UUID secondToken = UUID.randomUUID();
+        UUID waitingToken = UUID.randomUUID();
+
+        assertEquals(STARTED, transfers.start(firstToken, player));
+        assertEquals(STARTED, transfers.start(secondToken, player));
+
+        ActiveAudioTransfers.StartResult result = transfers.start(waitingToken, player);
+        assertEquals(BUSY, result);
+        assertTrue(AudioTransferRetryPolicy.shouldRetry(result.retryable(), 1));
+
+        transfers.finish(firstToken, player);
+
+        assertEquals(STARTED, transfers.start(waitingToken, player));
+        assertTrue(transfers.isActive(waitingToken, player));
+    }
+
+    @Test
+    void persistentBusyStopsAtTheRetryLimit() {
+        ActiveAudioTransfers transfers = new ActiveAudioTransfers(1, 1);
+        UUID activePlayer = UUID.randomUUID();
+        UUID waitingPlayer = UUID.randomUUID();
+        UUID waitingToken = UUID.randomUUID();
+        assertEquals(STARTED, transfers.start(UUID.randomUUID(), activePlayer));
+
+        int attempts = 0;
+        ActiveAudioTransfers.StartResult result;
+        do {
+            attempts++;
+            result = transfers.start(waitingToken, waitingPlayer);
+        } while (result == BUSY
+                && AudioTransferRetryPolicy.shouldRetry(result.retryable(), attempts));
+
+        assertEquals(AudioTransferRetryPolicy.MAX_ATTEMPTS, attempts);
+        assertEquals(BUSY, result);
+        assertFalse(transfers.isActive(waitingToken, waitingPlayer));
+    }
+
+    @Test
+    void duplicateTransferIsNotRetryable() {
+        ActiveAudioTransfers transfers = new ActiveAudioTransfers(2, 2);
+        UUID player = UUID.randomUUID();
+        UUID token = UUID.randomUUID();
+        assertEquals(STARTED, transfers.start(token, player));
+
+        ActiveAudioTransfers.StartResult duplicate = transfers.start(token, player);
+
+        assertEquals(DUPLICATE, duplicate);
+        assertFalse(AudioTransferRetryPolicy.shouldRetry(duplicate.retryable(), 1));
     }
 }

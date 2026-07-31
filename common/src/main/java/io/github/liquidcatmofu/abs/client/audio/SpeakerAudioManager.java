@@ -127,7 +127,7 @@ public final class SpeakerAudioManager {
         DownloadOperation operation = transfers.get(token);
         if (operation != null && transfers.remove(token, operation)) {
             operation.fail(retryable
-                    ? new RetryableTransferException(message)
+                    ? new AudioTransferRetryRunner.RetryableFailure(message)
                     : new IOException(message));
         }
     }
@@ -173,32 +173,31 @@ public final class SpeakerAudioManager {
     }
 
     private byte[] requestAudio(UUID token, DownloadOperation operation) throws IOException, InterruptedException {
-        for (int attempt = 1; attempt <= AudioTransferRetryPolicy.MAX_ATTEMPTS; attempt++) {
-            CompletableFuture<byte[]> result = operation.beginAttempt();
-            transfers.put(token, operation);
-            Minecraft.getInstance().execute(() -> {
-                if (operation.isCancelled()) return;
-                FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-                new AudioTransferRequestPacket(token).write(buf);
-                NetworkManager.sendToServer(ABSNetwork.REQUEST_AUDIO_TRANSFER, buf);
-            });
-            try {
-                return result.get(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            } catch (ExecutionException e) {
-                Throwable cause = e.getCause();
-                if (AudioTransferRetryPolicy.shouldRetry(
-                        cause instanceof RetryableTransferException, attempt)) {
-                    Thread.sleep(AudioTransferRetryPolicy.delayMillis(attempt));
-                    continue;
-                }
-                if (cause instanceof IOException io) throw io;
-                throw new IOException("Audio transfer failed", cause);
-            } catch (TimeoutException e) {
-                transfers.remove(token, operation);
-                throw new IOException("Audio transfer timed out", e);
-            }
+        return AudioTransferRetryRunner.execute(
+                () -> requestAudioAttempt(token, operation), Thread::sleep);
+    }
+
+    private byte[] requestAudioAttempt(UUID token, DownloadOperation operation)
+            throws IOException, InterruptedException {
+        CompletableFuture<byte[]> result = operation.beginAttempt();
+        transfers.put(token, operation);
+        Minecraft.getInstance().execute(() -> {
+            if (operation.isCancelled()) return;
+            FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+            new AudioTransferRequestPacket(token).write(buf);
+            NetworkManager.sendToServer(ABSNetwork.REQUEST_AUDIO_TRANSFER, buf);
+        });
+        try {
+            return result.get(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof AudioTransferRetryRunner.RetryableFailure retryable) throw retryable;
+            if (cause instanceof IOException io) throw io;
+            throw new IOException("Audio transfer failed", cause);
+        } catch (TimeoutException e) {
+            transfers.remove(token, operation);
+            throw new IOException("Audio transfer timed out", e);
         }
-        throw new IOException("Audio transfer retry limit reached");
     }
 
     private byte[] loadAudio(UUID token, String contentHash, DownloadOperation operation)
@@ -343,9 +342,4 @@ public final class SpeakerAudioManager {
         }
     }
 
-    private static final class RetryableTransferException extends IOException {
-        private RetryableTransferException(String message) {
-            super(message);
-        }
-    }
 }

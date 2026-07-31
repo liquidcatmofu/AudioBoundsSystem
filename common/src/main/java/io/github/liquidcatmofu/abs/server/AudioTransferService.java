@@ -84,13 +84,14 @@ public final class AudioTransferService {
             return;
         }
         UUID playerUuid = player.getUUID();
-        switch (activeTransfers.start(token, playerUuid)) {
+        ActiveAudioTransfers.StartResult startResult = activeTransfers.start(token, playerUuid);
+        switch (startResult) {
             case BUSY -> {
-                sendError(player, token, "Audio transfer service is busy", true);
+                sendError(player, token, "Audio transfer service is busy", startResult.retryable());
                 return;
             }
             case DUPLICATE -> {
-                sendError(player, token, "Audio transfer is already in progress", false);
+                sendError(player, token, "Audio transfer is already in progress", startResult.retryable());
                 return;
             }
             case STARTED -> {
