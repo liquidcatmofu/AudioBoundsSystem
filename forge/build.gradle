@@ -104,6 +104,18 @@ tasks.named('runGameTestServer').configure {
     }
 }
 
+def prepareTtsAddonRuntime = tasks.register('prepareTtsAddonRuntime') {
+    group = 'verification'
+    description = 'Builds the TTS Addon source sets used by Forge development runs.'
+    dependsOn project(':tts-addon').tasks.named('classes')
+    dependsOn project(':tts-addon-forge').tasks.named('classes')
+}
+
+def ttsAddonRunTasks = ['runClient', 'runClientOne', 'runClientTwo', 'runServer'] as Set
+tasks.matching { task -> ttsAddonRunTasks.contains(task.name) }.configureEach {
+    dependsOn prepareTtsAddonRuntime
+}
+
 architectury {
     platformSetupLoomIde()
     forge()
