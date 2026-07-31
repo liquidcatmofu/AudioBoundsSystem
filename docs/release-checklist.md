@@ -45,6 +45,8 @@ public server.
 - [x] Both clients can authenticate their own WebUI sessions.
 - [x] Owner, shared-player, non-owner and operator permissions match the documented library policy.
 - [x] One Speaker playback reaches both nearby clients.
+- [ ] A client joining within range of an active Speaker starts playback without waiting for the next loop.
+- [ ] After a server restart, a powered LEVEL Speaker resumes for the first joining client without waiting for another loop.
 - [ ] Each client receives a player-bound transfer token; another player cannot consume or discard it.
 - [ ] Concurrent playback respects the two-transfer server limit and retries transient busy responses.
 - [ ] A cached client does not download again and its unused token is promptly discarded.
