@@ -17,9 +17,7 @@ public final class ForgeDevelopmentLauncher {
         try {
             Method main = Class.forName(DELEGATE_MAIN).getMethod("main", String[].class);
             main.invoke(null, (Object) args);
-            if ("server".equals(System.getProperty("fabric.dli.env"))) {
-                awaitDedicatedServer();
-            }
+            awaitDedicatedServer();
         } catch (InvocationTargetException e) {
             exitCode = 1;
             e.getCause().printStackTrace();
@@ -35,7 +33,7 @@ public final class ForgeDevelopmentLauncher {
     }
 
     private static void awaitDedicatedServer() throws InterruptedException {
-        for (int attempt = 0; attempt < 100; attempt++) {
+        for (int attempt = 0; attempt < 2_400; attempt++) {
             for (Thread thread : Thread.getAllStackTraces().keySet()) {
                 if ("Server thread".equals(thread.getName())) {
                     thread.join();

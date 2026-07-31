@@ -46,10 +46,6 @@ loom {
         }
     }
     runs {
-        client {
-            defaultMainClass "io.github.liquidcatmofu.abs.forge.ForgeDevelopmentLauncher"
-        }
-
         server {
             defaultMainClass "io.github.liquidcatmofu.abs.forge.ForgeDevelopmentLauncher"
         }
@@ -57,7 +53,6 @@ loom {
         clientOne {
             client()
             name "Forge Client One"
-            defaultMainClass "io.github.liquidcatmofu.abs.forge.ForgeDevelopmentLauncher"
             runDir "run-client-one"
             programArg "--username"
             programArg "PlayerOne"
@@ -66,7 +61,6 @@ loom {
         clientTwo {
             client()
             name "Forge Client Two"
-            defaultMainClass "io.github.liquidcatmofu.abs.forge.ForgeDevelopmentLauncher"
             runDir "run-client-two"
             programArg "--username"
             programArg "PlayerTwo"
