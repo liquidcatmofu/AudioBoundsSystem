@@ -9,6 +9,7 @@ import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class SkippingAudioStreamTest {
     @Test
@@ -38,6 +39,20 @@ class SkippingAudioStreamTest {
             byte[] actual = new byte[result.remaining()];
             result.get(actual);
             assertArrayEquals(new byte[] {6, 7}, actual);
+        }
+    }
+
+    @Test
+    void reportsDelayAfterFirstAudioBufferWasPrepared() throws IOException {
+        byte[] pcm = new byte[] {0, 1, 2, 3, 4, 5, 6, 7};
+        AudioFormat format = new AudioFormat(2.0F, 16, 1, true, false);
+        AtomicLong clock = new AtomicLong();
+
+        try (SkippingAudioStream stream = new SkippingAudioStream(
+                new ByteArrayAudioStream(format, pcm, null), 1.0F, 0L, clock::get)) {
+            stream.read(2);
+            clock.addAndGet(250_000_000L);
+            assertEquals(0.25F, stream.getStartupDelaySeconds());
         }
     }
 

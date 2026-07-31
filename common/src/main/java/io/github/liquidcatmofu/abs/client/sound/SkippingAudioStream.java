@@ -19,6 +19,7 @@ public final class SkippingAudioStream implements AudioStream {
     private final int frameSize;
     private long skippedBytes;
     private boolean started;
+    private long firstAudioReadyNanos = -1L;
 
     public SkippingAudioStream(AudioStream delegate, float offsetSeconds, long referenceNanos) {
         this(delegate, offsetSeconds, referenceNanos, System::nanoTime);
@@ -50,7 +51,7 @@ public final class SkippingAudioStream implements AudioStream {
             long remainingSkipBytes = Math.max(0L, targetSkipBytes() - skippedBytes);
             if (remainingSkipBytes == 0L) {
                 started = true;
-                return delegate.read(capacity);
+                return markFirstAudioReady(delegate.read(capacity));
             }
             long requested = Math.min(remainingSkipBytes + Math.max(0, capacity), MAX_SKIP_CHUNK_BYTES);
             ByteBuffer decoded = delegate.read((int) Math.max(1L, requested));
@@ -64,9 +65,22 @@ public final class SkippingAudioStream implements AudioStream {
             skippedBytes += skipped;
             if (decoded.hasRemaining()) {
                 started = true;
-                return decoded.slice();
+                return markFirstAudioReady(decoded.slice());
             }
         }
+    }
+
+    public float getStartupDelaySeconds() {
+        if (firstAudioReadyNanos < 0L) return 0.0F;
+        long elapsedNanos = Math.max(0L, nanoTime.getAsLong() - firstAudioReadyNanos);
+        return (float) (elapsedNanos / NANOS_PER_SECOND);
+    }
+
+    private ByteBuffer markFirstAudioReady(ByteBuffer decoded) {
+        if (decoded != null && decoded.hasRemaining() && firstAudioReadyNanos < 0L) {
+            firstAudioReadyNanos = nanoTime.getAsLong();
+        }
+        return decoded;
     }
 
     private long targetSkipBytes() {
