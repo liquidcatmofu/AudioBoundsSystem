@@ -12,6 +12,7 @@ import io.github.liquidcatmofu.abs.network.ABSNetwork;
 import io.github.liquidcatmofu.abs.network.PlayAudioPacket;
 import io.github.liquidcatmofu.abs.library.LibraryRef;
 import io.github.liquidcatmofu.abs.server.AudioTransferService;
+import io.github.liquidcatmofu.abs.server.SpeakerPlaybackTracker;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -188,27 +189,38 @@ public class SpeakerBlockEntity extends BlockEntity {
 
         playing = true;
         playbackEndsAtTick = level.getGameTime() + durationTicks;
-        Vec3 center = Vec3.atCenterOf(worldPosition);
-        double maxRange = getMaxRange() * 2;
+        SpeakerPlaybackTracker.track(level, worldPosition);
 
         for (ServerPlayer player : level.players()) {
-            if (player.distanceToSqr(center) <= maxRange * maxRange) {
-                // プレイヤーごとに個別トークンを発行（トークンは単発使用）
-                UUID token = AudioTransferService.generateToken(path, player.getUUID());
-                FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-                new PlayAudioPacket(worldPosition, token, contentHash,
-                        subtitleEnabled ? displayTrackTitle() : "",
-                        subtitleEnabled ? subtitle : "",
-                        (int) Math.min(Integer.MAX_VALUE, durationTicks)).write(buf);
-                NetworkManager.sendToPlayer(player, ABSNetwork.PLAY_AUDIO, buf);
-            }
+            sendPlaybackTo(player, path, contentHash, durationTicks);
         }
+    }
+
+    /** Sends the currently playing audio to a player who joined after playback began. */
+    public void syncPlaybackTo(ServerPlayer player) {
+        if (!playing || !(level instanceof ServerLevel serverLevel)
+                || player.serverLevel() != serverLevel || !isWithinDeliveryRange(player)) {
+            return;
+        }
+        LibraryRef.ResolvedAudio resolved = LibraryRef.resolveAudio(audioFile).orElse(null);
+        if (resolved == null) return;
+        long durationTicks;
+        try {
+            durationTicks = OggAudioDuration.readDurationTicks(resolved.path());
+        } catch (IOException e) {
+            AudioBoundsSystem.LOGGER.warn(
+                    "ABS: failed to sync active SpeakerBlock audio at {}: {}", worldPosition, resolved.path(), e);
+            return;
+        }
+        String contentHash = AudioContent.isSha256(resolved.contentHash()) ? resolved.contentHash() : "";
+        sendPlaybackTo(player, resolved.path(), contentHash, durationTicks);
     }
 
     /** 範囲内の全プレイヤーへ StopAudioPacket を送信して再生を停止する。 */
     public void stopPlaying(ServerLevel level) {
         playing = false;
         playbackEndsAtTick = -1L;
+        SpeakerPlaybackTracker.untrack(level, worldPosition);
         Vec3 center = Vec3.atCenterOf(worldPosition);
         double maxRange = getMaxRange() * 2;
 
@@ -219,6 +231,23 @@ public class SpeakerBlockEntity extends BlockEntity {
                 NetworkManager.sendToPlayer(player, ABSNetwork.STOP_AUDIO, buf);
             }
         }
+    }
+
+    private void sendPlaybackTo(ServerPlayer player, Path path, String contentHash, long durationTicks) {
+        if (!isWithinDeliveryRange(player)) return;
+        UUID token = AudioTransferService.generateToken(path, player.getUUID());
+        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        new PlayAudioPacket(worldPosition, token, contentHash,
+                subtitleEnabled ? displayTrackTitle() : "",
+                subtitleEnabled ? subtitle : "",
+                (int) Math.min(Integer.MAX_VALUE, durationTicks)).write(buf);
+        NetworkManager.sendToPlayer(player, ABSNetwork.PLAY_AUDIO, buf);
+    }
+
+    private boolean isWithinDeliveryRange(ServerPlayer player) {
+        Vec3 center = Vec3.atCenterOf(worldPosition);
+        double maxRange = getMaxRange() * 2;
+        return player.distanceToSqr(center) <= maxRange * maxRange;
     }
 
     /** bounds から最大有効半径を算出する。 */
@@ -310,8 +339,17 @@ public class SpeakerBlockEntity extends BlockEntity {
             } else {
                 speaker.playing = false;
                 speaker.playbackEndsAtTick = -1L;
+                SpeakerPlaybackTracker.untrack(serverLevel, pos);
             }
         }
+    }
+
+    @Override
+    public void setRemoved() {
+        if (level instanceof ServerLevel serverLevel) {
+            SpeakerPlaybackTracker.untrack(serverLevel, worldPosition);
+        }
+        super.setRemoved();
     }
 
     @Override

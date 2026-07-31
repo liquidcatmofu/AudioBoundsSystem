@@ -11,6 +11,7 @@ import net.minecraft.world.level.storage.LevelResource;
 
 public class ABSServerLifecycle {
     public static void register() {
+        PlayerEvent.PLAYER_JOIN.register(SpeakerPlaybackTracker::syncPlayer);
         PlayerEvent.PLAYER_QUIT.register(player -> {
             AudioTransferService.playerDisconnected(player.getUUID());
             WebRpcService.playerDisconnected(player);
@@ -36,6 +37,7 @@ public class ABSServerLifecycle {
             WebRpcService.stop();
             FfmpegSupport.stop();
             WebSessionStore.clear();
+            SpeakerPlaybackTracker.clear();
         });
     }
 }
