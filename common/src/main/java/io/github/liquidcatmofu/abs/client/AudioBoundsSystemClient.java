@@ -1,5 +1,6 @@
 package io.github.liquidcatmofu.abs.client;
 
+import dev.architectury.networking.NetworkManager;
 import dev.architectury.event.events.client.ClientGuiEvent;
 import dev.architectury.event.events.client.ClientPlayerEvent;
 import dev.architectury.event.events.client.ClientTickEvent;
@@ -11,10 +12,12 @@ import io.github.liquidcatmofu.abs.client.subtitle.SubtitleOverlayManager;
 import io.github.liquidcatmofu.abs.client.web.WebRpcClient;
 import io.github.liquidcatmofu.abs.client.web.ClientWebServer;
 import io.github.liquidcatmofu.abs.network.ABSNetwork;
+import io.netty.buffer.Unpooled;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.FriendlyByteBuf;
 
 @Environment(EnvType.CLIENT)
 public final class AudioBoundsSystemClient {
@@ -44,5 +47,11 @@ public final class AudioBoundsSystemClient {
     public static void openAudioControllerConfigScreen(BlockPos pos) {
         Minecraft minecraft = Minecraft.getInstance();
         minecraft.setScreen(new AudioControllerConfigScreen(pos, minecraft.screen));
+    }
+
+    public static void stopAudioControllerPlayback(BlockPos pos) {
+        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        buf.writeBlockPos(pos);
+        NetworkManager.sendToServer(ABSNetwork.STOP_AUDIO_CONTROLLER_PLAYBACK, buf);
     }
 }

@@ -2,5 +2,8 @@
   "itemGroup.abs.main": "Audio Bounds System",
 
   "block.abs.speaker": "Speaker",
-  "block.abs.audio_controller": "Audio Controller"
+  "block.abs.audio_controller": "Audio Controller",
+  "button.abs.controller.stop": "Stop",
+  "message.abs.controller.stopped": "Controller playback stopped",
+  "message.abs.controller.stop_denied": "You cannot stop this controller"
 }

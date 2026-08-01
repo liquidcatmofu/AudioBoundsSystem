@@ -173,7 +173,7 @@ public final class AudioControllerConfigScreen extends Screen {
         int actionY = top + Y_ACTION;
         addRenderableWidget(Button.builder(Component.literal("Play Test"), btn -> testSelectedSignal())
                 .bounds(left, actionY, 80, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Stop"), btn -> stopPlayback())
+        addRenderableWidget(Button.builder(Component.translatable("button.abs.controller.stop"), btn -> stopPlayback())
                 .bounds(left + 86, actionY, 60, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Save"), btn -> save())
                 .bounds(left + 152, actionY, 80, 20).build());
@@ -293,9 +293,7 @@ public final class AudioControllerConfigScreen extends Screen {
     }
 
     private void stopPlayback() {
-        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-        buf.writeBlockPos(pos);
-        NetworkManager.sendToServer(ABSNetwork.STOP_AUDIO_CONTROLLER_PLAYBACK, buf);
+        io.github.liquidcatmofu.abs.client.AudioBoundsSystemClient.stopAudioControllerPlayback(pos);
     }
 
     private void save() {

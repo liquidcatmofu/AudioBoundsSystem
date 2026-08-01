@@ -33,6 +33,7 @@ import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -230,9 +231,15 @@ public final class ABSNetwork {
 
                 BlockEntity blockEntity = player.level().getBlockEntity(pos);
                 if (!(blockEntity instanceof AudioControllerBlockEntity controller)) return;
-                if (!canModifyController(player, controller, pos)) return;
+                if (!canModifyController(player, controller, pos)) {
+                    player.displayClientMessage(
+                            Component.translatable("message.abs.controller.stop_denied"), true);
+                    return;
+                }
 
                 controller.stopPlayback(serverLevel);
+                player.displayClientMessage(
+                        Component.translatable("message.abs.controller.stopped"), true);
             });
         });
 

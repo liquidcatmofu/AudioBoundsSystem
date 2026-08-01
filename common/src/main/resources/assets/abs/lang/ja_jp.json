@@ -2,5 +2,8 @@
   "itemGroup.abs.main": "Audio Bounds System",
 
   "block.abs.speaker": "スピーカー",
-  "block.abs.audio_controller": "オーディオコントローラー"
+  "block.abs.audio_controller": "オーディオコントローラー",
+  "button.abs.controller.stop": "停止",
+  "message.abs.controller.stopped": "コントローラーの再生を停止しました",
+  "message.abs.controller.stop_denied": "このコントローラーを停止する権限がありません"
 }

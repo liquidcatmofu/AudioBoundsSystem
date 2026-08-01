@@ -58,7 +58,11 @@ public class AudioControllerBlock extends BaseEntityBlock {
     public InteractionResult use(BlockState state, Level level, BlockPos pos,
                                  Player player, InteractionHand hand, BlockHitResult hit) {
         if (level.isClientSide) {
-            openConfigScreen(pos);
+            if (player.isShiftKeyDown()) {
+                AudioBoundsSystemClient.stopAudioControllerPlayback(pos);
+            } else {
+                openConfigScreen(pos);
+            }
             return InteractionResult.SUCCESS;
         }
         return level.getBlockEntity(pos) instanceof AudioControllerBlockEntity
