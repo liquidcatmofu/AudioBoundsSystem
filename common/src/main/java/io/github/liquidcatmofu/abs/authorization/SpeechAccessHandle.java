@@ -1,0 +1,47 @@
+package io.github.liquidcatmofu.abs.authorization;
+
+import java.time.Instant;
+import java.util.UUID;
+
+/**
+ * A short-lived, opaque authorization capability. Handles must never be persisted.
+ */
+public final class SpeechAccessHandle {
+    private final UUID token;
+    private final SpeechActorRef actor;
+    private final Instant expiresAt;
+    private final long grantRevision;
+
+    SpeechAccessHandle(UUID token, SpeechActorRef actor, Instant expiresAt, long grantRevision) {
+        this.token = token;
+        this.actor = actor;
+        this.expiresAt = expiresAt;
+        this.grantRevision = grantRevision;
+    }
+
+    UUID token() {
+        return token;
+    }
+
+    public SpeechActorRef actor() {
+        return actor;
+    }
+
+    public Instant expiresAt() {
+        return expiresAt;
+    }
+
+    public long grantRevision() {
+        return grantRevision;
+    }
+
+    public boolean isExpiredAt(Instant instant) {
+        if (instant == null) throw new IllegalArgumentException("instant is required");
+        return !instant.isBefore(expiresAt);
+    }
+
+    @Override
+    public String toString() {
+        return "SpeechAccessHandle[actor=" + actor + ", expiresAt=" + expiresAt + ']';
+    }
+}
