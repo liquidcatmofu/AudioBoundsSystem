@@ -76,6 +76,8 @@ asset: abs-speech:sha256:0faeb1d0c69aaeeeb0ade34bf9606c91a856c379de106c4d2b517c9
 
 This confirms the real Provider-to-transcode-to-immutable-registration path. `PROVIDER_STATE_UNKNOWN` is expected before the first Provider observation because availability checks do not perform blocking network probes.
 
+After this report, Runtime command request IDs were changed to cyan underlined chat components using Minecraft's `COPY_TO_CLIPBOARD` action. Java 17 `test build` still passed all 179 tests in 10 seconds; clicking the component remains a short visual runtime check.
+
 ## Dynamic Speech Milestone 0 — 2026-08-04
 
 This is the canonical Milestone 0 result. The milestone changed documentation only; the automated commands establish that the audited compatibility baseline still passes before Runtime Speech implementation begins.

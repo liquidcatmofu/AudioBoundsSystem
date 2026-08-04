@@ -20,7 +20,10 @@ import io.github.liquidcatmofu.abs.speech.SpokenContent;
 import io.github.liquidcatmofu.abs.speech.VoiceProfileId;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.Style;
 
 import java.util.Map;
 import java.util.List;
@@ -166,17 +169,18 @@ public final class TTSAddonCommand {
             source.sendFailure(Component.literal("[ABS TTS] Runtime request が不正です: " + e.getMessage()));
             return 0;
         }
-        source.sendSuccess(() -> Component.literal(
-                "[ABS TTS] Runtime prepare開始: requestId=" + request.id()
-                        + " profile=" + request.voiceProfile()
-                        + " requiredBy=" + request.requiredBy()), false);
+        source.sendSuccess(() -> Component.literal("[ABS TTS] Runtime prepare開始: requestId=")
+                .append(copyableRequestId(request.id()))
+                .append(Component.literal(" profile=" + request.voiceProfile()
+                        + " requiredBy=" + request.requiredBy())), false);
 
         service.prepare(request).whenComplete((result, error) ->
                 source.getServer().execute(() -> {
                     if (error != null) {
                         if (isCancellation(error)) {
                             source.sendSuccess(() -> Component.literal(
-                                    "[ABS TTS] Runtime prepareキャンセル: requestId=" + request.id()), false);
+                                            "[ABS TTS] Runtime prepareキャンセル: requestId=")
+                                    .append(copyableRequestId(request.id())), false);
                             return;
                         }
                         source.sendFailure(Component.literal(
@@ -194,11 +198,12 @@ public final class TTSAddonCommand {
                             .map(diagnostic -> diagnostic.code())
                             .collect(Collectors.joining(","));
                     source.sendSuccess(() -> Component.literal(
-                            "[ABS TTS] Runtime prepare完了: requestId=" + request.id()
-                                    + " method=" + result.method()
+                                    "[ABS TTS] Runtime prepare完了: requestId=")
+                            .append(copyableRequestId(request.id()))
+                            .append(Component.literal(" method=" + result.method()
                                     + " metDeadline=" + result.metDeadline()
                                     + " assets=" + assets
-                                    + " diagnostics=" + (diagnostics.isBlank() ? "none" : diagnostics)), false);
+                                    + " diagnostics=" + (diagnostics.isBlank() ? "none" : diagnostics))), false);
                 }));
         return Command.SINGLE_SUCCESS;
     }
@@ -240,7 +245,8 @@ public final class TTSAddonCommand {
                     UUID.fromString(StringArgumentType.getString(ctx, "requestId")));
             service.cancel(id);
             source.sendSuccess(() -> Component.literal(
-                    "[ABS TTS] Runtime cancel要求を受け付けました: requestId=" + id), false);
+                            "[ABS TTS] Runtime cancel要求を受け付けました: requestId=")
+                    .append(copyableRequestId(id)), false);
             return Command.SINGLE_SUCCESS;
         } catch (IllegalArgumentException e) {
             source.sendFailure(Component.literal("[ABS TTS] requestId がUUIDではありません。"));
@@ -275,5 +281,15 @@ public final class TTSAddonCommand {
             current = current.getCause();
         }
         return false;
+    }
+
+    private static Component copyableRequestId(SpeechRequestId id) {
+        String value = id.toString();
+        return Component.literal(value).setStyle(Style.EMPTY
+                .withColor(0x55FFFF)
+                .withUnderlined(true)
+                .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, value))
+                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
+                        Component.literal("クリックしてrequestIdをコピー"))));
     }
 }
