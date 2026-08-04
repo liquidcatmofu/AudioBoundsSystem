@@ -1,5 +1,32 @@
 # Testing Record and Strategy
 
+## Dynamic Speech Milestone 2.5 implementation checkpoint — 2026-08-04
+
+This is an implementation checkpoint, not the Milestone 2.5 exit record. It covers the Core authorization vocabulary and unified persistence boundary only.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — Core authorization and atomic management-state checkpoint |
+| Commit | Core contracts `a20cc9b`; unified persistence `a763af6` |
+| Date | 2026-08-04 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Gradle 8.8; Eclipse Temurin 17 selected explicitly through `JAVA_HOME` |
+| Commands | `rtk test .\\gradlew.bat :common:test --no-daemon`; `rtk test .\\gradlew.bat test --no-daemon`; `rtk test .\\gradlew.bat build --no-daemon`; XML result aggregation; `rtk lychee docs/*.md`; `rtk git diff --check` |
+| Passed | Organization/scope/owner invariants; role expansion; company-specific scoped Semantic ID persistence identity; short-lived opaque handle behavior; grant time bounds; ownership-transfer invariants; state/audit atomic commit; previous-generation retention; reload; corrupt-state fail-closed behavior; organization deletion and tombstone reuse rejection; all authorization scope shapes; Catalog/pronunciation unified persistence and atomic revision invalidation. Full project result: 199 tests, 0 failed, 0 errors, 0 skipped; all six modules built; four Markdown links passed. |
+| Failed | 0 final automated tests |
+| Skipped | Forge GameTest and manual multiplayer checks; no world BlockEntity or UI behavior changes are claimed by this checkpoint |
+| Manual checks | Inspected persisted JSON to confirm Catalog and pronunciation are nested in `management-state.json`, access handles are absent by construction, audit events are appended by the store rather than supplied in mutable content, and the previous snapshot has the immediately preceding revision |
+| Known limitations | Runtime Speech does not yet require the access handle; Catalog/pronunciation review provenance is not yet explicit; Speakers and Controllers still use legacy owner UUID behavior; placement, acceptance and management UI are not implemented |
+| Evidence / CI URL | Local command output in this Codex task; commits are local and no CI URL is available until pushed |
+
+New world persistence for this checkpoint:
+
+```text
+abs_speech/management-state.json
+abs_speech/management-state.previous.json
+```
+
+Because ABS is unreleased, the prior standalone `catalog.json` and `pronunciation-dictionary.json` formats are intentionally not migrated or read.
+
 ## Dynamic Speech Milestone 2.5 design gate — 2026-08-04
 
 This record covers normative design acceptance only. Milestone 2.5 implementation and its executable exit record have not started.

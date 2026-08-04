@@ -124,25 +124,27 @@ Milestone 2 is complete. Core persistence, Catalog-aware GC, pronunciation inval
 |---|---|---|---|
 | Canonical `SpeechAssetKey` | Implemented and unit tested | fixed named-field JSON, UTF-8, NFC, lowercase SHA-256 golden vector and normalization-equivalence tests | incompatible future encodings require a new key-format version |
 | Catalog model | Implemented and unit tested | schema/key-format versions, orthogonal status/origin/manual workflow fields, duplicate-key and invariant rejection | no administrator editing endpoint yet |
-| Catalog snapshots | Implemented and unit tested | world `abs_speech/catalog.json`, synchronized proposal construction and `AtomicFiles` replacement | no snapshot history or recovery UI |
+| Catalog snapshots | Implemented and unit tested | Catalog is embedded in world `abs_speech/management-state.json`, synchronized proposal construction, retained previous generation and `AtomicFiles` replacement | no recovery UI or audit export command |
 | Catalog-aware asset GC | Implemented and unit tested | current Catalog content hashes protect nested immutable Ogg assets; recent/in-flight files are protected by the scan cutoff | capacity scheduling remains one startup scan |
 | Pronunciation dictionary | Implemented and unit tested | atomic world snapshot, review status, JSON-safe Provider overrides and monotonic entry revisions | no administrator editing endpoint yet |
-| Revision invalidation | Implemented and unit tested | older matching Catalog keys become `STALE` before the new dictionary revision is committed | the conservative two-file sequence can leave assets stale if the later dictionary write fails; it never leaves obsolete assets falsely current |
+| Revision invalidation | Implemented and unit tested | the new dictionary revision and all matching older Catalog keys becoming `STALE` are committed in the same management snapshot | explicit reviewer provenance is pending Milestone 2.5 |
 | Catalog/pronunciation API | Implemented and component tested | authenticated online-OP check, CSRF enforcement, bounded JSON parsing, Catalog status updates, pronunciation upsert and Ogg preview tests | real multiplayer authorization remains a runtime check |
 | Catalog/pronunciation WebUI | Implemented and syntax checked | OP-only `音声管理` panel lists snapshot revisions, previews Catalog Ogg, approves/rejects assets and adds/edits/reviews pronunciation entries; synthesis-affecting edits auto-increment revision | browser layout and interaction await a manual runtime check |
 
-New world files are:
+The former two-file Milestone 2 layout has been replaced pre-release by:
 
 ```text
-abs_speech/catalog.json
-abs_speech/pronunciation-dictionary.json
+abs_speech/management-state.json
+abs_speech/management-state.previous.json
 ```
 
 ## Organization and authorization design status
 
 Milestone 2.5 is a mandatory implementation gate before Inventory and preparation work. Its externally reviewed normative model is [organization-and-authorization.md](organization-and-authorization.md) and accepted ADR-029. It adds Public and Organization Dynamic Speech scopes, separate static-audio ownership, a sealed authorization-scope hierarchy, actor-neutral short-lived handles, narrow automation grants, atomic audited management state, permanent organization tombstones and Personal/Organization/Public ownership selected for placed Speakers and Controllers.
 
-The current implementation remains player-owner/OP and online-OP-only until Milestone 2.5 code lands. Known gaps confirmed in code are: automatic placer UUID assignment with no scope chooser, no ownership check for Speaker shift-trigger or player block breaking, no organization-aware Controller links, and no caller identity in `RuntimeTtsService`. No Milestone 2.5 implementation is claimed yet.
+Milestone 2.5 is now **Partial**. Implemented and unit-tested foundations are immutable organization IDs and terminal tombstones; Public/Organization speech scope; separate Personal/Organization/Public static-audio and world-object ownership; Player/Automation/Integration/System/Anonymous actors; the sealed authorization-scope hierarchy; versioned role expansion; scoped Semantic ID factories; opaque non-serializable access-handle contracts; expiring ownership-transfer records; and one atomic management snapshot containing organizations, memberships, direct grants, transfers, Catalog, pronunciation and append-only audit events. State mutation and its audit event share one revision, the prior generation is retained, organization deletion is rejected and tombstoned IDs cannot be reused.
+
+The active runtime still uses player-owner/OP behavior. Remaining gaps are server-side access-handle authorization and Runtime API enforcement, explicit scope/reviewer provenance in Catalog and pronunciation entries, Speaker/Controller object IDs and scoped ownership, placement/transfer flows, organization-aware links and the management WebUI. Until those land, this foundation is not exposed as a complete multiplayer authorization feature.
 
 ## Build and modules
 
