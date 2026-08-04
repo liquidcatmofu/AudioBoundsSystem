@@ -67,18 +67,18 @@ Exit: prepared assets are addressable independently of display paths and revisio
 
 ## Milestone 2.5 — Organizations, authorization and world ownership
 
-Status: Design review. The proposed contract is documented in [organization-and-authorization.md](organization-and-authorization.md) and ADR-029. Milestone 3 begins only after this authorization milestone is accepted and complete.
+Status: Design accepted; implementation pending. The normative contract is [organization-and-authorization.md](organization-and-authorization.md) and ADR-029. Milestone 3 begins only after this authorization milestone is complete.
 
-1. Add Public and Organization scopes, immutable organization IDs, membership, multi-role permission expansion and OP override.
-2. Add Player, Automation, Integration, System and Anonymous actors plus server-issued access handles.
-3. Persist organization, authorization-grant and audit snapshots atomically in world data. No pre-release schema migration is required.
+1. Add Public and Organization Dynamic Speech scopes plus distinct Personal/Organization/Public static-audio ownership, immutable organization IDs, tombstones, membership, multi-role permission expansion and OP override.
+2. Add Player, Automation, Integration, System and Anonymous actors, the sealed authorization-scope hierarchy and non-persistable server-issued access handles.
+3. Persist organizations, grants, scope-aware Catalog/pronunciation, ownership transfers and logically append-only audit events in one atomic `management-state.json`, retaining the previous generation. No pre-release schema migration is required.
 4. Centralize scoped Semantic IDs while preserving the accepted `SpeechAssetKey` field order and canonical byte format.
 5. Redesign Catalog and pronunciation records with explicit scope and review provenance.
 6. Revise Runtime Speech prepare, availability and cancel operations to accept access handles and enforce request ownership.
-7. Replace Speaker and Audio Controller owner UUIDs with Personal, Organization or Public ownership.
-8. Add server-validated placement-scope selection, ownership transfer and consistent configure/trigger/link/break checks.
+7. Replace Speaker and Audio Controller owner UUIDs with immutable object IDs, ownership revisions and Personal, Organization or Public ownership.
+8. Add server-validated placement-scope selection, expiring two-sided ownership transfer and consistent configure/trigger/link/break checks.
 9. Add organization, membership, Public grant and ownership management surfaces to the authenticated WebUI.
-10. Verify cross-organization isolation, company-specific pronunciation, Public read-only compatibility, narrow automation grants, OP recovery and world-object ownership through unit/component/GameTest/manual multiplayer checks.
+10. Verify cross-organization isolation, company-specific pronunciation, Public read-only compatibility, Archived/Tombstoned rules, non-persisted handle issuance, audit atomicity, narrow automation grants, transfer acceptance, OP recovery and world-object ownership through unit/component/GameTest/manual multiplayer checks.
 
 Exit: two organizations can safely maintain different readings for identical display text, place and operate separately owned world objects, and expose approved Public speech to an unmodified integration without granting mutation or synthesis authority.
 

@@ -1,6 +1,6 @@
 # Organization, Authorization and World-Object Ownership
 
-Status: Draft for pre-implementation review (2026-08-04).
+Status: Normative and accepted after external design review (2026-08-04). This specification is a mandatory Milestone 2.5 gate before Milestone 3.
 
 This document defines the authorization model that must be settled before Dynamic Speech Milestone 3. ABS is unreleased, so this design does not preserve or migrate the current development-only owner and Catalog schemas.
 
@@ -52,6 +52,25 @@ public record SpeechScope(
 
 `PUBLIC` has no organization ID. `ORGANIZATION` requires one. `SYSTEM` may exist as an internal actor or job owner, but it is not a user-selectable speech-data scope.
 
+Dynamic Speech deliberately has no Personal scope in Milestone 2.5. The existing static Audio Library is a separate ownership domain:
+
+```java
+public enum StaticAudioOwnerKind {
+    PERSONAL,
+    ORGANIZATION,
+    PUBLIC
+}
+
+public record StaticAudioOwnership(
+    StaticAudioOwnerKind kind,
+    Optional<UUID> playerId,
+    Optional<OrganizationId> organizationId
+) {
+}
+```
+
+A Personal world object may use approved Public Dynamic Speech and its owner's Personal static Audio Library. It may not synthesize or resolve Organization Dynamic Speech merely because its player owner currently belongs to that organization. Personal Dynamic Speech is not provided by Milestone 2.5; adding it later requires an explicit `SpeechScopeKind.PERSONAL` contract change.
+
 ### Public
 
 Public means reusable, not publicly writable.
@@ -76,11 +95,27 @@ public record Organization(
 
 public enum OrganizationStatus {
     ACTIVE,
-    ARCHIVED
+    ARCHIVED,
+    TOMBSTONED
 }
 ```
 
-`OrganizationId` is an immutable, path-independent identifier matching `[a-z][a-z0-9_-]{1,31}`. A company rename changes only `displayName`. Archived organizations cannot accept new jobs or mutations; their resources remain resolvable according to policy and transferable by OP.
+`OrganizationId` is an immutable, path-independent identifier matching `[a-z][a-z0-9_-]{1,31}`. A company rename changes only `displayName`. IDs are never reused.
+
+Organization lifecycle is explicit:
+
+| Operation | Active | Archived | Tombstoned |
+|---|---:|---:|---:|
+| resolve/play existing approved asset | allowed | allowed | not selected for new resolution |
+| play already configured prepared asset by redstone | allowed | allowed | no active object may remain |
+| live synthesis | allowed with permission | denied | denied |
+| new preparation job | allowed with permission | denied | denied |
+| Production Pack import/export | allowed with permission | denied | denied |
+| Catalog/pronunciation mutation | allowed with permission | denied | denied |
+| ordinary placement/configuration | allowed with permission | denied | denied |
+| OP transfer/recovery | allowed | allowed | historical inspection only |
+
+When an Archived organization's configured playback lacks a prepared asset, resolution returns a diagnostic and never starts synthesis. Organizations are never physically deleted. After all active resources and world objects are transferred or retired, OP may tombstone one with an audited reason. Historical provenance, audit events and IDs remain resolvable for inspection.
 
 ## Scoped Semantic IDs
 
@@ -147,6 +182,47 @@ ANONYMOUS   / abs           / public
 
 Provider-qualified opaque IDs prevent Core from depending on CC:Tweaked, FTB Teams or another optional mod.
 
+## Authorization scopes
+
+Permission evaluation uses a defined common scope hierarchy rather than an unspecified `ResourceScope`.
+
+```java
+public sealed interface AuthorizationScope
+    permits SpeechAuthorizationScope,
+            StaticAudioAuthorizationScope,
+            OrganizationAuthorizationScope,
+            WorldObjectAuthorizationScope,
+            GlobalAuthorizationScope {
+}
+
+public record SpeechAuthorizationScope(
+    SpeechScope speechScope
+) implements AuthorizationScope {
+}
+
+public record StaticAudioAuthorizationScope(
+    StaticAudioOwnership ownership
+) implements AuthorizationScope {
+}
+
+public record OrganizationAuthorizationScope(
+    OrganizationId organizationId
+) implements AuthorizationScope {
+}
+
+public record WorldObjectAuthorizationScope(
+    WorldObjectOwner owner,
+    WorldObjectId objectId
+) implements AuthorizationScope {
+}
+
+public enum GlobalAuthorizationScope implements AuthorizationScope {
+    INSTANCE
+}
+```
+
+`WorldObjectId` is a UUID created with the BlockEntity and persisted in NBT. Dimension and position are mutable location metadata, not object identity. Including both owner and object ID permits per-object grants, transfer revision checks and unambiguous audit after a block position is reused.
+
 ## Permissions and roles
 
 Permissions are checked against an actor and resource scope.
@@ -155,7 +231,7 @@ Permissions are checked against an actor and resource scope.
 boolean hasPermission(
     SpeechAccessHandle access,
     SpeechPermission permission,
-    ResourceScope scope
+    AuthorizationScope scope
 );
 ```
 
@@ -185,9 +261,9 @@ Player membership may contain multiple roles.
 
 | Role | Effective permissions |
 |---|---|
-| Viewer | view organization management data and preview approved/reviewable audio |
+| Viewer | view approved pronunciation, approved assets and coverage summaries only |
 | Editor | Viewer plus pronunciation editing and preparation-job management |
-| Reviewer | Viewer plus pronunciation and Catalog review; editing is not implied |
+| Reviewer | Viewer plus pending/rejected review candidates, review history and pronunciation/Catalog review; editing is not implied |
 | Operator | resolve/synthesize and operate or link organization world objects |
 | Builder | place, configure and break organization world objects |
 | Manager | all organization permissions including membership and ownership transfer |
@@ -232,6 +308,24 @@ public interface RuntimeTtsService {
 
 Each active request records its actor and scope. Cancellation requires the submitting actor, an appropriate scope manager, or OP. Anonymous callers may check availability and resolve existing approved Public assets, but may not cause new synthesis.
 
+`SpeechAccessHandle` is opaque, short-lived and never serializable. It must not be stored in BlockEntity NBT, item NBT, organization snapshots, scheduled jobs, preparation jobs, audit details or integration configuration. Persistent records store only authenticated descriptors such as `SpeechActorRef`, owner, configured scope and grant ID.
+
+Every execution obtains a new handle from the server-side Authorization Service. A scheduled job is reauthorized when it starts, so membership removal or organization archival takes effect without waiting for an old handle to expire. Cancellation may use a refreshed handle for the same actor; the request record retains the submitting actor and scope.
+
+World-object execution follows this lifecycle:
+
+```text
+redstone or scheduled activation
+-> read WorldObjectId, WorldObjectOwner and configured resource scope
+-> construct the registered owner-derived Automation descriptor
+-> Authorization Service validates current owner/status/grants
+-> issue a short-lived SpeechAccessHandle
+-> call RuntimeTtsService
+-> discard the handle after the operation
+```
+
+For an Archived organization, handle issuance permits resolution of an existing approved/prepared asset but denies synthesis and job creation.
+
 ## Integrations without organization support
 
 An integration that knows nothing about ABS authorization remains useful through a deliberately limited compatibility gateway.
@@ -267,7 +361,7 @@ public record WorldObjectOwner(
 }
 ```
 
-The constructor enforces exactly one applicable identifier. Ownerless blocks are invalid. OP may recover an invalid development block but ordinary interaction does not implicitly claim it.
+Each BlockEntity also stores an immutable `WorldObjectId` and monotonically increasing ownership revision. The owner constructor enforces exactly one applicable identifier. Ownerless blocks are invalid. OP may recover an invalid development block but ordinary interaction does not implicitly claim it. Access handles are never stored.
 
 ### Placement selection
 
@@ -295,7 +389,39 @@ The selection remains active for repeated construction until changed, making bul
 
 Removing a player's organization membership immediately removes their management access; it does not change ownership of already placed objects.
 
-Organization archival locks new placement and mutation. Existing objects continue their configured redstone behavior and may be transferred or removed by OP. Organization deletion is prohibited while owned resources or world objects remain.
+Organization archival locks new placement and mutation. Existing objects may play already prepared assets through their configured redstone behavior and may be transferred or removed by OP. Missing audio produces an archived-scope diagnostic without synthesis. Tombstoning is prohibited while owned resources or world objects remain.
+
+### Ownership transfer protocol
+
+Ownership never changes from a one-sided request.
+
+```java
+public enum OwnershipTransferStatus {
+    PENDING,
+    ACCEPTED,
+    REJECTED,
+    EXPIRED,
+    CANCELLED,
+    COMPLETED
+}
+
+public record OwnershipTransferRequest(
+    UUID requestId,
+    WorldObjectId objectId,
+    long expectedOwnershipRevision,
+    WorldObjectOwner source,
+    WorldObjectOwner target,
+    SpeechActorRef initiatedBy,
+    Instant createdAt,
+    Instant expiresAt,
+    OwnershipTransferStatus status
+) {
+}
+```
+
+The source actor needs transfer permission. A Personal target must be accepted by that player; an Organization target by a Manager or a dedicated target-acceptance permission; a Public target by a Public manager. Acceptance compares `expectedOwnershipRevision` with the current BlockEntity revision to reject stale or replayed requests. Completion increments the revision and writes an audit event.
+
+OP may bypass target acceptance only with a nonblank reason. The override is audited. A committed completion event is authoritative: it is written before the server-thread NBT update, and startup reconciliation reapplies it if a crash occurred between those steps. If the event transaction cannot be written, ownership is not changed.
 
 ### Redstone and scheduled operation
 
@@ -307,7 +433,7 @@ Player break actions require ABS ownership permission in addition to vanilla or 
 
 ## Asset-use rules for world objects
 
-- a Personal object may use Public speech and the owner's Personal Library assets; organization-private Dynamic Speech requires organization ownership of the object;
+- a Personal object may use approved Public Dynamic Speech and matching Personal static Audio Library assets owned by that player; Organization Dynamic Speech requires Organization ownership of the object;
 - an Organization object may use its organization's assets plus explicitly permitted Public assets;
 - a Public object may use only Public assets unless OP creates an explicit grant;
 - an object never inherits the current permissions of the player who originally configured it;
@@ -323,7 +449,7 @@ public record SpeechAuditEvent(
     UUID eventId,
     Instant occurredAt,
     SpeechActorRef actor,
-    ResourceScope scope,
+    AuthorizationScope scope,
     String action,
     String targetId,
     Map<String, String> details
@@ -333,17 +459,31 @@ public record SpeechAuditEvent(
 
 Required events include pronunciation review, Catalog review, membership changes, automation grants, ownership transfer, organization archive and OP override. Rejection records may contain an operator-supplied reason. Secrets, Provider credentials and raw bearer material are never logged.
 
+Append-only is a logical API and transaction guarantee:
+
+- normal APIs cannot edit or delete an existing event;
+- event IDs, sequence numbers and payloads are immutable;
+- each new state snapshot retains every previous event plus the new event;
+- the audit event and its management-state mutation are one atomic snapshot replacement;
+- an audit serialization/write failure leaves both in-memory and persisted target state unchanged;
+- the immediately previous valid generation is retained for recovery;
+- OP may export the complete audit history, but export does not remove events.
+
+Cryptographic tamper resistance against a malicious same-JVM mod or filesystem administrator is outside scope. If history size later requires segmentation, immutable JSONL segments may replace embedded events only if the same transaction and export semantics remain.
+
 ## Persistence
 
-Milestone 2.5 introduces world-scoped, schema-versioned, atomically replaced snapshots:
+Milestone 2.5 replaces the development-only Catalog/pronunciation/authorization metadata with one world-scoped management transaction snapshot:
 
 ```text
-abs_speech/organizations.json
-abs_speech/authorization-grants.json
-abs_speech/review-audit.json
+abs_speech/management-state.json
+abs_speech/management-state.previous.json
+abs_speech/audit-exports/<export-id>.jsonl
 ```
 
-Catalog and pronunciation schemas are redesigned to carry explicit scope and review provenance. No compatibility migration is required before the first release. `SpeechAssetKey` field order and key-format version 1 remain unchanged; its semantic ID is produced by the scoped-ID canonicalizer.
+`management-state.json` contains organizations and tombstones, roles and grants, scope-aware Catalog entries, pronunciation entries, pending ownership transfers and the logical append-only audit history. Every management mutation builds and validates the complete next immutable snapshot, writes it atomically, then publishes it in memory. The previous valid generation is retained before replacement. This makes review state and its audit event atomic without a cross-file transaction.
+
+World-object NBT remains the runtime owner mirror. Ownership-transfer completion is first committed in management state and then applied on the server thread; startup reconciliation repairs a missing NBT application. No compatibility migration is required before the first release. `SpeechAssetKey` field order and key-format version 1 remain unchanged; its semantic ID is produced by the scoped-ID canonicalizer.
 
 ## Required tests
 
@@ -361,15 +501,22 @@ Catalog and pronunciation schemas are redesigned to carry explicit scope and rev
 - Controller-to-Speaker cross-scope links are rejected unless explicitly allowed;
 - redstone continues to execute an authorized stored configuration;
 - review and transfer operations record actor, scope, time and target;
-- archived organizations reject new mutations and retain recoverable resources.
+- archived organizations reject new mutations and retain recoverable resources;
+- Archived organization objects play prepared assets but never trigger synthesis;
+- tombstoned IDs remain reserved and historical provenance remains inspectable;
+- Viewer cannot access pending/rejected review candidates while Reviewer can;
+- access handles are absent from every persisted representation and are reissued at execution;
+- audit failure prevents the reviewed or transferred state mutation;
+- transfer acceptance rejects expired and stale ownership revisions;
+- OP transfer override requires and records a reason.
 
 ## Implementation sequence
 
-1. Accept this document and ADR-029 before changing public contracts.
+1. Implement this accepted document and ADR-029 before beginning Milestone 3.
 2. Add scope, organization, actor, role, permission and owner value types.
-3. Add atomic organization, grant and audit persistence.
+3. Add the atomic management-state snapshot containing organization, grant, review, transfer and audit state.
 4. Replace unscoped Semantic ID construction with the centralized scoped factory.
-5. Redesign Catalog and pronunciation schemas without migration code.
+5. Redesign static Library ownership plus Catalog and pronunciation schemas without migration code.
 6. Add access handles and revise Runtime Speech authorization and cancellation ownership.
 7. Replace Speaker/Controller UUID ownership with `WorldObjectOwner`.
 8. Add placement-context selection and server-side validation.
