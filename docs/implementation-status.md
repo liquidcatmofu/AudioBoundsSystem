@@ -102,7 +102,7 @@ Milestone 1 adds the neutral Runtime Speech API and an addon implementation with
 | Runtime voice profiles | Partial | programmatic registry and `providerId/speakerId` compatibility mapping | file-backed named profiles and WebUI are deferred |
 | Immutable speech registration | Implemented and unit tested | full SHA-256 IDs, idempotent atomic registration and duration extraction | runtime storage-capacity policy remains to be defined |
 | Prepared playback integration | Partial | `PreparedSpeechSegment` contains registered lightweight asset IDs; store can resolve them internally | Speaker/Controller consumption of `abs-speech:` references is deferred to announcement integration |
-| Manual Runtime verification | Verified working | user runtime log on 2026-08-04 confirms `availability`, VOICEVOX live synthesis, FFmpeg transcoding, immutable ABS registration and deadline success; request IDs are clickable clipboard-copy components | cancellation remains difficult to exercise against one-second local synthesis; the new click-to-copy presentation awaits a visual runtime check, and direct playback of the returned asset ID is not yet wired |
+| Manual Runtime verification | Verified working | user runtime log on 2026-08-04 confirms `availability`, VOICEVOX live synthesis, FFmpeg transcoding, immutable ABS registration and deadline success; user also confirmed request ID click-to-copy in Minecraft | cancellation remains difficult to exercise against one-second local synthesis; direct playback of the returned asset ID is not yet wired |
 | Prepared Catalog resolution | Missing by milestone boundary | prepared full/phrase/segment enum values remain reserved | Milestone 2 and 3 |
 
 The Runtime service currently resolves cached dynamic synthesis, new live synthesis, subtitle-only and unavailable. It does not claim prepared full utterance, phrase, segment or simplified transit-specific fallback. Simplified wording remains the announcement-side responsibility.
@@ -118,7 +118,7 @@ The nested immutable-asset directory is now traversed by Catalog-aware maintenan
 
 ## Dynamic Speech Milestone 2 status
 
-Milestone 2 is in progress. Its Core persistence foundation is implemented; the administrator WebUI review surfaces and prepared Catalog resolution are not yet complete.
+Milestone 2 is complete. Core persistence, Catalog-aware GC, pronunciation invalidation and the operator review surface are implemented without changing the legacy Library/WebUI contracts.
 
 | Feature | Status | Evidence | Remaining limitation |
 |---|---|---|---|
@@ -128,7 +128,8 @@ Milestone 2 is in progress. Its Core persistence foundation is implemented; the 
 | Catalog-aware asset GC | Implemented and unit tested | current Catalog content hashes protect nested immutable Ogg assets; recent/in-flight files are protected by the scan cutoff | capacity scheduling remains one startup scan |
 | Pronunciation dictionary | Implemented and unit tested | atomic world snapshot, review status, JSON-safe Provider overrides and monotonic entry revisions | no administrator editing endpoint yet |
 | Revision invalidation | Implemented and unit tested | older matching Catalog keys become `STALE` before the new dictionary revision is committed | the conservative two-file sequence can leave assets stale if the later dictionary write fails; it never leaves obsolete assets falsely current |
-| Catalog/pronunciation WebUI | Missing | existing authenticated router and RPC boundary remain available | next Milestone 2 implementation unit |
+| Catalog/pronunciation API | Implemented and component tested | authenticated online-OP check, CSRF enforcement, bounded JSON parsing, Catalog status updates, pronunciation upsert and Ogg preview tests | real multiplayer authorization remains a runtime check |
+| Catalog/pronunciation WebUI | Implemented and syntax checked | OP-only `音声管理` panel lists snapshot revisions, previews Catalog Ogg, approves/rejects assets and adds/edits/reviews pronunciation entries; synthesis-affecting edits auto-increment revision | browser layout and interaction await a manual runtime check |
 
 New world files are:
 

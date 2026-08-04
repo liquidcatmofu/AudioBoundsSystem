@@ -1,31 +1,33 @@
 # Testing Record and Strategy
 
-## Dynamic Speech Milestone 2 (in progress) — 2026-08-04
+## Dynamic Speech Milestone 2 — 2026-08-04
 
-This record covers the completed Core foundation of Milestone 2. It is not the final Milestone exit record because the Catalog/pronunciation WebUI is still pending.
+This is the canonical final result for canonical keys, Catalog snapshots, pronunciation revisions, Catalog-aware GC and the operator review WebUI.
 
 | Field | Result |
 |---|---|
-| Milestone | Dynamic Speech / Manual Provider Milestone 2 — canonical keys, Catalog and pronunciation (Core foundation) |
-| Commit | Uncommitted follow-up based on Milestone 0/1 commit `cc642d0` |
+| Milestone | Dynamic Speech / Manual Provider Milestone 2 — canonical keys, Catalog and pronunciation |
+| Commit | Core persistence `0b5cf83`; operator API/WebUI `566ceaf`; based on Milestone 0/1 commit `cc642d0` |
 | Date | 2026-08-04 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17.0.20 selected explicitly through `JAVA_HOME` |
-| Commands | `rtk ./gradlew :common:test`; `rtk ./gradlew test build` |
-| Passed | 179 ordinary Gradle tests; all six modules built; 53 build tasks completed/up-to-date |
+| Commands | `rtk proxy node --check common/src/main/resources/webui/app.js`; `rtk ./gradlew :common:test`; `rtk ./gradlew test build`; `rtk ./gradlew :forge:runGameTestServer` |
+| Passed | JavaScript syntax check; 185 ordinary Gradle tests; all six modules built; all six required Forge GameTests |
 | Failed | 0 final verification commands |
-| Skipped | Forge GameTest and manual Minecraft checks because this unit changes pure persistence, startup initialization and startup orphan scanning but not block/playback behavior; final Milestone 2 GameTest remains required |
-| Manual checks | Inspected exact canonical bytes, persisted key ID verification, schema gates, atomic replacement order, synthesized/manual status separation and GC namespace boundaries |
-| Known limitations | Catalog/pronunciation WebUI, prepared Catalog resolution, snapshot recovery/history and runtime capacity checks remain. Dictionary revision update intentionally marks old Catalog assets stale before saving the dictionary, so a failed second write is conservative rather than falsely current. |
-| Evidence / CI URL | Local command output in this Codex task; no CI URL because the follow-up is not yet pushed |
+| Skipped | Manual browser layout/interaction, multiplayer OP rejection and real Catalog Ogg listening; these require the user's running Minecraft/WebUI environment |
+| Manual checks | Inspected exact canonical bytes, persisted key ID verification, schema gates, atomic replacement order, synthesized/manual status separation, GC namespace boundaries, online-OP authorization, CSRF policy and DOM ID wiring. User separately confirmed the preceding Runtime requestId click-to-copy presentation. |
+| Known limitations | Prepared Catalog resolution belongs to Milestone 3. Snapshot recovery/history and runtime storage-capacity checks remain. Dictionary revision update intentionally marks old Catalog assets stale before saving the dictionary, so a failed second write is conservative rather than falsely current. |
+| Evidence / CI URL | Local command output in this Codex task; commits are local and no CI URL is available until pushed |
 
 Current results:
 
 ```text
-common:test: BUILD SUCCESSFUL in 11s
-test build:  179 tests passed; BUILD SUCCESSFUL in 17s (53 actionable tasks)
+JavaScript: syntax check passed
+common:test: BUILD SUCCESSFUL in 14s
+test build:  185 tests passed; BUILD SUCCESSFUL in 13s (53 actionable tasks)
+GameTest:   all 6 required tests passed; BUILD SUCCESSFUL in 35s
 ```
 
-New coverage includes the fixed specification golden vector, NFC-equivalent identity collision, revision-sensitive identity, Catalog commit/reload and tamper rejection, manual-status separation, Catalog-aware orphan protection, pronunciation reload and automatic `STALE` transition.
+New coverage includes the fixed specification golden vector, NFC-equivalent identity collision, revision-sensitive identity, Catalog commit/reload and tamper rejection, manual-status separation, Catalog-aware orphan protection, pronunciation reload and automatic `STALE` transition, same-revision review-only edits, OP/CSRF enforcement, malformed request rejection, Catalog approval and bounded authenticated Ogg preview.
 
 ## Dynamic Speech Milestone 1 — 2026-08-04
 
@@ -76,7 +78,7 @@ asset: abs-speech:sha256:0faeb1d0c69aaeeeb0ade34bf9606c91a856c379de106c4d2b517c9
 
 This confirms the real Provider-to-transcode-to-immutable-registration path. `PROVIDER_STATE_UNKNOWN` is expected before the first Provider observation because availability checks do not perform blocking network probes.
 
-After this report, Runtime command request IDs were changed to cyan underlined chat components using Minecraft's `COPY_TO_CLIPBOARD` action. Java 17 `test build` still passed all 179 tests in 10 seconds; clicking the component remains a short visual runtime check.
+After this report, Runtime command request IDs were changed to cyan underlined chat components using Minecraft's `COPY_TO_CLIPBOARD` action. Java 17 `test build` still passed all 179 tests in 10 seconds, and the user confirmed the click-to-copy behavior in Minecraft.
 
 ## Dynamic Speech Milestone 0 — 2026-08-04
 
