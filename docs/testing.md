@@ -40,8 +40,8 @@ This is the canonical Milestone 1 result for the neutral Runtime Speech API, add
 | Commands | `rtk ./gradlew test --no-daemon`; `rtk ./gradlew build --no-daemon`; `rtk ./gradlew :forge:runGameTestServer --no-daemon`; `rtk lychee docs/*.md`; `rtk git diff --check` |
 | Passed | 169 ordinary Gradle tests; all six required Forge GameTests; all six modules built; Markdown links and whitespace checks passed |
 | Failed | 0 final verification commands |
-| Skipped | Executing the new OP commands against a real VOICEVOX/AivisSpeech instance, external-addon invocation, live server start/stop cancellation and prepared asset playback; these remain manual/runtime checks |
-| Manual checks | Inspected the new service lifecycle, main-thread boundary, `TTSBridge` v1 compatibility, bounded queue, full-hash asset namespace, world-scoped timing persistence and Runtime command authorization/arguments/output |
+| Skipped | External-addon invocation, live server stop/cancellation and prepared asset playback; these remain manual/runtime checks |
+| Manual checks | User executed the OP commands with `voicevox/1` on 2026-08-04. Availability returned immediate subtitle readiness with non-blocking `PROVIDER_STATE_UNKNOWN`; prepare then completed via `LIVE_DYNAMIC_SYNTHESIS`, met its deadline, transcoded WAV to Ogg and registered full-hash asset `0faeb1d0c69aaeeeb0ade34bf9606c91a856c379de106c4d2b517c9450467c1f`. Also inspected service lifecycle, main-thread boundary, `TTSBridge` v1 compatibility and bounded queue. |
 | Known limitations | File-backed named voice profiles, Catalog approval/STALE state, Catalog-aware GC, prepared full/phrase/segment resolution and direct Speaker consumption of `abs-speech:` assets are later milestones. Transfer and client decode-start estimates use conservative defaults. The running Codex process still resolved bare `java` to Temurin 8 after the user's Scoop change, so verification explicitly selected Temurin 17. |
 | Evidence / CI URL | Local command output in this Codex task; committed locally as `cc642d0`, not pushed |
 
@@ -64,6 +64,17 @@ New automated coverage includes:
 - emergency-before-background queue ordering and capacity rejection;
 - cancellation of owned work;
 - persisted per-stage exponential moving averages.
+
+Manual Runtime evidence reported by the user:
+
+```text
+availability: READY / SUBTITLE_ONLY / PROVIDER_STATE_UNKNOWN
+prepare: LIVE_DYNAMIC_SYNTHESIS / metDeadline=true
+transcode: 113708-byte WAV -> 17199-byte Ogg
+asset: abs-speech:sha256:0faeb1d0c69aaeeeb0ade34bf9606c91a856c379de106c4d2b517c9450467c1f
+```
+
+This confirms the real Provider-to-transcode-to-immutable-registration path. `PROVIDER_STATE_UNKNOWN` is expected before the first Provider observation because availability checks do not perform blocking network probes.
 
 ## Dynamic Speech Milestone 0 — 2026-08-04
 

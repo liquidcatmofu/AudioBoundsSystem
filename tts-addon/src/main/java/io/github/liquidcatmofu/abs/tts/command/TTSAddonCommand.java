@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.time.Instant;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
@@ -173,6 +174,11 @@ public final class TTSAddonCommand {
         service.prepare(request).whenComplete((result, error) ->
                 source.getServer().execute(() -> {
                     if (error != null) {
+                        if (isCancellation(error)) {
+                            source.sendSuccess(() -> Component.literal(
+                                    "[ABS TTS] Runtime prepareキャンセル: requestId=" + request.id()), false);
+                            return;
+                        }
                         source.sendFailure(Component.literal(
                                 "[ABS TTS] Runtime prepare失敗: requestId=" + request.id()
                                         + " error=" + rootMessage(error)));
@@ -260,5 +266,14 @@ public final class TTSAddonCommand {
         while (root.getCause() != null) root = root.getCause();
         String message = root.getMessage();
         return root.getClass().getSimpleName() + (message == null ? "" : ": " + message);
+    }
+
+    private static boolean isCancellation(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof CancellationException) return true;
+            current = current.getCause();
+        }
+        return false;
     }
 }
