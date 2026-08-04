@@ -10,6 +10,9 @@ The existing synchronous `io.github.liquidcatmofu.abs.ttsbridge` API remains unc
 
 ```java
 RuntimeTtsService service = RuntimeTtsServiceRegistry.get().orElseThrow();
+SpeechAccessHandle access = authenticatedServerAdapter.issueAccess(
+        authenticatedExecutionContext,
+        new SpeechAuthorizationScope(SpeechScope.publicScope()));
 SpeechRequest request = new SpeechRequest(
         SpeechRequestId.random(),
         new VoiceProfileId("voicevox/1"),
@@ -19,8 +22,10 @@ SpeechRequest request = new SpeechRequest(
         CachePolicy.USE_OR_CREATE,
         ResolutionPolicy.standard());
 
-CompletableFuture<SpeechResolutionResult> future = service.prepare(request);
+CompletableFuture<SpeechResolutionResult> future = service.prepare(access, request);
 ```
+
+Callers cannot construct an access handle. A server-side adapter authenticates the actual player, world object, automation or integration execution context and issues an opaque handle bound to its target scope. Handles expire after 30 seconds by default and must be obtained again for scheduled execution or cancellation; they must never be stored in NBT, JSON, jobs or integration configuration.
 
 `prepare` never performs Provider, FFmpeg, hashing or audio registration work on the caller thread. A successful effective method contains `Optional<PreparedSpeech>`; only `UNAVAILABLE` has an empty value. `SUBTITLE_ONLY` contains a subtitle track and zero audio segments.
 
@@ -28,7 +33,7 @@ Each audio segment contains an ABS asset ID, full lowercase SHA-256 and estimate
 
 ## Availability
 
-`checkAvailability` is a bounded snapshot check. It may inspect the synthesis cache and recent Provider discovery state, but it does not make a network probe or start synthesis synchronously. A stale or absent Provider snapshot yields `UNKNOWN` unless an immediately usable cache or allowed subtitle fallback makes the request `READY`.
+`checkAvailability(access, request)` is a bounded, authorized snapshot check. It may inspect the synthesis cache and recent Provider discovery state, but it does not make a network probe or start synthesis synchronously. A stale or absent Provider snapshot yields `UNKNOWN` unless an immediately usable authorized cache or allowed subtitle fallback makes the request `READY`.
 
 Availability methods and deadline estimates are advisory. `prepare` rechecks Provider state and the deadline on its worker because external state can change between calls.
 
@@ -52,11 +57,13 @@ When live synthesis is predicted to miss `requiredBy`, the resolver chooses an a
 
 Cache policy does not override `ResolutionPolicy`. For example, `USE_OR_CREATE` cannot authorize live synthesis when live synthesis is disallowed.
 
+Cache policy also does not grant authority. The current dynamic-synthesis cache is not an approved Catalog asset, so reading it and causing live synthesis both require `SPEECH_SYNTHESIZE`. An actor with only `SPEECH_RESOLVE_APPROVED` receives an allowed subtitle fallback until prepared approved-Catalog resolution is added.
+
 ## Priority, capacity and cancellation
 
 The addon owns two Runtime Speech workers and accepts at most 256 queued requests by default. Queued ordering is `EMERGENCY`, `TIME_CRITICAL`, `NORMAL_ANNOUNCEMENT`, then `BACKGROUND_PREPARATION`, with FIFO ordering inside a priority.
 
-`cancel(requestId)` is idempotent. It removes queued work or interrupts an owned worker. Provider sockets and FFmpeg retain their existing timeout and forced-termination safeguards. Cancellation never deletes a completed immutable asset. Server stop cancels outstanding work, closes the executor and clears the service registry slot.
+`cancel(access, requestId)` is idempotent for an unknown or completed request. An active request may be cancelled by its submitting actor using a refreshed handle for the same scope, a scope actor with `PREPARATION_JOB_MANAGE`, or OP. Unauthorized cancellation fails without affecting the request. Authorized cancellation removes queued work or interrupts an owned worker. Provider sockets and FFmpeg retain their existing timeout and forced-termination safeguards. Cancellation never deletes a completed immutable asset. Server stop cancels outstanding work, closes the executor and clears the service registry slot.
 
 ## Manual verification commands
 
@@ -76,4 +83,4 @@ Registered files can be inspected under the active world at `abs_cache/speech/<s
 
 ## Compatibility
 
-Runtime Speech v1 is additive. Existing `TTSBridge` methods, WebUI routes, `TTSProvider` implementations, `LibraryTts` entries and `lib:` playback references remain supported. `TTSProvider.capabilities()` is a default method, so existing implementations remain source compatible.
+The unreleased Runtime Speech signatures were intentionally revised to require `SpeechAccessHandle`; no unauthenticated compatibility overload is provided. Existing `TTSBridge` methods, WebUI routes, `TTSProvider` implementations, `LibraryTts` entries and `lib:` playback references remain supported. `TTSProvider.capabilities()` is a default method, so existing implementations remain source compatible.

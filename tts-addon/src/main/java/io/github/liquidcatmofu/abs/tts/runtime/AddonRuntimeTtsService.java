@@ -1,5 +1,12 @@
 package io.github.liquidcatmofu.abs.tts.runtime;
 
+import io.github.liquidcatmofu.abs.authorization.AuthorizationScope;
+import io.github.liquidcatmofu.abs.authorization.SpeechAccessHandle;
+import io.github.liquidcatmofu.abs.authorization.SpeechActorRef;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationDecision;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationService;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry;
+import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.server.SpeechAudioAssetStore;
 import io.github.liquidcatmofu.abs.speech.AvailabilityStatus;
 import io.github.liquidcatmofu.abs.speech.CachePolicy;
@@ -50,6 +57,7 @@ public final class AddonRuntimeTtsService implements RuntimeTtsService, AutoClos
     private final SpeechAssetRegistrar registrar;
     private final DeadlineEstimateSource estimates;
     private final Clock clock;
+    private final SpeechAuthorizationService authorization;
     private final ThreadPoolExecutor executor;
     private final Semaphore capacity;
     private final Map<SpeechRequestId, PriorityTask> active = new ConcurrentHashMap<>();
@@ -58,13 +66,16 @@ public final class AddonRuntimeTtsService implements RuntimeTtsService, AutoClos
 
     public AddonRuntimeTtsService(AddonTTSBridge bridge) {
         this(bridge, SpeechAudioAssetStore::register, new RuntimeDeadlineEstimator(),
-                Clock.systemUTC(), DEFAULT_PARALLELISM, DEFAULT_MAX_QUEUED);
+                Clock.systemUTC(), DEFAULT_PARALLELISM, DEFAULT_MAX_QUEUED,
+                registeredAuthorizationService());
     }
 
     AddonRuntimeTtsService(AddonTTSBridge bridge, SpeechAssetRegistrar registrar,
                            DeadlineEstimateSource estimates, Clock clock,
-                           int parallelism, int maxQueued) {
-        if (bridge == null || registrar == null || estimates == null || clock == null) {
+                           int parallelism, int maxQueued,
+                           SpeechAuthorizationService authorization) {
+        if (bridge == null || registrar == null || estimates == null || clock == null
+                || authorization == null) {
             throw new IllegalArgumentException("runtime service dependencies are required");
         }
         if (parallelism < 1 || maxQueued < 0) {
@@ -74,6 +85,7 @@ public final class AddonRuntimeTtsService implements RuntimeTtsService, AutoClos
         this.registrar = registrar;
         this.estimates = estimates;
         this.clock = clock;
+        this.authorization = authorization;
         this.capacity = new Semaphore(parallelism + maxQueued);
         this.executor = new ThreadPoolExecutor(
                 parallelism, parallelism, 0L, TimeUnit.MILLISECONDS,
@@ -81,14 +93,28 @@ public final class AddonRuntimeTtsService implements RuntimeTtsService, AutoClos
     }
 
     @Override
-    public CompletableFuture<SpeechResolutionResult> prepare(SpeechRequest request) {
+    public CompletableFuture<SpeechResolutionResult> prepare(
+            SpeechAccessHandle access, SpeechRequest request) {
         if (request == null) return CompletableFuture.failedFuture(new IllegalArgumentException("request is required"));
         if (closed.get()) return CompletableFuture.failedFuture(new IllegalStateException("runtime service is closed"));
+        Instant now = clock.instant();
+        SpeechAuthorizationDecision resolution = authorization.check(
+                access, SpeechPermission.SPEECH_RESOLVE_APPROVED, now);
+        if (!resolution.allowed()) return CompletableFuture.failedFuture(denied(resolution));
+        SpeechActorRef actor;
+        AuthorizationScope scope;
+        try {
+            actor = authorization.actor(access, now);
+            scope = authorization.scope(access, now);
+        } catch (SecurityException e) {
+            return CompletableFuture.failedFuture(e);
+        }
         if (!capacity.tryAcquire()) {
             return CompletableFuture.failedFuture(new RejectedExecutionException("runtime speech queue is full"));
         }
 
-        PriorityTask task = new PriorityTask(request, sequence.getAndIncrement(), clock.instant());
+        PriorityTask task = new PriorityTask(access, actor, scope,
+                request, sequence.getAndIncrement(), now);
         if (active.putIfAbsent(request.id(), task) != null) {
             capacity.release();
             return CompletableFuture.failedFuture(new IllegalArgumentException("duplicate speech request id"));
@@ -104,10 +130,23 @@ public final class AddonRuntimeTtsService implements RuntimeTtsService, AutoClos
     }
 
     @Override
-    public SpeechAvailability checkAvailability(SpeechRequest request) {
+    public SpeechAvailability checkAvailability(SpeechAccessHandle access, SpeechRequest request) {
         if (request == null) throw new IllegalArgumentException("request is required");
         List<SpeechDiagnostic> diagnostics = new ArrayList<>();
         EnumSet<SpeechResolutionMethod> methods = EnumSet.noneOf(SpeechResolutionMethod.class);
+        SpeechAuthorizationDecision resolution = authorization.check(
+                access, SpeechPermission.SPEECH_RESOLVE_APPROVED, clock.instant());
+        if (!resolution.allowed()) {
+            diagnostics.add(authorizationDiagnostic(resolution));
+            return new SpeechAvailability(
+                    AvailabilityStatus.UNAVAILABLE, methods, Optional.empty(), diagnostics);
+        }
+        SpeechAuthorizationDecision synthesisPermission = authorization.check(
+                access, SpeechPermission.SPEECH_SYNTHESIZE, clock.instant());
+        if (!synthesisPermission.allowed()) {
+            diagnostics.add(authorizationDiagnostic(synthesisPermission));
+            return fallbackAvailability(request, methods, diagnostics, AvailabilityStatus.UNAVAILABLE);
+        }
         RuntimeVoiceProfile profile = RuntimeVoiceProfileRegistry.resolve(request.voiceProfile()).orElse(null);
         if (profile == null) {
             diagnostics.add(SpeechDiagnostic.error("VOICE_PROFILE_UNKNOWN", "Voice profile is not configured"));
@@ -161,10 +200,14 @@ public final class AddonRuntimeTtsService implements RuntimeTtsService, AutoClos
     }
 
     @Override
-    public void cancel(SpeechRequestId requestId) {
+    public void cancel(SpeechAccessHandle access, SpeechRequestId requestId) {
         if (requestId == null) return;
         PriorityTask task = active.get(requestId);
-        if (task != null) task.cancel();
+        if (task == null) return;
+        if (!authorization.canCancel(access, task.submittedBy, task.requestScope, clock.instant())) {
+            throw new SecurityException("CANCEL_NOT_AUTHORIZED: actor cannot cancel this speech request");
+        }
+        task.cancel();
     }
 
     @Override
@@ -182,6 +225,9 @@ public final class AddonRuntimeTtsService implements RuntimeTtsService, AutoClos
     private SpeechResolutionResult resolve(PriorityTask task) throws Exception {
         SpeechRequest request = task.request;
         checkCancelled(task);
+        SpeechAuthorizationDecision resolution = authorization.check(
+                task.access, SpeechPermission.SPEECH_RESOLVE_APPROVED, clock.instant());
+        if (!resolution.allowed()) throw denied(resolution);
         RuntimeVoiceProfile profile = RuntimeVoiceProfileRegistry.resolve(request.voiceProfile()).orElse(null);
         List<SpeechDiagnostic> diagnostics = new ArrayList<>();
         if (profile == null) {
@@ -191,6 +237,13 @@ public final class AddonRuntimeTtsService implements RuntimeTtsService, AutoClos
         if (request.resolutionPolicy().approvedManualOnly()) {
             diagnostics.add(SpeechDiagnostic.info(
                     "APPROVED_MANUAL_ONLY", "Dynamic synthesis is disabled by resolution policy"));
+            return fallbackResult(request, diagnostics);
+        }
+
+        SpeechAuthorizationDecision synthesisPermission = authorization.check(
+                task.access, SpeechPermission.SPEECH_SYNTHESIZE, clock.instant());
+        if (!synthesisPermission.allowed()) {
+            diagnostics.add(authorizationDiagnostic(synthesisPermission));
             return fallbackResult(request, diagnostics);
         }
 
@@ -229,6 +282,9 @@ public final class AddonRuntimeTtsService implements RuntimeTtsService, AutoClos
         }
 
         checkCancelled(task);
+        synthesisPermission = authorization.check(
+                task.access, SpeechPermission.SPEECH_SYNTHESIZE, clock.instant());
+        if (!synthesisPermission.allowed()) throw denied(synthesisPermission);
         CachePolicy livePolicy = afterCacheMiss(request.cachePolicy());
         byte[] ogg = bridge.synthesize(synthesis, livePolicy);
         checkCancelled(task);
@@ -334,6 +390,18 @@ public final class AddonRuntimeTtsService implements RuntimeTtsService, AutoClos
                         "source", estimate.hasMeasuredStage() ? "measured-and-default" : "conservative-default"));
     }
 
+    private SpeechDiagnostic authorizationDiagnostic(SpeechAuthorizationDecision decision) {
+        return SpeechDiagnostic.warning(decision.code(), decision.message());
+    }
+
+    private SecurityException denied(SpeechAuthorizationDecision decision) {
+        return new SecurityException(decision.code() + ": " + decision.message());
+    }
+
+    private static SpeechAuthorizationService registeredAuthorizationService() {
+        return SpeechAuthorizationServiceRegistry.delegating();
+    }
+
     private void checkCancelled(PriorityTask task) {
         if (task.cancelled.get() || Thread.currentThread().isInterrupted()) {
             throw new CancellationException("speech request was cancelled");
@@ -350,6 +418,9 @@ public final class AddonRuntimeTtsService implements RuntimeTtsService, AutoClos
     }
 
     private final class PriorityTask implements Runnable, Comparable<PriorityTask> {
+        private final SpeechAccessHandle access;
+        private final SpeechActorRef submittedBy;
+        private final AuthorizationScope requestScope;
         private final SpeechRequest request;
         private final long sequenceNumber;
         private final Instant submittedAt;
@@ -357,7 +428,12 @@ public final class AddonRuntimeTtsService implements RuntimeTtsService, AutoClos
         private final AtomicBoolean cancelled = new AtomicBoolean();
         private volatile Thread runner;
 
-        private PriorityTask(SpeechRequest request, long sequenceNumber, Instant submittedAt) {
+        private PriorityTask(SpeechAccessHandle access, SpeechActorRef submittedBy,
+                             AuthorizationScope requestScope, SpeechRequest request,
+                             long sequenceNumber, Instant submittedAt) {
+            this.access = access;
+            this.submittedBy = submittedBy;
+            this.requestScope = requestScope;
             this.request = request;
             this.sequenceNumber = sequenceNumber;
             this.submittedAt = submittedAt;
@@ -376,6 +452,8 @@ public final class AddonRuntimeTtsService implements RuntimeTtsService, AutoClos
                 if (!cancelled.get()) result.complete(resolve(this));
             } catch (CancellationException e) {
                 result.cancel(false);
+            } catch (SecurityException e) {
+                result.completeExceptionally(e);
             } catch (Throwable e) {
                 if (subtitleAllowed(request)) {
                     result.complete(fallbackResult(request, List.of(

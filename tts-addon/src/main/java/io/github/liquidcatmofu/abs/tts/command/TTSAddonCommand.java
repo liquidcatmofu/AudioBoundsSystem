@@ -9,6 +9,13 @@ import io.github.liquidcatmofu.abs.tts.TTSAddon;
 import io.github.liquidcatmofu.abs.tts.TTSProviderRegistry;
 import io.github.liquidcatmofu.abs.tts.api.TTSProvider;
 import io.github.liquidcatmofu.abs.tts.cache.TTSAudioCache;
+import io.github.liquidcatmofu.abs.authorization.SpeechAccessHandle;
+import io.github.liquidcatmofu.abs.authorization.SpeechActorRef;
+import io.github.liquidcatmofu.abs.authorization.SpeechActorType;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationService;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationScope;
+import io.github.liquidcatmofu.abs.authorization.SpeechScope;
 import io.github.liquidcatmofu.abs.speech.CachePolicy;
 import io.github.liquidcatmofu.abs.speech.ResolutionPolicy;
 import io.github.liquidcatmofu.abs.speech.RuntimeTtsService;
@@ -24,6 +31,7 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.Style;
+import net.minecraft.server.level.ServerPlayer;
 
 import java.util.Map;
 import java.util.List;
@@ -174,7 +182,8 @@ public final class TTSAddonCommand {
                 .append(Component.literal(" profile=" + request.voiceProfile()
                         + " requiredBy=" + request.requiredBy())), false);
 
-        service.prepare(request).whenComplete((result, error) ->
+        SpeechAccessHandle access = runtimeOperatorAccess(source);
+        service.prepare(access, request).whenComplete((result, error) ->
                 source.getServer().execute(() -> {
                     if (error != null) {
                         if (isCancellation(error)) {
@@ -216,7 +225,8 @@ public final class TTSAddonCommand {
             return 0;
         }
         try {
-            var availability = service.checkAvailability(runtimeRequest(ctx));
+            var availability = service.checkAvailability(
+                    runtimeOperatorAccess(source), runtimeRequest(ctx));
             String methods = availability.availableMethods().stream()
                     .map(Enum::name).sorted().collect(Collectors.joining(","));
             String diagnostics = availability.diagnostics().stream()
@@ -243,7 +253,7 @@ public final class TTSAddonCommand {
         try {
             SpeechRequestId id = new SpeechRequestId(
                     UUID.fromString(StringArgumentType.getString(ctx, "requestId")));
-            service.cancel(id);
+            service.cancel(runtimeOperatorAccess(source), id);
             source.sendSuccess(() -> Component.literal(
                             "[ABS TTS] Runtime cancel要求を受け付けました: requestId=")
                     .append(copyableRequestId(id)), false);
@@ -265,6 +275,16 @@ public final class TTSAddonCommand {
                 Instant.now().plusSeconds(deadlineSeconds),
                 CachePolicy.USE_OR_CREATE,
                 ResolutionPolicy.standard());
+    }
+
+    private static SpeechAccessHandle runtimeOperatorAccess(CommandSourceStack source) {
+        SpeechAuthorizationService authorization = SpeechAuthorizationServiceRegistry.get().orElseThrow(() ->
+                new IllegalStateException("speech authorization service is not registered"));
+        SpeechActorRef actor = source.getEntity() instanceof ServerPlayer player
+                ? SpeechActorRef.player(player.getUUID())
+                : new SpeechActorRef(SpeechActorType.SYSTEM, "minecraft-command", source.getTextName());
+        return authorization.issueOperatorHandle(actor,
+                new SpeechAuthorizationScope(SpeechScope.publicScope()), Instant.now());
     }
 
     private static String rootMessage(Throwable error) {

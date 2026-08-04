@@ -104,13 +104,17 @@ class OrganizationAuthorizationContractsTest {
         Instant now = Instant.parse("2026-08-04T00:00:00Z");
         SpeechActorRef actor = SpeechActorRef.anonymous("cc_tweaked");
         SpeechAccessHandle handle = new SpeechAccessHandle(
-                UUID.randomUUID(), actor, now.plusSeconds(30), 7);
+                UUID.randomUUID(), UUID.randomUUID(), actor,
+                new SpeechAuthorizationScope(SpeechScope.publicScope()), false,
+                now.plusSeconds(30), 7);
 
         assertEquals(actor, handle.actor());
         assertEquals(7, handle.grantRevision());
         assertFalse(handle.isExpiredAt(now.plusSeconds(29)));
         assertTrue(handle.isExpiredAt(now.plusSeconds(30)));
         assertFalse(handle.toString().contains("token"));
+        assertEquals(0, SpeechAccessHandle.class.getConstructors().length);
+        assertFalse(java.io.Serializable.class.isAssignableFrom(SpeechAccessHandle.class));
     }
 
     private static SpeechAssetKey key(ScopedSemanticId semanticId) {

@@ -1,5 +1,13 @@
 package io.github.liquidcatmofu.abs.tts.runtime;
 
+import io.github.liquidcatmofu.abs.authorization.AuthorizationScope;
+import io.github.liquidcatmofu.abs.authorization.GlobalAuthorizationScope;
+import io.github.liquidcatmofu.abs.authorization.SpeechAccessHandle;
+import io.github.liquidcatmofu.abs.authorization.SpeechActorRef;
+import io.github.liquidcatmofu.abs.authorization.SpeechActorType;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationDecision;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationService;
+import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.speech.AvailabilityStatus;
 import io.github.liquidcatmofu.abs.speech.CachePolicy;
 import io.github.liquidcatmofu.abs.speech.RegisteredSpeechAsset;
@@ -40,13 +48,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AddonRuntimeTtsServiceTest {
     private static final Instant NOW = Instant.parse("2026-08-04T00:00:00Z");
     private static final String HASH = "0".repeat(64);
+    private static final SpeechAuthorizationService AUTHORIZATION = new AllowAllAuthorizationService();
 
     @Test
     void resolvesCachedSynthesisAndRegistersALightweightAssetReference() throws Exception {
         FakeBridge bridge = new FakeBridge();
         bridge.cached = "OggS-cached".getBytes(StandardCharsets.UTF_8);
         try (AddonRuntimeTtsService service = service(bridge, Duration.ofSeconds(5), 1, 4)) {
-            var result = service.prepare(request("cached", NOW.plusSeconds(30), policy(true, false)))
+            var result = service.prepare(access(), request("cached", NOW.plusSeconds(30), policy(true, false)))
                     .get(5, TimeUnit.SECONDS);
 
             assertEquals(SpeechResolutionMethod.CACHED_DYNAMIC_SYNTHESIS, result.method());
@@ -62,7 +71,7 @@ class AddonRuntimeTtsServiceTest {
     void fallsBackToSubtitlesWhenLiveSynthesisRisksTheDeadline() throws Exception {
         FakeBridge bridge = new FakeBridge();
         try (AddonRuntimeTtsService service = service(bridge, Duration.ofSeconds(20), 1, 4)) {
-            var result = service.prepare(request("risk", NOW.plusSeconds(1), policy(true, false)))
+            var result = service.prepare(access(), request("risk", NOW.plusSeconds(1), policy(true, false)))
                     .get(5, TimeUnit.SECONDS);
 
             assertEquals(SpeechResolutionMethod.SUBTITLE_ONLY, result.method());
@@ -76,7 +85,7 @@ class AddonRuntimeTtsServiceTest {
     void continuesLiveSynthesisAfterTheDeadlineOnlyWhenPolicyAllowsIt() throws Exception {
         FakeBridge bridge = new FakeBridge();
         try (AddonRuntimeTtsService service = service(bridge, Duration.ofSeconds(20), 1, 4)) {
-            var result = service.prepare(request("late", NOW.minusSeconds(1), policy(false, true)))
+            var result = service.prepare(access(), request("late", NOW.minusSeconds(1), policy(false, true)))
                     .get(5, TimeUnit.SECONDS);
 
             assertEquals(SpeechResolutionMethod.LIVE_DYNAMIC_SYNTHESIS, result.method());
@@ -90,7 +99,7 @@ class AddonRuntimeTtsServiceTest {
         FakeBridge bridge = new FakeBridge();
         bridge.providerAvailable = false;
         try (AddonRuntimeTtsService service = service(bridge, Duration.ofSeconds(1), 1, 4)) {
-            var result = service.prepare(request("unavailable", NOW.plusSeconds(30), policy(false, false)))
+            var result = service.prepare(access(), request("unavailable", NOW.plusSeconds(30), policy(false, false)))
                     .get(5, TimeUnit.SECONDS);
 
             assertEquals(SpeechResolutionMethod.UNAVAILABLE, result.method());
@@ -106,7 +115,7 @@ class AddonRuntimeTtsServiceTest {
         bridge.cachedAvailability = Optional.of(true);
         try (AddonRuntimeTtsService service = service(bridge, Duration.ofSeconds(20), 1, 4)) {
             var availability = service.checkAvailability(
-                    request("availability", NOW.plusSeconds(1), policy(false, false)));
+                    access(), request("availability", NOW.plusSeconds(1), policy(false, false)));
 
             assertEquals(AvailabilityStatus.DEADLINE_RISK, availability.status());
             assertTrue(availability.availableMethods().contains(
@@ -120,11 +129,44 @@ class AddonRuntimeTtsServiceTest {
         FakeBridge bridge = new FakeBridge();
         try (AddonRuntimeTtsService service = service(bridge, Duration.ofSeconds(1), 1, 4)) {
             var availability = service.checkAvailability(
-                    request("unknown", NOW.plusSeconds(30), policy(false, false)));
+                    access(), request("unknown", NOW.plusSeconds(30), policy(false, false)));
 
             assertEquals(AvailabilityStatus.UNKNOWN, availability.status());
             assertTrue(availability.availableMethods().isEmpty());
             assertEquals(0, bridge.availabilityProbes);
+        }
+    }
+
+    @Test
+    void resolveOnlyActorCannotUseDynamicCacheOrCauseLiveSynthesis() throws Exception {
+        FakeBridge bridge = new FakeBridge();
+        bridge.cached = "OggS-unreviewed-cache".getBytes(StandardCharsets.UTF_8);
+        SpeechAuthorizationService resolveOnly = new FixedAuthorizationService(true, false, true);
+        try (AddonRuntimeTtsService service = service(
+                bridge, Duration.ofSeconds(1), 1, 4, resolveOnly)) {
+            var result = service.prepare(null,
+                    request("viewer", NOW.plusSeconds(30), policy(true, false)))
+                    .get(5, TimeUnit.SECONDS);
+
+            assertEquals(SpeechResolutionMethod.SUBTITLE_ONLY, result.method());
+            assertEquals(0, bridge.synthesisCalls);
+            assertTrue(result.diagnostics().stream()
+                    .anyMatch(diagnostic -> "PERMISSION_DENIED".equals(diagnostic.code())));
+        }
+    }
+
+    @Test
+    void prepareFailsClosedWhenApprovedResolutionIsNotAuthorized() {
+        FakeBridge bridge = new FakeBridge();
+        SpeechAuthorizationService denied = new FixedAuthorizationService(false, false, false);
+        try (AddonRuntimeTtsService service = service(
+                bridge, Duration.ofSeconds(1), 1, 4, denied)) {
+            var future = service.prepare(null,
+                    request("denied", NOW.plusSeconds(30), policy(true, false)));
+
+            CompletionException error = assertThrows(CompletionException.class, future::join);
+            assertTrue(error.getCause() instanceof SecurityException);
+            assertEquals(0, bridge.synthesisCalls);
         }
     }
 
@@ -134,10 +176,10 @@ class AddonRuntimeTtsServiceTest {
         bridge.block = true;
         try (AddonRuntimeTtsService service = service(bridge, Duration.ofMillis(1), 1, 4)) {
             SpeechRequest request = request("cancel", NOW.plusSeconds(30), policy(false, true));
-            var future = service.prepare(request);
+            var future = service.prepare(access(), request);
             assertTrue(bridge.entered.await(5, TimeUnit.SECONDS));
 
-            service.cancel(request.id());
+            service.cancel(access(), request.id());
 
             assertTrue(future.isCancelled());
             bridge.release.countDown();
@@ -149,12 +191,12 @@ class AddonRuntimeTtsServiceTest {
         FakeBridge bridge = new FakeBridge();
         bridge.blockFirst = true;
         try (AddonRuntimeTtsService service = service(bridge, Duration.ofMillis(1), 1, 4)) {
-            var first = service.prepare(request(
+            var first = service.prepare(access(), request(
                     "first", SpeechPriority.NORMAL_ANNOUNCEMENT, NOW.plusSeconds(30), policy(false, true)));
             assertTrue(bridge.entered.await(5, TimeUnit.SECONDS));
-            var background = service.prepare(request(
+            var background = service.prepare(access(), request(
                     "background", SpeechPriority.BACKGROUND_PREPARATION, NOW.plusSeconds(30), policy(false, true)));
-            var emergency = service.prepare(request(
+            var emergency = service.prepare(access(), request(
                     "emergency", SpeechPriority.EMERGENCY, NOW.plusSeconds(30), policy(false, true)));
 
             bridge.release.countDown();
@@ -172,25 +214,39 @@ class AddonRuntimeTtsServiceTest {
         bridge.block = true;
         try (AddonRuntimeTtsService service = service(bridge, Duration.ofMillis(1), 1, 0)) {
             SpeechRequest firstRequest = request("first", NOW.plusSeconds(30), policy(false, true));
-            var first = service.prepare(firstRequest);
+            var first = service.prepare(access(), firstRequest);
             assertTrue(bridge.entered.await(5, TimeUnit.SECONDS));
-            var rejected = service.prepare(request("second", NOW.plusSeconds(30), policy(false, true)));
+            var rejected = service.prepare(
+                    access(), request("second", NOW.plusSeconds(30), policy(false, true)));
 
             CompletionException error = assertThrows(CompletionException.class, rejected::join);
             assertTrue(error.getCause() instanceof RejectedExecutionException);
-            service.cancel(firstRequest.id());
+            service.cancel(access(), firstRequest.id());
             bridge.release.countDown();
         }
     }
 
     private AddonRuntimeTtsService service(
             FakeBridge bridge, Duration estimate, int parallelism, int maxQueued) {
+        return service(bridge, estimate, parallelism, maxQueued, AUTHORIZATION);
+    }
+
+    private AddonRuntimeTtsService service(
+            FakeBridge bridge, Duration estimate, int parallelism, int maxQueued,
+            SpeechAuthorizationService authorization) {
         SpeechAssetRegistrar registrar = bytes -> new RegisteredSpeechAsset(
                 "abs-speech:test", HASH, Duration.ofSeconds(1));
         DeadlineEstimateSource estimates = (profile, textLength) ->
                 new RuntimeDeadlineEstimator.Estimate(estimate, Duration.ZERO, Map.of());
         return new AddonRuntimeTtsService(
-                bridge, registrar, estimates, Clock.fixed(NOW, ZoneOffset.UTC), parallelism, maxQueued);
+                bridge, registrar, estimates, Clock.fixed(NOW, ZoneOffset.UTC),
+                parallelism, maxQueued, authorization);
+    }
+
+    private static SpeechAccessHandle access() {
+        return AUTHORIZATION.issueOperatorHandle(
+                new SpeechActorRef(SpeechActorType.SYSTEM, "test", "runtime"),
+                GlobalAuthorizationScope.INSTANCE, NOW);
     }
 
     private SpeechRequest request(String text, Instant deadline, ResolutionPolicy policy) {
@@ -267,6 +323,65 @@ class AddonRuntimeTtsServiceTest {
                 release.await();
             }
             return ("OggS-" + request.text).getBytes(StandardCharsets.UTF_8);
+        }
+    }
+
+    private static class FixedAuthorizationService implements SpeechAuthorizationService {
+        private final SpeechActorRef actor = new SpeechActorRef(
+                SpeechActorType.SYSTEM, "test", "runtime");
+        private final boolean resolve;
+        private final boolean synthesize;
+        private final boolean cancel;
+
+        private FixedAuthorizationService(boolean resolve, boolean synthesize, boolean cancel) {
+            this.resolve = resolve;
+            this.synthesize = synthesize;
+            this.cancel = cancel;
+        }
+
+        @Override
+        public SpeechAccessHandle issueHandle(SpeechActorRef actor, AuthorizationScope scope, Instant now) {
+            return null;
+        }
+
+        @Override
+        public SpeechAccessHandle issueOperatorHandle(
+                SpeechActorRef actor, AuthorizationScope scope, Instant now) {
+            return null;
+        }
+
+        @Override
+        public SpeechAuthorizationDecision check(
+                SpeechAccessHandle access, SpeechPermission permission, Instant now) {
+            boolean allowed = switch (permission) {
+                case SPEECH_RESOLVE_APPROVED -> resolve;
+                case SPEECH_SYNTHESIZE -> synthesize;
+                default -> true;
+            };
+            return allowed ? SpeechAuthorizationDecision.allow()
+                    : SpeechAuthorizationDecision.deny("PERMISSION_DENIED", "Denied by test authorization");
+        }
+
+        @Override
+        public SpeechActorRef actor(SpeechAccessHandle access, Instant now) {
+            return actor;
+        }
+
+        @Override
+        public AuthorizationScope scope(SpeechAccessHandle access, Instant now) {
+            return GlobalAuthorizationScope.INSTANCE;
+        }
+
+        @Override
+        public boolean canCancel(SpeechAccessHandle access, SpeechActorRef submittedBy,
+                                 AuthorizationScope requestScope, Instant now) {
+            return cancel;
+        }
+    }
+
+    private static final class AllowAllAuthorizationService extends FixedAuthorizationService {
+        private AllowAllAuthorizationService() {
+            super(true, true, true);
         }
     }
 }

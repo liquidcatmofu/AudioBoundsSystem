@@ -1,5 +1,6 @@
 package io.github.liquidcatmofu.abs.speech;
 
+import io.github.liquidcatmofu.abs.authorization.SpeechAccessHandle;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -98,17 +99,18 @@ class RuntimeSpeechContractTest {
     private RuntimeTtsService stubService() {
         return new RuntimeTtsService() {
             @Override
-            public CompletableFuture<SpeechResolutionResult> prepare(SpeechRequest request) {
+            public CompletableFuture<SpeechResolutionResult> prepare(
+                    SpeechAccessHandle access, SpeechRequest request) {
                 return CompletableFuture.failedFuture(new UnsupportedOperationException());
             }
 
             @Override
-            public SpeechAvailability checkAvailability(SpeechRequest request) {
+            public SpeechAvailability checkAvailability(SpeechAccessHandle access, SpeechRequest request) {
                 throw new UnsupportedOperationException();
             }
 
             @Override
-            public void cancel(SpeechRequestId requestId) {
+            public void cancel(SpeechAccessHandle access, SpeechRequestId requestId) {
             }
         };
     }
