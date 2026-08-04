@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## Dynamic Speech Milestone 2.5 Runtime authorization checkpoint — 2026-08-04
+
+This checkpoint makes the previously unauthenticated Runtime Speech contract inaccessible without a current server-issued capability.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — Runtime Access Handle enforcement |
+| Commit | `425792a` |
+| Date | 2026-08-04 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Gradle 8.8; Eclipse Temurin 17 selected explicitly through `JAVA_HOME` |
+| Commands | `rtk test .\\gradlew.bat :common:test --no-daemon`; `rtk test .\\gradlew.bat test --no-daemon`; `rtk test .\\gradlew.bat build --no-daemon`; XML result aggregation; `rtk lychee docs/*.md`; `rtk git diff --check` |
+| Passed | 208 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; four Markdown links passed. Coverage includes Public anonymous resolution-only behavior, membership removal taking effect on an existing handle, Archived synthesis/mutation denial, unknown/Tombstoned issuance denial, narrow automation grants, foreign/expired handle rejection, submitter/manager/OP cancellation, dynamic-cache synthesis permission and Runtime fail-closed behavior. |
+| Failed | 0 final automated checks |
+| Skipped | Forge GameTest and manual multiplayer verification; this checkpoint changes service authorization and the OP diagnostic commands but not BlockEntity ownership |
+| Manual checks | Inspected the public API to confirm all three Runtime operations require `SpeechAccessHandle`; verified handle constructors and token/scope internals are not public, handles do not implement `Serializable`, and management persistence has no handle DTO or field |
+| Known limitations | Prepared approved-Catalog resolution is Milestone 3, so resolution-only actors currently receive subtitle fallback rather than dynamic synthesis audio. Speaker/Controller ownership, placement selection, transfer execution and organization management UI remain. |
+| Evidence / CI URL | Local command output in this Codex task; commit is local and no CI URL is available until pushed |
+
 ## Dynamic Speech Milestone 2.5 implementation checkpoint — 2026-08-04
 
 This is an implementation checkpoint, not the Milestone 2.5 exit record. It covers the Core authorization vocabulary and unified persistence boundary only.
