@@ -1,5 +1,32 @@
 # Testing Record and Strategy
 
+## Dynamic Speech Milestone 2 (in progress) — 2026-08-04
+
+This record covers the completed Core foundation of Milestone 2. It is not the final Milestone exit record because the Catalog/pronunciation WebUI is still pending.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech / Manual Provider Milestone 2 — canonical keys, Catalog and pronunciation (Core foundation) |
+| Commit | Uncommitted follow-up based on Milestone 0/1 commit `cc642d0` |
+| Date | 2026-08-04 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17.0.20 selected explicitly through `JAVA_HOME` |
+| Commands | `rtk ./gradlew :common:test`; `rtk ./gradlew test build` |
+| Passed | 179 ordinary Gradle tests; all six modules built; 53 build tasks completed/up-to-date |
+| Failed | 0 final verification commands |
+| Skipped | Forge GameTest and manual Minecraft checks because this unit changes pure persistence, startup initialization and startup orphan scanning but not block/playback behavior; final Milestone 2 GameTest remains required |
+| Manual checks | Inspected exact canonical bytes, persisted key ID verification, schema gates, atomic replacement order, synthesized/manual status separation and GC namespace boundaries |
+| Known limitations | Catalog/pronunciation WebUI, prepared Catalog resolution, snapshot recovery/history and runtime capacity checks remain. Dictionary revision update intentionally marks old Catalog assets stale before saving the dictionary, so a failed second write is conservative rather than falsely current. |
+| Evidence / CI URL | Local command output in this Codex task; no CI URL because the follow-up is not yet pushed |
+
+Current results:
+
+```text
+common:test: BUILD SUCCESSFUL in 11s
+test build:  179 tests passed; BUILD SUCCESSFUL in 17s (53 actionable tasks)
+```
+
+New coverage includes the fixed specification golden vector, NFC-equivalent identity collision, revision-sensitive identity, Catalog commit/reload and tamper rejection, manual-status separation, Catalog-aware orphan protection, pronunciation reload and automatic `STALE` transition.
+
 ## Dynamic Speech Milestone 1 — 2026-08-04
 
 This is the canonical Milestone 1 result for the neutral Runtime Speech API, addon adapter, immutable registration seam and deadline/cancellation behavior.
@@ -7,7 +34,7 @@ This is the canonical Milestone 1 result for the neutral Runtime Speech API, add
 | Field | Result |
 |---|---|
 | Milestone | Dynamic Speech / Manual Provider Milestone 1 — Neutral Runtime Speech API |
-| Commit | Uncommitted working tree based on `d682b05`; includes the completed Milestone 0 documentation |
+| Commit | `cc642d0` (`Add runtime speech preparation API`); includes the completed Milestone 0 documentation |
 | Date | 2026-08-04 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17.0.20 selected explicitly through `JAVA_HOME` |
 | Commands | `rtk ./gradlew test --no-daemon`; `rtk ./gradlew build --no-daemon`; `rtk ./gradlew :forge:runGameTestServer --no-daemon`; `rtk lychee docs/*.md`; `rtk git diff --check` |
@@ -16,7 +43,7 @@ This is the canonical Milestone 1 result for the neutral Runtime Speech API, add
 | Skipped | Executing the new OP commands against a real VOICEVOX/AivisSpeech instance, external-addon invocation, live server start/stop cancellation and prepared asset playback; these remain manual/runtime checks |
 | Manual checks | Inspected the new service lifecycle, main-thread boundary, `TTSBridge` v1 compatibility, bounded queue, full-hash asset namespace, world-scoped timing persistence and Runtime command authorization/arguments/output |
 | Known limitations | File-backed named voice profiles, Catalog approval/STALE state, Catalog-aware GC, prepared full/phrase/segment resolution and direct Speaker consumption of `abs-speech:` assets are later milestones. Transfer and client decode-start estimates use conservative defaults. The running Codex process still resolved bare `java` to Temurin 8 after the user's Scoop change, so verification explicitly selected Temurin 17. |
-| Evidence / CI URL | Local command output in this Codex task; no CI URL because the working tree has not been committed or pushed |
+| Evidence / CI URL | Local command output in this Codex task; committed locally as `cc642d0`, not pushed |
 
 Final results:
 

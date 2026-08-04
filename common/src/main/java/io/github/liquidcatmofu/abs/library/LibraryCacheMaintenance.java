@@ -2,6 +2,8 @@ package io.github.liquidcatmofu.abs.library;
 
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
 import io.github.liquidcatmofu.abs.server.ServerAudioCache;
+import io.github.liquidcatmofu.abs.server.SpeechAudioAssetStore;
+import io.github.liquidcatmofu.abs.speech.SpeechCatalog;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -56,8 +58,11 @@ public final class LibraryCacheMaintenance {
             if (Thread.currentThread().isInterrupted()) return;
             Set<Path> referenced = collectReferencedCacheFiles();
             if (Thread.currentThread().isInterrupted()) return;
-            int removed = removeOrphanRootOgg(cacheRoot, referenced, scanStartedAt);
-            AudioBoundsSystem.LOGGER.info("ABS: library cache maintenance completed (removed {} orphans)", removed);
+            int legacyRemoved = removeOrphanRootOgg(cacheRoot, referenced, scanStartedAt);
+            int speechRemoved = removeOrphanSpeechOgg(scanStartedAt);
+            AudioBoundsSystem.LOGGER.info(
+                    "ABS: library cache maintenance completed (removed {} legacy and {} speech orphans)",
+                    legacyRemoved, speechRemoved);
         } catch (RuntimeException | IOException e) {
             AudioBoundsSystem.LOGGER.error("ABS: library cache maintenance failed", e);
         }
@@ -88,6 +93,29 @@ public final class LibraryCacheMaintenance {
                 }
                 FileTime modified = Files.getLastModifiedTime(file);
                 if (modified.toMillis() >= scanStartedAt) continue;
+                if (Files.deleteIfExists(file)) removed++;
+            }
+        }
+        return removed;
+    }
+
+    static int removeOrphanSpeechOgg(long scanStartedAt) throws IOException {
+        if (!SpeechCatalog.isInitialized()) return 0;
+        Path speechRoot = SpeechAudioAssetStore.getDirectory();
+        if (!Files.isDirectory(speechRoot)) return 0;
+        Set<String> referencedHashes = new HashSet<>();
+        SpeechCatalog.snapshot().entries().forEach(entry -> referencedHashes.add(entry.contentHash()));
+        int removed = 0;
+        try (Stream<Path> files = Files.list(speechRoot)) {
+            for (Path file : files.toList()) {
+                String name = file.getFileName().toString();
+                if (Files.isSymbolicLink(file)
+                        || !Files.isRegularFile(file)
+                        || !name.matches("[0-9a-f]{64}\\.ogg")
+                        || referencedHashes.contains(name.substring(0, 64))) {
+                    continue;
+                }
+                if (Files.getLastModifiedTime(file).toMillis() >= scanStartedAt) continue;
                 if (Files.deleteIfExists(file)) removed++;
             }
         }

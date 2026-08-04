@@ -100,7 +100,7 @@ Milestone 1 adds the neutral Runtime Speech API and an addon implementation with
 | Availability snapshot | Implemented and component tested | cached result, recent Provider snapshot, deadline risk and unknown-state behavior | deliberately does not probe Provider synchronously |
 | Provider capabilities | Implemented as additive API | default `TTSProvider.capabilities()` preserves existing implementations | manual capabilities are added with Manual Provider |
 | Runtime voice profiles | Partial | programmatic registry and `providerId/speakerId` compatibility mapping | file-backed named profiles and WebUI are deferred |
-| Immutable speech registration | Implemented and unit tested | full SHA-256 IDs, idempotent atomic registration and duration extraction | Catalog ownership, approval and reference-aware GC are Milestone 2 |
+| Immutable speech registration | Implemented and unit tested | full SHA-256 IDs, idempotent atomic registration and duration extraction | runtime storage-capacity policy remains to be defined |
 | Prepared playback integration | Partial | `PreparedSpeechSegment` contains registered lightweight asset IDs; store can resolve them internally | Speaker/Controller consumption of `abs-speech:` references is deferred to announcement integration |
 | Manual Runtime verification | Implemented | OP command supports availability, prepare and cancellation and reports method/deadline/assets/diagnostics | direct playback of the returned asset ID is not yet wired |
 | Prepared Catalog resolution | Missing by milestone boundary | prepared full/phrase/segment enum values remain reserved | Milestone 2 and 3 |
@@ -114,7 +114,28 @@ abs_cache/speech/<full-sha256>.ogg
 abs_speech/timing-observations.json
 ```
 
-The nested immutable-asset directory is not traversed by legacy `LibraryCacheMaintenance`. This prevents accidental deletion before the Catalog-aware GC introduced in Milestone 2, at the cost of retaining Milestone 1 assets until that GC exists.
+The nested immutable-asset directory is now traversed by Catalog-aware maintenance. Full-hash Ogg files referenced by the current Catalog snapshot are retained; unreferenced files older than the scan start are reclaimed without touching legacy root Ogg files or in-flight registrations.
+
+## Dynamic Speech Milestone 2 status
+
+Milestone 2 is in progress. Its Core persistence foundation is implemented; the administrator WebUI review surfaces and prepared Catalog resolution are not yet complete.
+
+| Feature | Status | Evidence | Remaining limitation |
+|---|---|---|---|
+| Canonical `SpeechAssetKey` | Implemented and unit tested | fixed named-field JSON, UTF-8, NFC, lowercase SHA-256 golden vector and normalization-equivalence tests | incompatible future encodings require a new key-format version |
+| Catalog model | Implemented and unit tested | schema/key-format versions, orthogonal status/origin/manual workflow fields, duplicate-key and invariant rejection | no administrator editing endpoint yet |
+| Catalog snapshots | Implemented and unit tested | world `abs_speech/catalog.json`, synchronized proposal construction and `AtomicFiles` replacement | no snapshot history or recovery UI |
+| Catalog-aware asset GC | Implemented and unit tested | current Catalog content hashes protect nested immutable Ogg assets; recent/in-flight files are protected by the scan cutoff | capacity scheduling remains one startup scan |
+| Pronunciation dictionary | Implemented and unit tested | atomic world snapshot, review status, JSON-safe Provider overrides and monotonic entry revisions | no administrator editing endpoint yet |
+| Revision invalidation | Implemented and unit tested | older matching Catalog keys become `STALE` before the new dictionary revision is committed | the conservative two-file sequence can leave assets stale if the later dictionary write fails; it never leaves obsolete assets falsely current |
+| Catalog/pronunciation WebUI | Missing | existing authenticated router and RPC boundary remain available | next Milestone 2 implementation unit |
+
+New world files are:
+
+```text
+abs_speech/catalog.json
+abs_speech/pronunciation-dictionary.json
+```
 
 ## Build and modules
 

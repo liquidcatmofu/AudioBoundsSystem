@@ -54,6 +54,8 @@ Exit: another addon can compile against Core only and asynchronously resolve spe
 
 ## Milestone 2 — Canonical keys, Catalog and pronunciation
 
+Status: In progress (Core foundation implemented 2026-08-04; WebUI review surfaces remain).
+
 1. Implement one canonical-key utility with NFC, fixed named-field JSON, UTF-8 and SHA-256. Add golden vectors and normalization-collision tests.
 2. Add `SpeechAssetKey`, `SpeechCatalogEntry`, orthogonal asset status/origin and Catalog schema versions.
 3. Add a world-scoped, immutable, full-content-hash Core audio-asset store. Registration is idempotent and never deletes a referenced predecessor first.

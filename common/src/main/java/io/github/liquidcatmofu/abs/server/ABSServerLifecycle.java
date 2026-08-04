@@ -7,6 +7,8 @@ import io.github.liquidcatmofu.abs.library.ABSLibrary;
 import io.github.liquidcatmofu.abs.library.LibraryCacheMaintenance;
 import io.github.liquidcatmofu.abs.server.web.WebSessionStore;
 import io.github.liquidcatmofu.abs.server.web.WebRpcService;
+import io.github.liquidcatmofu.abs.speech.SpeechCatalog;
+import io.github.liquidcatmofu.abs.speech.PronunciationDictionary;
 import net.minecraft.world.level.storage.LevelResource;
 
 public class ABSServerLifecycle {
@@ -23,6 +25,8 @@ public class ABSServerLifecycle {
             try {
                 ServerAudioCache.init(worldRoot);
                 SpeechAudioAssetStore.init(worldRoot);
+                SpeechCatalog.init(worldRoot);
+                PronunciationDictionary.init(worldRoot);
             } catch (java.io.IOException e) {
                 throw new IllegalStateException("Failed to initialize ABS audio stores", e);
             }

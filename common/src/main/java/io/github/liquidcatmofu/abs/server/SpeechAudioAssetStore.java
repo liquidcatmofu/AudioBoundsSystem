@@ -12,8 +12,7 @@ import java.time.Duration;
 import java.util.Optional;
 
 /**
- * Minimal immutable registration seam for Runtime Speech.
- * Catalog ownership and reference-aware GC are added in Milestone 2.
+ * Immutable content-addressed registration seam for Runtime Speech and Catalog assets.
  */
 public final class SpeechAudioAssetStore {
     private static final long MAX_ASSET_BYTES = 64L * 1024L * 1024L;
@@ -61,6 +60,10 @@ public final class SpeechAudioAssetStore {
         } catch (IOException e) {
             return Optional.empty();
         }
+    }
+
+    public static Path getDirectory() {
+        return directory();
     }
 
     private static boolean matchesExisting(Path target, String expectedHash) {
