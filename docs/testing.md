@@ -1,5 +1,34 @@
 # Testing Record and Strategy
 
+## Dynamic Speech Milestone 2.5 design gate — 2026-08-04
+
+This record covers normative design acceptance only. Milestone 2.5 implementation and its executable exit record have not started.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — Organization, authorization and world ownership design gate |
+| Commit | Initial proposal `9f95444`; externally reviewed normative revision `0883f05` |
+| Date | 2026-08-04 (Asia/Tokyo) |
+| Environment | Documentation review in the Windows 11 development workspace; no runtime environment was required |
+| Commands | `rtk lychee docs/*.md`; `rtk git diff --check` |
+| Passed | External architectural review accepted the central model and identified eight contract corrections; all eight were resolved; four local Markdown links passed; whitespace validation passed |
+| Failed | 0 final documentation checks |
+| Skipped | Gradle tests, build, GameTest and manual Minecraft checks because this record changes normative documentation only and claims no Milestone 2.5 implementation |
+| Manual checks | Compared the review against current Speaker/Controller UUID ownership, OP-only Speech API, Runtime API, Catalog/pronunciation persistence and the proposed Actor/Public/Organization model |
+| Known limitations | Runtime code still has request-only access, world blocks still store owner UUIDs, Dynamic Speech administration remains OP-only, and no organization, tombstone, transfer, audit transaction or placement selector is implemented yet |
+| Evidence / CI URL | External review text attached to this Codex task and local document checks; no CI URL because the commits are not pushed |
+
+Resolved review findings:
+
+- Personal static Audio Library ownership is separate from Public/Organization Dynamic Speech scope;
+- `AuthorizationScope` is a sealed hierarchy with per-object world scope;
+- access handles are short-lived and prohibited from all persistence;
+- Archived organizations may play prepared assets but cannot synthesize or mutate;
+- organizations end as permanent, non-reusable tombstones rather than being deleted;
+- audit events and management mutations commit in one atomic snapshot with a retained previous generation and export support;
+- Viewer sees approved data only, while Reviewer receives pending/rejected candidates and history;
+- ownership transfer has expiration, revision checks, target acceptance and audited OP override.
+
 ## Dynamic Speech Milestone 2 — 2026-08-04
 
 This is the canonical final result for canonical keys, Catalog snapshots, pronunciation revisions, Catalog-aware GC and the operator review WebUI.
