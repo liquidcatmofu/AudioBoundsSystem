@@ -67,7 +67,7 @@ Exit: prepared assets are addressable independently of display paths and revisio
 
 ## Milestone 2.5 — Organizations, authorization and world ownership
 
-Status: Implementation in progress. Core organization/actor/scope/permission/ownership contracts, scoped Semantic ID factories, transfer/audit records, unified atomic management state and Runtime Speech access enforcement are implemented at `a20cc9b`, `a763af6` and `425792a`. Explicit review provenance, world-object migration and management UI remain. The normative contract is [organization-and-authorization.md](organization-and-authorization.md) and ADR-029. Milestone 3 begins only after this authorization milestone is complete.
+Status: Implementation in progress. Core organization/actor/scope/permission/ownership contracts, scoped Semantic ID factories, transfer/audit records, unified atomic management state, Runtime Speech access enforcement and world-object ownership enforcement are implemented through `3bcea0c`. Placement-scope selection, transfer execution, explicit review provenance and management UI remain. The normative contract is [organization-and-authorization.md](organization-and-authorization.md) and ADR-029. Milestone 3 begins only after this authorization milestone is complete.
 
 1. Add Public and Organization Dynamic Speech scopes plus distinct Personal/Organization/Public static-audio ownership, immutable organization IDs, tombstones, membership, multi-role permission expansion and OP override.
 2. Add Player, Automation, Integration, System and Anonymous actors, the sealed authorization-scope hierarchy and non-persistable server-issued access handles.

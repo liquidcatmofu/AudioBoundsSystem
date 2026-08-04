@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## Dynamic Speech Milestone 2.5 World Object ownership checkpoint — 2026-08-04
+
+This checkpoint replaces Speaker and Audio Controller owner UUIDs with the accepted scoped world-object identity and applies server-authoritative operation checks.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — World Object identity and authorization enforcement |
+| Commit | `3bcea0c` |
+| Date | 2026-08-04 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17 selected explicitly through `JAVA_HOME` |
+| Commands | `rtk test .\\gradlew.bat test --no-daemon`; `rtk test .\\gradlew.bat build --no-daemon`; `rtk test .\\gradlew.bat :forge:runGameTestServer --no-daemon`; XML result aggregation; `rtk git diff --check` |
+| Passed | 214 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed. Coverage includes unique placement identity, revision-checked transfer value semantics, all owner-kind NBT round trips, malformed ownership fail-closed behavior, Builder configure/trigger separation, same-owner/Public link compatibility and cross-organization rejection. GameTest verifies Speaker and Controller object ID/owner/revision NBT restoration and same-owner Controller playback. |
+| Failed | 0 final automated checks |
+| Skipped | Manual two-player configure/trigger/break checks, placement-scope selection and completed ownership transfer; the latter two are not implemented in this checkpoint |
+| Manual checks | Inspected all C2S configuration and trigger handlers, Speaker shift-trigger, block break event, placement callback, Controller link save and playback/stop paths for centralized permission or owner-compatibility checks. Confirmed TOML writes ownership only as a human-readable snapshot and never imports it. |
+| Known limitations | Placement currently defaults to Personal; Organization/Public selection UI is pending. Static Audio Library references do not yet carry `StaticAudioOwnership`. Organization/Public client screens may appear editable before the server rejects an unauthorized save. Command-created ownerless objects require OP recovery. |
+| Evidence / CI URL | Local command and Forge GameTest output in this Codex task; commit is local and no CI URL is available until pushed |
+
 ## Dynamic Speech Milestone 2.5 Runtime authorization checkpoint — 2026-08-04
 
 This checkpoint makes the previously unauthenticated Runtime Speech contract inaccessible without a current server-issued capability.
