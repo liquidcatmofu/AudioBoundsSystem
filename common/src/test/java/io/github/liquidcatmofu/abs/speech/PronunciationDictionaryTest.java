@@ -37,9 +37,12 @@ class PronunciationDictionaryTest {
         assertEquals(2, changed.revision());
         assertEquals(SpeechAssetStatus.STALE,
                 SpeechCatalog.snapshot().find(asset.key()).orElseThrow().status());
+        PronunciationDictionary.resetForTests(clock);
         PronunciationDictionary.init(worldRoot);
         assertEquals("にっぽんばし", PronunciationDictionary.snapshot()
                 .find("station.mtr:12345", Locale.JAPAN).orElseThrow().reading());
+        assertEquals(SpeechAssetStatus.STALE,
+                SpeechCatalog.snapshot().find(asset.key()).orElseThrow().status());
     }
 
     @Test

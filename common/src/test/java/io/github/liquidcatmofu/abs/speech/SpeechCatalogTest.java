@@ -36,9 +36,10 @@ class SpeechCatalogTest {
         assertEquals(1, committed.revision());
         assertEquals(NOW, committed.updatedAt());
         assertEquals(entry, committed.find(entry.key()).orElseThrow());
+        SpeechCatalog.resetForTests(Clock.fixed(NOW, ZoneOffset.UTC));
         SpeechCatalog.init(worldRoot);
         assertEquals(committed, SpeechCatalog.snapshot());
-        assertTrue(Files.readString(worldRoot.resolve("abs_speech/catalog.json"), StandardCharsets.UTF_8)
+        assertTrue(Files.readString(worldRoot.resolve("abs_speech/management-state.json"), StandardCharsets.UTF_8)
                 .contains("\"keyFormatVersion\": 1"));
     }
 
@@ -47,12 +48,13 @@ class SpeechCatalogTest {
         SpeechCatalog.resetForTests(Clock.fixed(NOW, ZoneOffset.UTC));
         SpeechCatalog.init(worldRoot);
         SpeechCatalog.commit(List.of(entry(SpeechAssetOrigin.LIVE_SYNTHESIS, Optional.empty())));
-        Path file = worldRoot.resolve("abs_speech/catalog.json");
+        Path file = worldRoot.resolve("abs_speech/management-state.json");
         String json = Files.readString(file, StandardCharsets.UTF_8)
                 .replaceFirst("\"keyId\": \"[0-9a-f]{64}\"", "\"keyId\": \""
                         + "0".repeat(64) + "\"");
         Files.writeString(file, json, StandardCharsets.UTF_8);
 
+        SpeechCatalog.resetForTests(Clock.fixed(NOW, ZoneOffset.UTC));
         assertThrows(IOException.class, () -> SpeechCatalog.init(worldRoot));
     }
 
