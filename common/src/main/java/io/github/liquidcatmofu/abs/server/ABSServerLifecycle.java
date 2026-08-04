@@ -2,10 +2,16 @@ package io.github.liquidcatmofu.abs.server;
 
 import dev.architectury.event.events.common.LifecycleEvent;
 import dev.architectury.event.events.common.PlayerEvent;
+import dev.architectury.event.events.common.BlockEvent;
+import dev.architectury.event.EventResult;
 import io.github.liquidcatmofu.abs.audio.FfmpegSupport;
 import io.github.liquidcatmofu.abs.authorization.DefaultSpeechAuthorizationService;
 import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationService;
 import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry;
+import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
+import io.github.liquidcatmofu.abs.blockentity.AudioControllerBlockEntity;
+import io.github.liquidcatmofu.abs.blockentity.SpeakerBlockEntity;
+import io.github.liquidcatmofu.abs.init.ABSBlocks;
 import io.github.liquidcatmofu.abs.library.ABSLibrary;
 import io.github.liquidcatmofu.abs.library.LibraryCacheMaintenance;
 import io.github.liquidcatmofu.abs.server.web.WebSessionStore;
@@ -18,6 +24,28 @@ public class ABSServerLifecycle {
     private static SpeechAuthorizationService authorizationService;
 
     public static void register() {
+        BlockEvent.PLACE.register((level, pos, state, placer) -> {
+            boolean isOwnedAbsObject = state.is(ABSBlocks.SPEAKER.get())
+                    || state.is(ABSBlocks.AUDIO_CONTROLLER.get());
+            if (isOwnedAbsObject && !(placer instanceof net.minecraft.server.level.ServerPlayer)) {
+                return EventResult.interruptFalse();
+            }
+            return EventResult.pass();
+        });
+        BlockEvent.BREAK.register((level, pos, state, player, experience) -> {
+            var blockEntity = level.getBlockEntity(pos);
+            var identity = blockEntity instanceof SpeakerBlockEntity speaker
+                    ? speaker.getWorldObjectIdentity()
+                    : blockEntity instanceof AudioControllerBlockEntity controller
+                    ? controller.getWorldObjectIdentity()
+                    : null;
+            if (blockEntity instanceof SpeakerBlockEntity
+                    || blockEntity instanceof AudioControllerBlockEntity) {
+                return WorldObjectAccess.can(player, identity, SpeechPermission.WORLD_OBJECT_BREAK)
+                        ? EventResult.pass() : EventResult.interruptFalse();
+            }
+            return EventResult.pass();
+        });
         PlayerEvent.PLAYER_JOIN.register(SpeakerPlaybackTracker::syncPlayer);
         PlayerEvent.PLAYER_QUIT.register(player -> {
             AudioTransferService.playerDisconnected(player.getUUID());

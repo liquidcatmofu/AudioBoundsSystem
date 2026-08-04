@@ -1,9 +1,11 @@
 package io.github.liquidcatmofu.abs.block;
 
 import io.github.liquidcatmofu.abs.blockentity.SpeakerBlockEntity;
+import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.client.AudioBoundsSystemClient;
 import io.github.liquidcatmofu.abs.config.SpeakerTomlConfig;
 import io.github.liquidcatmofu.abs.init.ABSBlockEntities;
+import io.github.liquidcatmofu.abs.server.WorldObjectAccess;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.core.BlockPos;
@@ -48,7 +50,7 @@ public class SpeakerBlock extends BaseEntityBlock {
         super.setPlacedBy(level, pos, state, placer, stack);
         if (placer instanceof ServerPlayer player
                 && level.getBlockEntity(pos) instanceof SpeakerBlockEntity speaker) {
-            speaker.setOwnerUuid(player.getUUID());
+            speaker.initializePersonalOwnership(player.getUUID());
             SpeakerTomlConfig.save(level, speaker);
         }
     }
@@ -71,6 +73,11 @@ public class SpeakerBlock extends BaseEntityBlock {
             return InteractionResult.PASS;
         }
         if (!player.isShiftKeyDown()) {
+            return InteractionResult.CONSUME;
+        }
+        if (!(player instanceof ServerPlayer serverPlayer)
+                || !WorldObjectAccess.can(serverPlayer, be.getWorldObjectIdentity(),
+                SpeechPermission.WORLD_OBJECT_TRIGGER)) {
             return InteractionResult.CONSUME;
         }
 

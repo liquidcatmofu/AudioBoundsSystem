@@ -3,6 +3,7 @@ package io.github.liquidcatmofu.abs.config;
 import com.electronwill.nightconfig.core.CommentedConfig;
 import com.electronwill.nightconfig.core.file.CommentedFileConfig;
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
+import io.github.liquidcatmofu.abs.authorization.WorldObjectIdentity;
 import io.github.liquidcatmofu.abs.blockentity.AudioControllerBlockEntity;
 import io.github.liquidcatmofu.abs.data.ControllerRetriggerMode;
 import io.github.liquidcatmofu.abs.data.RedstoneMode;
@@ -42,7 +43,8 @@ public final class AudioControllerTomlConfig {
                     controller.getRedstoneQueues(),
                     controller.getRedstoneMode(),
                     controller.getRetriggerMode(),
-                    controller.getBlockPos()
+                    controller.getBlockPos(),
+                    controller.getWorldObjectIdentity()
             );
             config.save();
         } catch (Exception e) {
@@ -86,7 +88,8 @@ public final class AudioControllerTomlConfig {
             Map<Integer, List<String>> redstoneQueues,
             RedstoneMode redstoneMode,
             ControllerRetriggerMode retriggerMode,
-            BlockPos pos
+            BlockPos pos,
+            WorldObjectIdentity identity
     ) {
         config.set("controller_id", controllerId == null || controllerId.isBlank() ? fallbackControllerId(pos) : controllerId.trim());
         config.setComment("controller_id", "Controller identifier.");
@@ -104,6 +107,18 @@ public final class AudioControllerTomlConfig {
         config.set("redstone.retrigger_mode", (retriggerMode == null ? ControllerRetriggerMode.RESTART : retriggerMode).name());
         config.setComment("redstone.retrigger_mode", "When a new trigger arrives during playback: STOP ends playback, RESTART interrupts and starts the new queue.");
 
+        if (identity != null) {
+            config.set("ownership.object_id", identity.objectId().toString());
+            config.set("ownership.kind", identity.owner().kind().name());
+            config.set("ownership.revision", identity.ownershipRevision());
+            config.set("ownership.player_id",
+                    identity.owner().playerId().map(Object::toString).orElse(""));
+            config.set("ownership.organization_id",
+                    identity.owner().organizationId().map(Object::toString).orElse(""));
+            config.setComment("ownership.object_id",
+                    "Read-only snapshot. BlockEntity NBT is authoritative for ownership.");
+        }
+
         for (int signal = 1; signal <= 15; signal++) {
             List<String> queue = redstoneQueues.get(signal);
             config.set("rs_triggers." + signal + ".queue", queue == null ? List.of() : List.copyOf(queue));
@@ -119,7 +134,8 @@ public final class AudioControllerTomlConfig {
                 Map.of(15, List.of("example.ogg")),
                 RedstoneMode.PULSE,
                 ControllerRetriggerMode.RESTART,
-                pos
+                pos,
+                null
         );
     }
 

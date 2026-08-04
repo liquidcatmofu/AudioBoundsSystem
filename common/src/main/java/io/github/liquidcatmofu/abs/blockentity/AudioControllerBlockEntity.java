@@ -2,6 +2,9 @@ package io.github.liquidcatmofu.abs.blockentity;
 
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
 import io.github.liquidcatmofu.abs.audio.OggAudioDuration;
+import io.github.liquidcatmofu.abs.authorization.WorldObjectIdentity;
+import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
+import io.github.liquidcatmofu.abs.authorization.WorldObjectAccessPolicy;
 import io.github.liquidcatmofu.abs.data.ControllerRetriggerMode;
 import io.github.liquidcatmofu.abs.data.RedstoneMode;
 import io.github.liquidcatmofu.abs.init.ABSBlockEntities;
@@ -35,7 +38,6 @@ public class AudioControllerBlockEntity extends BlockEntity {
     private static final String KEY_QUEUE_DISPLAY_NAMES  = "QueueDisplayNames";
     private static final String KEY_REDSTONE_MODE        = "RedstoneMode";
     private static final String KEY_RETRIGGER_MODE       = "RetriggerMode";
-    private static final String KEY_OWNER_UUID           = "OwnerUuid";
 
     private String controllerId = "";
     private List<BlockPos> targetSpeakerOffsets = List.of();
@@ -43,7 +45,7 @@ public class AudioControllerBlockEntity extends BlockEntity {
     private Map<Integer, List<String>> queueDisplayNames  = Map.of();
     private RedstoneMode redstoneMode = RedstoneMode.PULSE;
     private ControllerRetriggerMode retriggerMode = ControllerRetriggerMode.RESTART;
-    private UUID ownerUuid;
+    private WorldObjectIdentity worldObjectIdentity;
     private int lastRedstoneSignal;
     private boolean needsInitialRedstoneSync = true;
 
@@ -81,13 +83,25 @@ public class AudioControllerBlockEntity extends BlockEntity {
         return retriggerMode;
     }
 
-    public UUID getOwnerUuid() {
-        return ownerUuid;
+    public WorldObjectIdentity getWorldObjectIdentity() {
+        return worldObjectIdentity;
     }
 
-    public void setOwnerUuid(UUID ownerUuid) {
-        this.ownerUuid = ownerUuid;
+    public void initializePersonalOwnership(UUID playerId) {
+        if (worldObjectIdentity != null) {
+            throw new IllegalStateException("controller ownership is already initialized");
+        }
+        worldObjectIdentity = WorldObjectIdentity.placedBy(playerId);
         setChanged();
+    }
+
+    public void applyCommittedOwnership(WorldObjectOwner target, long expectedRevision) {
+        if (worldObjectIdentity == null) {
+            throw new IllegalStateException("controller ownership is not initialized");
+        }
+        worldObjectIdentity = worldObjectIdentity.transfer(target, expectedRevision);
+        setChanged();
+        syncToClients();
     }
 
     public void applyLoadedConfig(
@@ -216,6 +230,14 @@ public class AudioControllerBlockEntity extends BlockEntity {
                 missingTargets.add(targetPos);
                 continue;
             }
+            if (worldObjectIdentity == null || speaker.getWorldObjectIdentity() == null
+                    || !WorldObjectAccessPolicy.linkOwnersCompatible(
+                    worldObjectIdentity.owner(), speaker.getWorldObjectIdentity().owner())) {
+                AudioBoundsSystem.LOGGER.warn(
+                        "ABS: Controller at {} skipped ownership-incompatible Speaker at {}",
+                        worldPosition, targetPos);
+                continue;
+            }
 
             String previousAudioFile = speaker.getAudioFile();
             speaker.setAudioFile(audioFile);
@@ -256,6 +278,11 @@ public class AudioControllerBlockEntity extends BlockEntity {
         for (BlockPos relativePos : targetSpeakerOffsets) {
             BlockPos targetPos = worldPosition.offset(relativePos);
             if (level.getBlockEntity(targetPos) instanceof SpeakerBlockEntity speaker) {
+                if (worldObjectIdentity == null || speaker.getWorldObjectIdentity() == null
+                        || !WorldObjectAccessPolicy.linkOwnersCompatible(
+                        worldObjectIdentity.owner(), speaker.getWorldObjectIdentity().owner())) {
+                    continue;
+                }
                 speaker.stopPlaying(level);
             }
         }
@@ -275,9 +302,7 @@ public class AudioControllerBlockEntity extends BlockEntity {
         tag.put(KEY_REDSTONE_QUEUES, writeRedstoneQueues());
         tag.putString(KEY_REDSTONE_MODE, redstoneMode.name());
         tag.putString(KEY_RETRIGGER_MODE, retriggerMode.name());
-        if (ownerUuid != null) {
-            tag.putUUID(KEY_OWNER_UUID, ownerUuid);
-        }
+        WorldObjectIdentityNbt.save(tag, worldObjectIdentity);
     }
 
     @Override
@@ -289,7 +314,7 @@ public class AudioControllerBlockEntity extends BlockEntity {
         queueDisplayNames   = readQueueDisplayNames(tag.getCompound(KEY_QUEUE_DISPLAY_NAMES));
         redstoneMode        = RedstoneMode.fromString(tag.getString(KEY_REDSTONE_MODE));
         retriggerMode       = ControllerRetriggerMode.fromString(tag.getString(KEY_RETRIGGER_MODE));
-        ownerUuid           = tag.hasUUID(KEY_OWNER_UUID) ? tag.getUUID(KEY_OWNER_UUID) : null;
+        worldObjectIdentity = WorldObjectIdentityNbt.load(tag).orElse(null);
     }
 
     public static void serverTick(Level level, BlockPos pos, BlockState state, AudioControllerBlockEntity controller) {

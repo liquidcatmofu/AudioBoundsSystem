@@ -5,6 +5,8 @@ import io.github.liquidcatmofu.abs.AudioBoundsSystem;
 import io.github.liquidcatmofu.abs.audio.OggAudioDuration;
 import io.github.liquidcatmofu.abs.audio.AudioContent;
 import io.github.liquidcatmofu.abs.audio.PlaybackTiming;
+import io.github.liquidcatmofu.abs.authorization.WorldObjectIdentity;
+import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
 import io.github.liquidcatmofu.abs.data.AudioBounds;
 import io.github.liquidcatmofu.abs.data.FalloffCurve;
 import io.github.liquidcatmofu.abs.data.RedstoneMode;
@@ -40,7 +42,6 @@ public class SpeakerBlockEntity extends BlockEntity {
     private static final String KEY_SUBTITLE_ENABLED = "SubtitleEnabled";
     private static final String KEY_REDSTONE_MODE    = "RedstoneMode";
     private static final String KEY_DISPLAY_NAME      = "DisplayName";
-    private static final String KEY_OWNER_UUID        = "OwnerUuid";
     private static final String KEY_AUDIO_DISPLAY_NAME = "AudioDisplayName";
 
     private AudioBounds  bounds      = AudioBounds.DEFAULT;
@@ -51,7 +52,7 @@ public class SpeakerBlockEntity extends BlockEntity {
     private String       subtitle    = "";
     private boolean      subtitleEnabled = false;
     private String       displayName      = "";
-    private UUID         ownerUuid        = null;
+    private WorldObjectIdentity worldObjectIdentity;
     private String       audioDisplayName = "";
     private boolean      redstonePowered = false;
 
@@ -75,7 +76,7 @@ public class SpeakerBlockEntity extends BlockEntity {
     public boolean      isRedstonePowered() { return redstonePowered; }
     public RedstoneMode getRedstoneMode() { return redstoneMode; }
     public String       getDisplayName()      { return displayName;      }
-    public UUID         getOwnerUuid()        { return ownerUuid;        }
+    public WorldObjectIdentity getWorldObjectIdentity() { return worldObjectIdentity; }
     public String       getAudioDisplayName() { return audioDisplayName; }
 
     public void setBounds(AudioBounds bounds) {
@@ -121,9 +122,21 @@ public class SpeakerBlockEntity extends BlockEntity {
         setChanged();
     }
 
-    public void setOwnerUuid(UUID ownerUuid) {
-        this.ownerUuid = ownerUuid;
+    public void initializePersonalOwnership(UUID playerId) {
+        if (worldObjectIdentity != null) {
+            throw new IllegalStateException("speaker ownership is already initialized");
+        }
+        worldObjectIdentity = WorldObjectIdentity.placedBy(playerId);
         setChanged();
+    }
+
+    public void applyCommittedOwnership(WorldObjectOwner target, long expectedRevision) {
+        if (worldObjectIdentity == null) {
+            throw new IllegalStateException("speaker ownership is not initialized");
+        }
+        worldObjectIdentity = worldObjectIdentity.transfer(target, expectedRevision);
+        setChanged();
+        syncToClients();
     }
 
     public void setAudioDisplayName(String name) {
@@ -142,7 +155,7 @@ public class SpeakerBlockEntity extends BlockEntity {
         this.trackTitle = trackTitle == null ? "" : trackTitle;
         this.subtitle = subtitle == null ? "" : subtitle;
         this.displayName = displayName == null ? "" : displayName;
-        // ownerUuid はここでは変更しない（ブロック設置時またはTOMLからのみ設定）
+        // Ownership is authoritative in BlockEntity NBT and is never imported from TOML.
         setChanged();
     }
 
@@ -297,9 +310,7 @@ public class SpeakerBlockEntity extends BlockEntity {
         tag.putString(KEY_REDSTONE_MODE, redstoneMode.name());
         tag.putString(KEY_DISPLAY_NAME, displayName);
         tag.putString(KEY_AUDIO_DISPLAY_NAME, audioDisplayName);
-        if (ownerUuid != null) {
-            tag.putUUID(KEY_OWNER_UUID, ownerUuid);
-        }
+        WorldObjectIdentityNbt.save(tag, worldObjectIdentity);
     }
 
     @Override
@@ -332,9 +343,7 @@ public class SpeakerBlockEntity extends BlockEntity {
         if (tag.contains(KEY_AUDIO_DISPLAY_NAME)) {
             audioDisplayName = tag.getString(KEY_AUDIO_DISPLAY_NAME);
         }
-        if (tag.hasUUID(KEY_OWNER_UUID)) {
-            ownerUuid = tag.getUUID(KEY_OWNER_UUID);
-        }
+        worldObjectIdentity = WorldObjectIdentityNbt.load(tag).orElse(null);
     }
 
     public static void serverTick(Level level, BlockPos pos, BlockState state, SpeakerBlockEntity speaker) {

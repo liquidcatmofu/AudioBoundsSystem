@@ -51,7 +51,8 @@ public final class ABSGameTests {
         AudioBounds bounds = new AudioBounds(BoundsShape.BOX, 7, 12, 14, 16);
         original.applyLoadedConfig(bounds, FalloffCurve.LINEAR, RedstoneMode.PULSE,
                 "abs:folder/audio/example", false, "Title", "Subtitle", "Platform Speaker");
-        original.setOwnerUuid(owner);
+        original.initializePersonalOwnership(owner);
+        var objectId = original.getWorldObjectIdentity().objectId();
         original.setAudioDisplayName("Example Audio");
 
         SpeakerBlockEntity restored = new SpeakerBlockEntity(
@@ -68,7 +69,12 @@ public final class ABSGameTests {
         helper.assertTrue(restored.getSubtitle().equals("Subtitle"), "Subtitle was not restored");
         helper.assertTrue(restored.getDisplayName().equals("Platform Speaker"), "Display name was not restored");
         helper.assertTrue(restored.getAudioDisplayName().equals("Example Audio"), "Audio name was not restored");
-        helper.assertTrue(owner.equals(restored.getOwnerUuid()), "Owner was not restored");
+        helper.assertTrue(objectId.equals(restored.getWorldObjectIdentity().objectId()),
+                "World object ID was not restored");
+        helper.assertTrue(owner.equals(restored.getWorldObjectIdentity().owner().playerId().orElseThrow()),
+                "Owner was not restored");
+        helper.assertTrue(restored.getWorldObjectIdentity().ownershipRevision() == 0,
+                "Ownership revision was not restored");
         helper.succeed();
     }
 
@@ -84,7 +90,8 @@ public final class ABSGameTests {
                 15, List.of("abs:second", "abs:third"));
         original.applyLoadedConfig("station-controller", targets, queues,
                 RedstoneMode.LEVEL, ControllerRetriggerMode.STOP);
-        original.setOwnerUuid(owner);
+        original.initializePersonalOwnership(owner);
+        var objectId = original.getWorldObjectIdentity().objectId();
 
         AudioControllerBlockEntity restored = new AudioControllerBlockEntity(
                 helper.absolutePos(position), original.getBlockState());
@@ -96,7 +103,12 @@ public final class ABSGameTests {
         helper.assertTrue(restored.getRedstoneMode() == RedstoneMode.LEVEL, "Redstone mode was not restored");
         helper.assertTrue(restored.getRetriggerMode() == ControllerRetriggerMode.STOP,
                 "Retrigger mode was not restored");
-        helper.assertTrue(owner.equals(restored.getOwnerUuid()), "Owner was not restored");
+        helper.assertTrue(objectId.equals(restored.getWorldObjectIdentity().objectId()),
+                "World object ID was not restored");
+        helper.assertTrue(owner.equals(restored.getWorldObjectIdentity().owner().playerId().orElseThrow()),
+                "Owner was not restored");
+        helper.assertTrue(restored.getWorldObjectIdentity().ownershipRevision() == 0,
+                "Ownership revision was not restored");
         helper.succeed();
     }
 
@@ -108,6 +120,10 @@ public final class ABSGameTests {
         helper.setBlock(speakerPos, ABSBlocks.SPEAKER.get());
         AudioControllerBlockEntity controller = (AudioControllerBlockEntity) helper.getBlockEntity(controllerPos);
         SpeakerBlockEntity speaker = (SpeakerBlockEntity) helper.getBlockEntity(speakerPos);
+
+        UUID owner = UUID.randomUUID();
+        controller.initializePersonalOwnership(owner);
+        speaker.initializePersonalOwnership(owner);
 
         AudioFixture fixture;
         try {
@@ -174,6 +190,9 @@ public final class ABSGameTests {
         helper.setBlock(speakerPos, ABSBlocks.SPEAKER.get());
         AudioControllerBlockEntity controller = (AudioControllerBlockEntity) helper.getBlockEntity(controllerPos);
         SpeakerBlockEntity speaker = (SpeakerBlockEntity) helper.getBlockEntity(speakerPos);
+        UUID owner = UUID.randomUUID();
+        controller.initializePersonalOwnership(owner);
+        speaker.initializePersonalOwnership(owner);
 
         try (AudioFixture fixture = createAudioFixture("controller_retrigger_fixture", 40)) {
             List<BlockPos> targets = List.of(new BlockPos(1, 0, 0));

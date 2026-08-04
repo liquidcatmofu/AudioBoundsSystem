@@ -242,11 +242,13 @@ public final class SpeakerConfigScreen extends Screen {
     private boolean canSave() {
         SpeakerBlockEntity speaker = currentSpeaker();
         if (speaker == null) return false;
-        UUID ownerUuid = speaker.getOwnerUuid();
-        if (ownerUuid == null) return true;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return false;
-        return ownerUuid.equals(mc.player.getUUID()) || mc.player.hasPermissions(2);
+        if (mc.player.hasPermissions(2)) return true;
+        if (speaker.getWorldObjectIdentity() == null) return false;
+        return speaker.getWorldObjectIdentity().owner().playerId()
+                .map(mc.player.getUUID()::equals)
+                .orElse(true);
     }
 
     private EditBox addEditBox(int x, int y, int editWidth, String name, double value) {

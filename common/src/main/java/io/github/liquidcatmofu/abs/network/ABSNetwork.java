@@ -3,6 +3,8 @@ package io.github.liquidcatmofu.abs.network;
 import dev.architectury.networking.NetworkManager;
 import io.github.liquidcatmofu.abs.blockentity.AudioControllerBlockEntity;
 import io.github.liquidcatmofu.abs.blockentity.SpeakerBlockEntity;
+import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
+import io.github.liquidcatmofu.abs.authorization.WorldObjectAccessPolicy;
 import io.github.liquidcatmofu.abs.client.ClientPacketHandler;
 import io.github.liquidcatmofu.abs.client.LibraryEntryInfo;
 import io.github.liquidcatmofu.abs.client.LibraryFolderInfo;
@@ -27,6 +29,7 @@ import io.github.liquidcatmofu.abs.library.LibraryTts;
 import io.github.liquidcatmofu.abs.library.SequenceEntry;
 import io.github.liquidcatmofu.abs.library.TtsEntry;
 import io.github.liquidcatmofu.abs.server.AudioTransferService;
+import io.github.liquidcatmofu.abs.server.WorldObjectAccess;
 import io.github.liquidcatmofu.abs.server.web.WebRpcService;
 import io.netty.buffer.Unpooled;
 import net.fabricmc.api.EnvType;
@@ -195,9 +198,8 @@ public final class ABSNetwork {
                 BlockEntity blockEntity = player.level().getBlockEntity(pos);
                 if (!(blockEntity instanceof AudioControllerBlockEntity controller)) return;
                 if (!canModifyController(player, controller, pos)) return;
-                if (controller.getOwnerUuid() == null) {
-                    controller.setOwnerUuid(player.getUUID());
-                }
+                if (!targetOffsets.equals(controller.getTargetSpeakerOffsets())
+                        && !canLinkControllerTargets(player, controller, targetOffsets)) return;
 
                 controller.applyLoadedConfig(controllerId, targetOffsets, queues, redstoneMode, retriggerMode);
                 AudioControllerTomlConfig.save(player.level(), controller);
@@ -216,7 +218,7 @@ public final class ABSNetwork {
 
                 BlockEntity blockEntity = player.level().getBlockEntity(pos);
                 if (!(blockEntity instanceof AudioControllerBlockEntity controller)) return;
-                if (!canModifyController(player, controller, pos)) return;
+                if (!canTriggerController(player, controller, pos)) return;
 
                 controller.triggerSignal(serverLevel, signal);
             });
@@ -231,7 +233,7 @@ public final class ABSNetwork {
 
                 BlockEntity blockEntity = player.level().getBlockEntity(pos);
                 if (!(blockEntity instanceof AudioControllerBlockEntity controller)) return;
-                if (!canModifyController(player, controller, pos)) {
+                if (!canTriggerController(player, controller, pos)) {
                     player.displayClientMessage(
                             Component.translatable("message.abs.controller.stop_denied"), true);
                     return;
@@ -393,13 +395,12 @@ public final class ABSNetwork {
 
     /** プレイヤーがスピーカーの設定を変更できるか: オーナーまたは OP。オーナー未設定なら誰でも可。 */
     private static boolean canModifySpeaker(Player player, SpeakerBlockEntity speaker) {
-        UUID owner = speaker.getOwnerUuid();
-        if (owner == null) return true;
-        if (owner.equals(player.getUUID())) return true;
-        if (player instanceof ServerPlayer sp) {
-            return sp.getServer().getPlayerList().isOp(sp.getGameProfile());
-        }
-        return false;
+        if (!(player instanceof ServerPlayer serverPlayer)) return false;
+        BlockPos pos = speaker.getBlockPos();
+        if (player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)
+                > MAX_CONFIG_DISTANCE_SQR) return false;
+        return WorldObjectAccess.can(serverPlayer, speaker.getWorldObjectIdentity(),
+                SpeechPermission.WORLD_OBJECT_CONFIGURE);
     }
 
     /** コントローラーの所有者またはOPで、対象ブロックの近くにいる場合のみ操作可能。 */
@@ -408,11 +409,40 @@ public final class ABSNetwork {
                 > MAX_CONFIG_DISTANCE_SQR) {
             return false;
         }
-        UUID owner = controller.getOwnerUuid();
-        if (owner == null || owner.equals(player.getUUID())) return true;
-        if (player instanceof ServerPlayer sp) {
-            return sp.getServer().getPlayerList().isOp(sp.getGameProfile());
+        return player instanceof ServerPlayer serverPlayer
+                && WorldObjectAccess.can(serverPlayer, controller.getWorldObjectIdentity(),
+                SpeechPermission.WORLD_OBJECT_CONFIGURE);
+    }
+
+    private static boolean canTriggerController(Player player,
+                                                AudioControllerBlockEntity controller,
+                                                BlockPos pos) {
+        if (player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)
+                > MAX_CONFIG_DISTANCE_SQR) return false;
+        return player instanceof ServerPlayer serverPlayer
+                && WorldObjectAccess.can(serverPlayer, controller.getWorldObjectIdentity(),
+                SpeechPermission.WORLD_OBJECT_TRIGGER);
+    }
+
+    private static boolean canLinkControllerTargets(Player player,
+                                                    AudioControllerBlockEntity controller,
+                                                    List<BlockPos> targetOffsets) {
+        if (!(player instanceof ServerPlayer serverPlayer)
+                || controller.getWorldObjectIdentity() == null) return false;
+        if (!WorldObjectAccess.can(serverPlayer, controller.getWorldObjectIdentity(),
+                SpeechPermission.WORLD_OBJECT_LINK)) return targetOffsets.isEmpty();
+        for (BlockPos offset : targetOffsets) {
+            BlockPos targetPos = controller.getBlockPos().offset(offset);
+            if (!(player.level().getBlockEntity(targetPos) instanceof SpeakerBlockEntity speaker)
+                    || speaker.getWorldObjectIdentity() == null
+                    || !WorldObjectAccessPolicy.linkOwnersCompatible(
+                    controller.getWorldObjectIdentity().owner(),
+                    speaker.getWorldObjectIdentity().owner())
+                    || !WorldObjectAccess.can(serverPlayer, speaker.getWorldObjectIdentity(),
+                    SpeechPermission.WORLD_OBJECT_LINK)) {
+                return false;
+            }
         }
-        return false;
+        return true;
     }
 }

@@ -45,7 +45,7 @@ public class AudioControllerBlock extends BaseEntityBlock {
         super.setPlacedBy(level, pos, state, placer, stack);
         if (!level.isClientSide && placer instanceof Player player
                 && level.getBlockEntity(pos) instanceof AudioControllerBlockEntity controller) {
-            controller.setOwnerUuid(player.getUUID());
+            controller.initializePersonalOwnership(player.getUUID());
         }
     }
 
