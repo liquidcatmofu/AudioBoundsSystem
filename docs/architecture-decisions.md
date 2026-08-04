@@ -270,6 +270,18 @@ Milestone 1 registers generated audio in the world-scoped `abs_cache/speech/<ful
 
 Stage observations are stored in `abs_speech/timing-observations.json` as Provider/speaker/text-bucket exponential moving averages. Queue, synthesis, transcode and registration are measured now; transfer and client decode-start use conservative defaults until playback feedback is connected. The Production Pack and Catalog must never depend on these estimates for identity.
 
+## ADR-029: Authorization is scope-, actor- and resource-based
+
+Status: Proposed; implementation is blocked on review of [organization-and-authorization.md](organization-and-authorization.md).
+
+ABS will support explicit Public and Organization speech scopes. Organization identity participates in the existing canonical `SpeechAssetKey` through a centrally generated scoped Semantic ID; the fixed record field order and key-format version 1 do not change. Public resources are readable and resolvable according to server policy but are never anonymously writable.
+
+Authorization targets authenticated Player, Automation, Integration, System or Anonymous actors rather than assuming a player UUID. Roles expand into granular permissions evaluated against a resource scope. OP remains a server-wide break-glass administrator. Integrations without an ABS-aware adapter receive only an Anonymous Public capability; privileged automation requires an explicit server-side binding and narrow grant.
+
+Every placed Speaker and Audio Controller will have Personal, Organization or Public ownership selected through a server-validated placement context. Configuration, manual trigger, linking, breaking and transfer use distinct permissions. Redstone executes previously authorized stored configuration because it has no reliable initiating actor. Ownership and review changes produce audit records.
+
+The accepted request-only `RuntimeTtsService` signature from ADR-019/Milestone 1 is insufficient for scoped synthesis, cancellation ownership and automation. Before release it must be revised to accept a server-issued access handle, subject to final acceptance of ADR-029. ABS is unreleased and no schema migration is required.
+
 ## Open decisions
 
 ### Bounds falloff semantics

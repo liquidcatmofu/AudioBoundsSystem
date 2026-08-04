@@ -65,6 +65,23 @@ Status: Complete (2026-08-04). Core persistence is in `0b5cf83`; the operator re
 
 Exit: prepared assets are addressable independently of display paths and revision changes safely become stale.
 
+## Milestone 2.5 — Organizations, authorization and world ownership
+
+Status: Design review. The proposed contract is documented in [organization-and-authorization.md](organization-and-authorization.md) and ADR-029. Milestone 3 begins only after this authorization milestone is accepted and complete.
+
+1. Add Public and Organization scopes, immutable organization IDs, membership, multi-role permission expansion and OP override.
+2. Add Player, Automation, Integration, System and Anonymous actors plus server-issued access handles.
+3. Persist organization, authorization-grant and audit snapshots atomically in world data. No pre-release schema migration is required.
+4. Centralize scoped Semantic IDs while preserving the accepted `SpeechAssetKey` field order and canonical byte format.
+5. Redesign Catalog and pronunciation records with explicit scope and review provenance.
+6. Revise Runtime Speech prepare, availability and cancel operations to accept access handles and enforce request ownership.
+7. Replace Speaker and Audio Controller owner UUIDs with Personal, Organization or Public ownership.
+8. Add server-validated placement-scope selection, ownership transfer and consistent configure/trigger/link/break checks.
+9. Add organization, membership, Public grant and ownership management surfaces to the authenticated WebUI.
+10. Verify cross-organization isolation, company-specific pronunciation, Public read-only compatibility, narrow automation grants, OP recovery and world-object ownership through unit/component/GameTest/manual multiplayer checks.
+
+Exit: two organizations can safely maintain different readings for identical display text, place and operate separately owned world objects, and expose approved Public speech to an unmodified integration without granting mutation or synthesis authority.
+
 ## Milestone 3 — Inventory, preparation and coverage foundation
 
 1. Define `SpeechRequirement` as the compiler input. Do not introduce `AnnouncementPlan` or transit domain classes into Core or the TTS addon.
@@ -120,7 +137,7 @@ Exit: the end-to-end fake announcement flow satisfies the accepted checklist whi
 | Coverage | none | strict/effective weighted Plans plus file count | new deterministic calculator |
 | Bulk import | single audio upload only | atomic pack or explicit best effort | staged validation and one Catalog commit |
 
-No destructive public API change is required for Milestones 1–6. A future internal path/stream synthesis seam can be additive. Changing or removing `TTSBridge` v1, changing `lib:` semantics, or silently migrating existing library metadata requires a separate compatibility decision and is not authorized by this plan.
+`TTSBridge` v1, existing `lib:` semantics and legacy WebUI paths remain compatible. Because ABS is unreleased, Milestone 2.5 intentionally revises the unreleased Runtime Speech API to carry an access handle; no compatibility shim or data migration is required. A future internal path/stream synthesis seam can remain additive. Changing or removing `TTSBridge` v1 or silently migrating legacy Library metadata still requires a separate compatibility decision.
 
 ## Verification and records
 

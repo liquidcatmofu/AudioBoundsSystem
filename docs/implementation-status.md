@@ -138,6 +138,12 @@ abs_speech/catalog.json
 abs_speech/pronunciation-dictionary.json
 ```
 
+## Organization and authorization design status
+
+Milestone 2.5 is a design-review gate before Inventory and preparation work. The proposed model is documented in [organization-and-authorization.md](organization-and-authorization.md) and ADR-029. It adds Public and Organization speech scopes, actor-neutral authorization, narrow automation grants, review audit and Personal/Organization/Public ownership selected for placed Speakers and Controllers.
+
+The current implementation remains player-owner/OP and online-OP-only while the proposal is reviewed. Known gaps confirmed in code are: automatic placer UUID assignment with no scope chooser, no ownership check for Speaker shift-trigger or player block breaking, no organization-aware Controller links, and no caller identity in `RuntimeTtsService`. No Milestone 2.5 implementation is claimed yet.
+
 ## Build and modules
 
 - Target: Minecraft 1.20.1, Architectury 9.2.14, Forge 47.4.10, Fabric Loader 0.19.3.
