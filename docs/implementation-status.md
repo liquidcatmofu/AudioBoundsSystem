@@ -146,6 +146,8 @@ Milestone 2.5 is now **Partial**. Implemented and unit-tested foundations are im
 
 Runtime Speech now requires a server-issued handle for prepare, availability and cancellation. Handles bind the authenticated actor to a target scope, expire after 30 seconds by default and are rechecked against current organization status, membership, roles and direct grants. Anonymous Public callers receive only approved-resolution/view authority; dynamic cache use and live synthesis require `SPEECH_SYNTHESIZE`. Archived organizations allow approved/prepared resolution but deny synthesis and mutation, while ordinary Tombstoned or unknown organization handles are not issued. Active-request cancellation is limited to the submitting actor in the same scope, a scope preparation manager or OP. The OP runtime verification commands issue a fresh authenticated handle for each invocation.
 
+The user manually verified the handle-backed command path in Minecraft on 2026-08-04: availability reported a ready cached method, prepare returned the expected immutable full-hash asset with `SYNTHESIS_CACHE_HIT`, and cancellation of the completed request was accepted as an idempotent no-op. Active in-flight cancellation and non-OP organization isolation remain unverified manually.
+
 Remaining gaps are explicit scope/reviewer provenance in Catalog and pronunciation entries, Speaker/Controller object IDs and scoped ownership, placement/transfer flows, organization-aware links and the management WebUI. Existing world objects and WebUI administration still use the legacy player-owner/OP behavior, so Milestone 2.5 is not yet a complete multiplayer authorization feature.
 
 ## Build and modules
