@@ -78,6 +78,31 @@ public final class SpeechCatalog {
         return changed ? commit(updated) : current;
     }
 
+    public static synchronized boolean updateStatus(String persistenceId, SpeechAssetStatus status)
+            throws IOException {
+        ensureInitialized();
+        if (persistenceId == null || !persistenceId.matches("[0-9a-f]{64}") || status == null) {
+            throw new IllegalArgumentException("invalid Catalog status update");
+        }
+        List<SpeechCatalogEntry> updated = new ArrayList<>();
+        boolean found = false;
+        boolean changed = false;
+        for (SpeechCatalogEntry entry : current.entries()) {
+            if (entry.persistenceId().equals(persistenceId)) {
+                found = true;
+                if (entry.status() != status) {
+                    entry = new SpeechCatalogEntry(entry.key(), entry.absAudioAssetId(), entry.contentHash(),
+                            entry.granularity(), status, entry.origin(), entry.manualProductionStatus(),
+                            entry.createdAt(), entry.metadata());
+                    changed = true;
+                }
+            }
+            updated.add(entry);
+        }
+        if (changed) commit(updated);
+        return found;
+    }
+
     static synchronized void resetForTests(Clock testClock) {
         snapshotPath = null;
         current = SpeechCatalogSnapshot.empty();

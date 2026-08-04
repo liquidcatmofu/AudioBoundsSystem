@@ -52,6 +52,21 @@ class PronunciationDictionaryTest {
                 () -> PronunciationDictionary.upsert(entry(1, "にっぽんばし")));
     }
 
+    @Test
+    void reviewStatusCanChangeWithoutInvalidatingAudioRevision() throws Exception {
+        PronunciationDictionary.resetForTests(Clock.fixed(NOW, ZoneOffset.UTC));
+        PronunciationDictionary.init(worldRoot);
+        PronunciationDictionary.upsert(entry(1, "にほんばし"));
+        PronunciationEntry approved = new PronunciationEntry("station.mtr:12345", Locale.JAPAN,
+                "日本橋", "にほんばし", PronunciationStrategy.PHRASE_DICTIONARY, "",
+                Map.of("accent", 1), 1, ReviewStatus.REJECTED);
+
+        PronunciationDictionary.upsert(approved);
+
+        assertEquals(ReviewStatus.REJECTED, PronunciationDictionary.snapshot()
+                .find("station.mtr:12345", Locale.JAPAN).orElseThrow().reviewStatus());
+    }
+
     private static PronunciationEntry entry(int revision, String reading) {
         return new PronunciationEntry("station.mtr:12345", Locale.JAPAN, "日本橋", reading,
                 PronunciationStrategy.PHRASE_DICTIONARY, "", Map.of("accent", 1),

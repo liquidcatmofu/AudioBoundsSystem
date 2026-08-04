@@ -10,6 +10,7 @@
   <header>
     <div class="header-inner">
       <span class="logo">ABS</span>
+      <button id="btn-speech-admin" class="btn btn-ghost btn-sm" hidden>🗣 音声管理</button>
       <button id="btn-speakers" class="btn btn-ghost btn-sm" hidden>🔊 スピーカー管理</button>
       <span id="player-name" class="player-name">読み込み中...</span>
     </div>
@@ -192,6 +193,89 @@
       <p id="picker-empty" class="empty-msg" hidden>フォルダに音声がありません。フォルダを選択してください。</p>
       <div class="dialog-actions">
         <button id="btn-picker-close" class="btn btn-ghost">キャンセル</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dynamic Speech Catalog / 発音辞書（OP専用） -->
+  <div id="speech-admin-overlay" class="overlay" hidden>
+    <div class="dialog dialog-admin">
+      <div class="section-header admin-title">
+        <h3>Dynamic Speech 管理</h3>
+        <button id="btn-speech-admin-refresh" class="btn btn-ghost btn-sm">↻ 更新</button>
+      </div>
+      <p id="speech-admin-error" class="error-msg" hidden></p>
+      <section>
+        <div class="section-header">
+          <h3>音声Catalog</h3>
+          <span id="speech-catalog-revision" class="hint"></span>
+        </div>
+        <div id="speech-catalog-list" class="admin-list"></div>
+        <p id="speech-catalog-empty" class="empty-msg compact" hidden>Catalog項目がありません。</p>
+      </section>
+      <section>
+        <div class="section-header">
+          <h3>発音辞書</h3>
+          <div class="header-actions">
+            <span id="pronunciation-revision" class="hint"></span>
+            <button id="btn-new-pronunciation" class="btn btn-primary btn-sm">+ 発音を追加</button>
+          </div>
+        </div>
+        <div id="pronunciation-list" class="admin-list"></div>
+        <p id="pronunciation-empty" class="empty-msg compact" hidden>発音エントリがありません。</p>
+      </section>
+      <div class="dialog-actions">
+        <button id="btn-speech-admin-close" class="btn btn-ghost">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="pronunciation-overlay" class="overlay overlay-front" hidden>
+    <div class="dialog dialog-wide">
+      <h3 id="pronunciation-dialog-title">発音を追加</h3>
+      <label>Semantic ID
+        <input id="pronunciation-semantic-id" class="input" type="text" placeholder="station.mtr:12345">
+      </label>
+      <label>Locale
+        <input id="pronunciation-locale" class="input" type="text" value="ja-JP">
+      </label>
+      <label>表示テキスト
+        <input id="pronunciation-display-text" class="input" type="text">
+      </label>
+      <label>読み
+        <input id="pronunciation-reading" class="input" type="text">
+      </label>
+      <label>方式
+        <select id="pronunciation-strategy" class="input">
+          <option value="PROVIDER_DEFAULT">Provider既定</option>
+          <option value="WORD_DICTIONARY">単語辞書</option>
+          <option value="PHRASE_DICTIONARY">フレーズ辞書</option>
+          <option value="FULL_UTTERANCE_TUNING">全文調整</option>
+          <option value="MANUAL_REVIEW_REQUIRED">手動レビュー必須</option>
+        </select>
+      </label>
+      <label>Provider表記
+        <input id="pronunciation-provider-notation" class="input" type="text">
+      </label>
+      <label>Provider Overrides（JSON object）
+        <textarea id="pronunciation-overrides" class="input mono" rows="3">{}</textarea>
+      </label>
+      <label>Revision
+        <input id="pronunciation-entry-revision" class="input" type="number" min="0" value="1">
+      </label>
+      <label>Review Status
+        <select id="pronunciation-review-status" class="input">
+          <option value="UNREVIEWED">未レビュー</option>
+          <option value="NEEDS_REVIEW">レビュー必要</option>
+          <option value="APPROVED">承認</option>
+          <option value="REJECTED">却下</option>
+        </select>
+      </label>
+      <p class="hint">読み・方式・Provider指定を変更するとRevisionを自動的に繰り上げます。</p>
+      <p id="pronunciation-error" class="error-msg" hidden></p>
+      <div class="dialog-actions">
+        <button id="btn-pronunciation-cancel" class="btn btn-ghost">キャンセル</button>
+        <button id="btn-pronunciation-save" class="btn btn-primary">保存</button>
       </div>
     </div>
   </div>

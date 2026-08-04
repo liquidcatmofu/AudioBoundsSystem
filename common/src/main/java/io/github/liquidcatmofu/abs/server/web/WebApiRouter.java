@@ -17,6 +17,7 @@ public final class WebApiRouter implements HttpHandler {
         routes.put("/api/library", new LibraryApiHandler(server));
         routes.put("/api/tts", new TtsApiHandler());
         routes.put("/api/me", new MeApiHandler(server));
+        routes.put("/api/speech", new SpeechAdminApiHandler(server));
     }
 
     @Override

@@ -46,7 +46,8 @@ public final class PronunciationDictionary {
         if (previous != null && replacement.revision() < previous.revision()) {
             throw new IllegalArgumentException("pronunciation revision cannot move backwards");
         }
-        if (previous != null && replacement.revision() == previous.revision() && !replacement.equals(previous)) {
+        if (previous != null && replacement.revision() == previous.revision()
+                && !synthesisEquivalent(previous, replacement)) {
             throw new IllegalArgumentException("changed pronunciation content requires a new revision");
         }
         if (previous != null && replacement.equals(previous)) return current;
@@ -74,6 +75,13 @@ public final class PronunciationDictionary {
 
     private static void ensureInitialized() {
         if (snapshotPath == null) throw new IllegalStateException("pronunciation dictionary is not initialized");
+    }
+
+    private static boolean synthesisEquivalent(PronunciationEntry left, PronunciationEntry right) {
+        return left.reading().equals(right.reading())
+                && left.strategy() == right.strategy()
+                && left.providerNotation().equals(right.providerNotation())
+                && left.providerOverrides().equals(right.providerOverrides());
     }
 
     private static String encode(PronunciationDictionarySnapshot snapshot) {

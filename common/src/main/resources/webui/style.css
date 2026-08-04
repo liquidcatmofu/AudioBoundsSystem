@@ -193,6 +193,15 @@ h3 { font-size: 1rem; font-weight: 600; margin-bottom: 12px; }
 .dialog label { display: flex; flex-direction: column; gap: 6px; font-size: 0.875rem; color: var(--text-muted); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .dialog-wide { width: 480px; max-height: 90vh; overflow-y: auto; }
+.dialog-admin { width: 880px; max-height: 92vh; overflow-y: auto; }
+.overlay-front { z-index: 110; }
+.admin-title { margin-bottom: 4px; }
+.admin-list { display: flex; flex-direction: column; gap: 8px; }
+.admin-list + .compact { padding: 16px 0; }
+.admin-item-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.status-approved { color: #6ee7a8; }
+.status-rejected, .status-invalid { color: var(--danger); }
+.status-needs-review, .status-unreviewed { color: #ffd166; }
 
 textarea.input { resize: vertical; font-family: inherit; }
 select.input { cursor: pointer; }

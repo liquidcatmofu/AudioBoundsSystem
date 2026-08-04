@@ -43,4 +43,9 @@ public record SpeechCatalogSnapshot(
         String id = SpeechAssetKeyCanonicalizer.persistenceId(key);
         return entries.stream().filter(entry -> entry.persistenceId().equals(id)).findFirst();
     }
+
+    public Optional<SpeechCatalogEntry> findByPersistenceId(String persistenceId) {
+        if (persistenceId == null || !persistenceId.matches("[0-9a-f]{64}")) return Optional.empty();
+        return entries.stream().filter(entry -> entry.persistenceId().equals(persistenceId)).findFirst();
+    }
 }

@@ -6,10 +6,12 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.io.RandomAccessFile;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class SpeechAudioAssetStoreTest {
     @TempDir
@@ -28,6 +30,21 @@ class SpeechAudioAssetStoreTest {
         Path resolved = SpeechAudioAssetStore.resolve(first.audioAssetId()).orElseThrow();
         assertArrayEquals(ogg, Files.readAllBytes(resolved));
         assertTrue(resolved.startsWith(tempDir.resolve("abs_cache").resolve("speech")));
+    }
+
+    @Test
+    void resolveRejectsEmptyAndOversizedFilesEvenWithValidAssetIds() throws Exception {
+        SpeechAudioAssetStore.init(tempDir);
+        String emptyHash = "a".repeat(64);
+        String oversizedHash = "b".repeat(64);
+        Path root = SpeechAudioAssetStore.getDirectory();
+        Files.createFile(root.resolve(emptyHash + ".ogg"));
+        try (RandomAccessFile file = new RandomAccessFile(root.resolve(oversizedHash + ".ogg").toFile(), "rw")) {
+            file.setLength(64L * 1024L * 1024L + 1);
+        }
+
+        assertFalse(SpeechAudioAssetStore.resolve("abs-speech:sha256:" + emptyHash).isPresent());
+        assertFalse(SpeechAudioAssetStore.resolve("abs-speech:sha256:" + oversizedHash).isPresent());
     }
 
     private static byte[] oggFixture(int sampleRate, long granulePosition) {

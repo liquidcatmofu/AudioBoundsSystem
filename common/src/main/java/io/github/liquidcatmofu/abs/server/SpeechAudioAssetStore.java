@@ -54,6 +54,8 @@ public final class SpeechAudioAssetStore {
                 || Files.isSymbolicLink(resolved)
                 || !Files.isRegularFile(resolved)) return Optional.empty();
         try {
+            long size = Files.size(resolved);
+            if (size == 0 || size > MAX_ASSET_BYTES) return Optional.empty();
             Path realRoot = root.toRealPath();
             Path realFile = resolved.toRealPath();
             return realRoot.equals(realFile.getParent()) ? Optional.of(realFile) : Optional.empty();
