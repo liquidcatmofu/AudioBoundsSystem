@@ -2,17 +2,31 @@ package io.github.liquidcatmofu.abs.tts.command;
 
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import dev.architectury.event.events.common.CommandRegistrationEvent;
 import io.github.liquidcatmofu.abs.tts.TTSAddon;
 import io.github.liquidcatmofu.abs.tts.TTSProviderRegistry;
 import io.github.liquidcatmofu.abs.tts.api.TTSProvider;
 import io.github.liquidcatmofu.abs.tts.cache.TTSAudioCache;
+import io.github.liquidcatmofu.abs.speech.CachePolicy;
+import io.github.liquidcatmofu.abs.speech.ResolutionPolicy;
+import io.github.liquidcatmofu.abs.speech.RuntimeTtsService;
+import io.github.liquidcatmofu.abs.speech.RuntimeTtsServiceRegistry;
+import io.github.liquidcatmofu.abs.speech.SpeechPriority;
+import io.github.liquidcatmofu.abs.speech.SpeechRequest;
+import io.github.liquidcatmofu.abs.speech.SpeechRequestId;
+import io.github.liquidcatmofu.abs.speech.SpokenContent;
+import io.github.liquidcatmofu.abs.speech.VoiceProfileId;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 
 import java.util.Map;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
@@ -36,6 +50,20 @@ public final class TTSAddonCommand {
                         .then(Commands.literal("set")
                             .then(Commands.argument("id", StringArgumentType.word())
                                 .executes(TTSAddonCommand::executeProviderSet))))
+                    .then(Commands.literal("runtime")
+                        .then(Commands.literal("prepare")
+                            .then(Commands.argument("voiceProfile", StringArgumentType.string())
+                                .then(Commands.argument("deadlineSeconds", IntegerArgumentType.integer(1, 3600))
+                                    .then(Commands.argument("text", StringArgumentType.greedyString())
+                                        .executes(TTSAddonCommand::executeRuntimePrepare)))))
+                        .then(Commands.literal("availability")
+                            .then(Commands.argument("voiceProfile", StringArgumentType.string())
+                                .then(Commands.argument("deadlineSeconds", IntegerArgumentType.integer(1, 3600))
+                                    .then(Commands.argument("text", StringArgumentType.greedyString())
+                                        .executes(TTSAddonCommand::executeRuntimeAvailability)))))
+                        .then(Commands.literal("cancel")
+                            .then(Commands.argument("requestId", StringArgumentType.word())
+                                .executes(TTSAddonCommand::executeRuntimeCancel))))
             )
         );
     }
@@ -120,5 +148,117 @@ public final class TTSAddonCommand {
         }
         source.sendSuccess(() -> Component.literal("[ABS TTS] アクティブプロバイダーを '" + id + "' に変更しました。"), false);
         return Command.SINGLE_SUCCESS;
+    }
+
+    private static int executeRuntimePrepare(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        RuntimeTtsService service = RuntimeTtsServiceRegistry.get().orElse(null);
+        if (service == null) {
+            source.sendFailure(Component.literal("[ABS TTS] Runtime Speech service が利用できません。"));
+            return 0;
+        }
+
+        SpeechRequest request;
+        try {
+            request = runtimeRequest(ctx);
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal("[ABS TTS] Runtime request が不正です: " + e.getMessage()));
+            return 0;
+        }
+        source.sendSuccess(() -> Component.literal(
+                "[ABS TTS] Runtime prepare開始: requestId=" + request.id()
+                        + " profile=" + request.voiceProfile()
+                        + " requiredBy=" + request.requiredBy()), false);
+
+        service.prepare(request).whenComplete((result, error) ->
+                source.getServer().execute(() -> {
+                    if (error != null) {
+                        source.sendFailure(Component.literal(
+                                "[ABS TTS] Runtime prepare失敗: requestId=" + request.id()
+                                        + " error=" + rootMessage(error)));
+                        return;
+                    }
+                    String assets = result.speech()
+                            .map(speech -> speech.segments().stream()
+                                    .map(segment -> segment.audioAssetId())
+                                    .collect(Collectors.joining(",")))
+                            .filter(value -> !value.isBlank())
+                            .orElse("none");
+                    String diagnostics = result.diagnostics().stream()
+                            .map(diagnostic -> diagnostic.code())
+                            .collect(Collectors.joining(","));
+                    source.sendSuccess(() -> Component.literal(
+                            "[ABS TTS] Runtime prepare完了: requestId=" + request.id()
+                                    + " method=" + result.method()
+                                    + " metDeadline=" + result.metDeadline()
+                                    + " assets=" + assets
+                                    + " diagnostics=" + (diagnostics.isBlank() ? "none" : diagnostics)), false);
+                }));
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int executeRuntimeAvailability(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        RuntimeTtsService service = RuntimeTtsServiceRegistry.get().orElse(null);
+        if (service == null) {
+            source.sendFailure(Component.literal("[ABS TTS] Runtime Speech service が利用できません。"));
+            return 0;
+        }
+        try {
+            var availability = service.checkAvailability(runtimeRequest(ctx));
+            String methods = availability.availableMethods().stream()
+                    .map(Enum::name).sorted().collect(Collectors.joining(","));
+            String diagnostics = availability.diagnostics().stream()
+                    .map(diagnostic -> diagnostic.code()).collect(Collectors.joining(","));
+            source.sendSuccess(() -> Component.literal(
+                    "[ABS TTS] Runtime availability: status=" + availability.status()
+                            + " methods=" + (methods.isBlank() ? "none" : methods)
+                            + " estimatedReadyAt=" + availability.estimatedReadyAt().map(Instant::toString).orElse("unknown")
+                            + " diagnostics=" + (diagnostics.isBlank() ? "none" : diagnostics)), false);
+            return Command.SINGLE_SUCCESS;
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal("[ABS TTS] Runtime request が不正です: " + e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int executeRuntimeCancel(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        RuntimeTtsService service = RuntimeTtsServiceRegistry.get().orElse(null);
+        if (service == null) {
+            source.sendFailure(Component.literal("[ABS TTS] Runtime Speech service が利用できません。"));
+            return 0;
+        }
+        try {
+            SpeechRequestId id = new SpeechRequestId(
+                    UUID.fromString(StringArgumentType.getString(ctx, "requestId")));
+            service.cancel(id);
+            source.sendSuccess(() -> Component.literal(
+                    "[ABS TTS] Runtime cancel要求を受け付けました: requestId=" + id), false);
+            return Command.SINGLE_SUCCESS;
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal("[ABS TTS] requestId がUUIDではありません。"));
+            return 0;
+        }
+    }
+
+    private static SpeechRequest runtimeRequest(CommandContext<CommandSourceStack> ctx) {
+        String profile = StringArgumentType.getString(ctx, "voiceProfile");
+        int deadlineSeconds = IntegerArgumentType.getInteger(ctx, "deadlineSeconds");
+        String text = StringArgumentType.getString(ctx, "text");
+        return new SpeechRequest(
+                SpeechRequestId.random(), new VoiceProfileId(profile),
+                new SpokenContent(text, text, Locale.JAPAN, List.of()),
+                SpeechPriority.NORMAL_ANNOUNCEMENT,
+                Instant.now().plusSeconds(deadlineSeconds),
+                CachePolicy.USE_OR_CREATE,
+                ResolutionPolicy.standard());
+    }
+
+    private static String rootMessage(Throwable error) {
+        Throwable root = error;
+        while (root.getCause() != null) root = root.getCause();
+        String message = root.getMessage();
+        return root.getClass().getSimpleName() + (message == null ? "" : ": " + message);
     }
 }

@@ -22,8 +22,9 @@ public class ABSServerLifecycle {
             ABSLibrary.init(worldRoot);
             try {
                 ServerAudioCache.init(worldRoot);
+                SpeechAudioAssetStore.init(worldRoot);
             } catch (java.io.IOException e) {
-                throw new IllegalStateException("Failed to initialize ABS audio cache", e);
+                throw new IllegalStateException("Failed to initialize ABS audio stores", e);
             }
             FfmpegSupport.runStartupCheck();
             AudioTransferService.start();

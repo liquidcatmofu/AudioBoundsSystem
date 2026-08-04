@@ -1,0 +1,12 @@
+package io.github.liquidcatmofu.abs.speech;
+
+public enum SpeechResolutionMethod {
+    PREPARED_FULL_UTTERANCE,
+    PREPARED_PHRASE_SEQUENCE,
+    PREPARED_SEGMENT_SEQUENCE,
+    CACHED_DYNAMIC_SYNTHESIS,
+    LIVE_DYNAMIC_SYNTHESIS,
+    SIMPLIFIED_FALLBACK,
+    SUBTITLE_ONLY,
+    UNAVAILABLE
+}

@@ -1,5 +1,78 @@
 # Testing Record and Strategy
 
+## Dynamic Speech Milestone 1 — 2026-08-04
+
+This is the canonical Milestone 1 result for the neutral Runtime Speech API, addon adapter, immutable registration seam and deadline/cancellation behavior.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech / Manual Provider Milestone 1 — Neutral Runtime Speech API |
+| Commit | Uncommitted working tree based on `d682b05`; includes the completed Milestone 0 documentation |
+| Date | 2026-08-04 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17.0.20 selected explicitly through `JAVA_HOME` |
+| Commands | `rtk ./gradlew test --no-daemon`; `rtk ./gradlew build --no-daemon`; `rtk ./gradlew :forge:runGameTestServer --no-daemon`; `rtk lychee docs/*.md`; `rtk git diff --check` |
+| Passed | 169 ordinary Gradle tests; all six required Forge GameTests; all six modules built; Markdown links and whitespace checks passed |
+| Failed | 0 final verification commands |
+| Skipped | Executing the new OP commands against a real VOICEVOX/AivisSpeech instance, external-addon invocation, live server start/stop cancellation and prepared asset playback; these remain manual/runtime checks |
+| Manual checks | Inspected the new service lifecycle, main-thread boundary, `TTSBridge` v1 compatibility, bounded queue, full-hash asset namespace, world-scoped timing persistence and Runtime command authorization/arguments/output |
+| Known limitations | File-backed named voice profiles, Catalog approval/STALE state, Catalog-aware GC, prepared full/phrase/segment resolution and direct Speaker consumption of `abs-speech:` assets are later milestones. Transfer and client decode-start estimates use conservative defaults. The running Codex process still resolved bare `java` to Temurin 8 after the user's Scoop change, so verification explicitly selected Temurin 17. |
+| Evidence / CI URL | Local command output in this Codex task; no CI URL because the working tree has not been committed or pushed |
+
+Final results:
+
+```text
+test/build: 169 tests passed; final combined rerun BUILD SUCCESSFUL in 22s (53 actionable tasks)
+GameTest:  All 6 required tests passed; BUILD SUCCESSFUL in 38s
+```
+
+New automated coverage includes:
+
+- display/spoken NFC normalization and result invariants;
+- all cache read/write policy semantics at the contract and bridge layers;
+- service registry replacement protection;
+- immutable SHA-256 asset registration and resolution;
+- cached, live, deadline-risk subtitle and unavailable resolution;
+- continue-after-deadline and `metDeadline` behavior;
+- synchronous availability snapshots without Provider network probes;
+- emergency-before-background queue ordering and capacity rejection;
+- cancellation of owned work;
+- persisted per-stage exponential moving averages.
+
+## Dynamic Speech Milestone 0 — 2026-08-04
+
+This is the canonical Milestone 0 result. The milestone changed documentation only; the automated commands establish that the audited compatibility baseline still passes before Runtime Speech implementation begins.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech / Manual Provider Milestone 0 — service-boundary audit and design |
+| Commit | Working tree based on `d682b05`; stable comparison baseline `90ddd5d` |
+| Date | 2026-08-04 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17.0.20 selected through `JAVA_HOME` |
+| Commands | `rtk ./gradlew test --no-daemon`; `rtk ./gradlew build --no-daemon`; `rtk ./gradlew :forge:runGameTestServer --no-daemon`; `rtk lychee docs/*.md` |
+| Passed | 4 commands; 151 ordinary Gradle tests; all six required Forge GameTests; all six modules built; Markdown link scan reported zero errors |
+| Failed | 0 final verification commands |
+| Skipped | Browser/manual Provider synthesis, production-pack round trip and Dynamic Speech runtime checks; no corresponding feature code exists in Milestone 0 |
+| Manual checks | Code-path inspection of WebUI synthesis, Provider, FFmpeg, registration, caches, playback, lifecycle and persistence boundaries |
+| Known limitations | System PATH initially selected Temurin 8; the first Gradle configuration attempt failed because Loom dependencies require Java 17. Final commands explicitly selected the installed Temurin 17 toolchain. Architectury Loom 1.7.435 also emits its existing outdated/deprecation warning. |
+| Evidence / CI URL | Local command output in this Codex task; no new CI run or URL because the documentation working tree has not been committed or pushed |
+
+Final results:
+
+```text
+test:      151 tests passed; BUILD SUCCESSFUL in 25s (18 actionable tasks)
+build:     BUILD SUCCESSFUL in 24s (53 actionable tasks)
+GameTest:  All 6 required tests passed; BUILD SUCCESSFUL in 50s
+lychee:    0 errors
+```
+
+The unsuccessful environment preflight is retained as setup evidence rather than counted as a product-test failure:
+
+```text
+PATH java: Temurin 8 (1.8.0_502)
+Gradle configuration: rejected because datafixerupper requires JVM 17+
+Resolution: set JAVA_HOME to C:\Users\user\scoop\apps\temurin17-jdk\current
+```
+
 ## Audit run — 2026-07-13
 
 Command:

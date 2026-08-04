@@ -1,12 +1,120 @@
 # ABS / TTS Addon Implementation Status
 
-Last audited: 2026-07-14
+Last audited: 2026-08-04
 
 ## Audit basis
 
 This document records what is present in the repository and what was verified during development. A successful build proves compilation, packaging and automated-test behavior only. Runtime claims identify behavior explicitly confirmed through manual testing; they are kept distinct from automated verification.
 
 Status terms used here are: **Verified working** for explicitly reported manual runtime success, **Implemented but untested** for complete code without runtime confirmation, **Partial** for an incomplete supported path, and **Missing** when no implementation exists.
+
+## Dynamic Speech Milestone 0 audit
+
+Milestone 0 is documentation and boundary analysis only. No Runtime Speech, Catalog, Inventory, Manual Provider or Production Pack implementation is claimed here. The audit was performed at `d682b05`, which is one commit after the requested stable baseline `90ddd5d`. The intervening commit changes Audio Controller stop controls and does not change the audited TTS, FFmpeg, library or cache boundaries.
+
+### Existing vertical path
+
+```text
+Browser WebUI
+  -> loopback ClientWebServer
+  -> bounded Minecraft Web RPC
+  -> WebRpcService four-thread request worker
+  -> LibraryApiHandler
+  -> synchronous TTSBridge v1
+  -> AddonTTSBridge
+  -> TTSAudioCache lookup
+  -> TTSProvider / VoiceVoxCompatibleProvider
+  -> Core FfmpegTranscoder through addon adapter
+  -> LibraryTts.create or update
+  -> abs_library metadata + abs_cache playable Ogg
+  -> lib:<folder>/tts/<entry> LibraryRef
+  -> SpeakerBlockEntity / AudioTransferService / client content cache
+```
+
+Web synthesis is not executed on the Minecraft main thread: completed Web RPC bodies are dispatched to the owned four-thread request-worker pool. `LibraryApiHandler` additionally limits concurrent synthesis calls to two. The bridge and Provider APIs themselves remain synchronous, so new runtime callers must not call them directly from the main thread.
+
+### Boundary inventory
+
+| Boundary | Current implementation | Reuse decision | Gap for accepted contract |
+|---|---|---|---|
+| WebUI synthesis | `TtsApiHandler`, `LibraryApiHandler`, existing `webui/app.js` | Preserve routes and behavior; add screens/routes incrementally | no Runtime Speech, inventory, manual production or coverage endpoints |
+| Core/addon API | `TTSBridge`, registry and mutable DTOs in `common/.../ttsbridge` | Preserve as v1 compatibility adapter | synchronous full `byte[]`; no deadline, diagnostics, cancellation or availability model |
+| Provider API | `TTSProvider`; five `VoiceVoxCompatibleProvider` registrations | Reuse live synthesis and schemas through adapters | no capability set, background/batch/manual operations or timing observations |
+| Provider execution | bounded `HttpURLConnection`; 0.5–60 second stage timeouts | Reuse endpoint/error handling | no queue estimate, request cancellation handle or deadline policy |
+| FFmpeg | addon compatibility adapter delegates to Core `FfmpegTranscoder`; 90-second timeout and forced termination | Reuse Core process execution and deterministic Ogg profile | returns full bytes; no job progress or measured transcode estimate |
+| Synthesis cache | addon `TTSAudioCache`, full request key, 128 MiB LRU, per-key striped locks | Reuse for legacy and cached dynamic synthesis | key lacks new Provider/profile/revision/locale/policy fields and NFC canonical schema |
+| Library duplicate lookup | `LibraryTts.findByRequest` compares engine/speaker/text/params in one folder | Preserve existing WebUI semantics | not a global Speech Catalog and has no revision/status/origin |
+| ABS registration | `LibraryTts.create/update`, `LibraryAudio.importAudio`, `AtomicFiles`, `ServerAudioCache` | Reuse validation/transcode/atomic-file primitives | UUID-plus-hash filename, item commit, mutable update and old-file deletion cannot provide pack snapshot atomicity |
+| Playback reference | `LibraryRef` resolves `lib:` metadata to Ogg path and content hash | Reuse delivery/playback machinery | no lightweight multi-segment prepared-speech service contract |
+| Server asset GC | `LibraryCacheMaintenance` scans library metadata and root Ogg once off-thread | Reuse model and executor lifecycle | does not scan future Catalog references or nested immutable speech store |
+| Client cache | full Ogg SHA-256 key, 128 MiB LRU, verified atomic writes | Reuse without identity changes | deadline transfer/decode observations are not fed back to a resolver |
+| Sequences | library `SequenceEntry`/`SequenceStep` with tick delays | Reuse concepts only | mutable DTOs and library refs are not the neutral `SpeechPlan` contract |
+| Persistence | world `abs_library`, `abs_cache`; machine `abs-tts.toml` | Preserve existing data | no speech Catalog, dictionary, inventory, reports or schema-versioned snapshots |
+| Lifecycle | Core starts/stops Web RPC, transfer, FFmpeg check and cache maintenance | Extend owned lifecycle | addon synthesis cache has initialization but no runtime speech scheduler/service lifecycle |
+
+### Accepted target contracts not present in code
+
+All of the following are currently **Missing**: `RuntimeTtsService`, `SpeechResolutionResult`, `PreparedSpeech`, `SpeechAvailability`, `CachePolicy`, `ResolutionPolicy`, provider capability enumeration, `SpeechRequirement`, canonical `SpeechAssetKey`, Speech Catalog, pronunciation dictionary/revisions, preparation scheduler, strict/effective Coverage, Manual Provider, safe Production Pack export/import and both import modes.
+
+`ReviewStatus` and the separated `SpeechAssetStatus`, `ManualProductionStatus` and `SpeechAssetOrigin` are also missing. Existing `TtsEntry` has only synthesis inputs, cache reference, content hash, duration and creator timestamps.
+
+### Contract choices made in Milestone 0
+
+- `SpeechResolutionResult` uses `Optional<PreparedSpeech>`. Optional is already the repository's standard representation for absence; no sealed-result convention exists.
+- Neutral speech contracts belong in ABS Core. The implementation and Provider adapters belong in the TTS addon. `AnnouncementPlan` remains transit-side and the compiler consumes `Collection<SpeechRequirement>`.
+- Persistence identity is lowercase SHA-256 of the exact canonical UTF-8/NFC named-field JSON defined by ADR-020. Human display paths never determine identity.
+- Production import adds an immutable content-addressed Core asset seam and atomically replaces one Catalog snapshot. It does not reuse mutable `LibraryTts.update` for pack transactions.
+- `ATOMIC_PACK` is default. Explicit administrator-selected `BEST_EFFORT_ITEMS` commits all successes together and reports failures.
+- Unreferenced immutable assets after failed Catalog commit are permitted and reclaimed by Catalog-aware GC.
+- Deadline estimates are per-stage, measured/defaulted and diagnostic. Strict-deadline live work with `UNKNOWN` estimate is rejected unless policy explicitly allows optimistic execution.
+- Coverage reports strict, effective and raw file-count views with requirement-provided categories, weights and importance.
+
+### Destructive-change assessment
+
+No destructive public API change is required. `TTSBridge` v1, existing routes, `TTSProvider`, `LibraryTts`, `LibraryRef` and legacy storage remain operational. New APIs and adapters are additive. The new immutable asset store and Catalog require Core additions, but not replacement or migration of existing library entries.
+
+The existing `LibraryTts.update` behavior—write a new hash-suffixed Ogg, atomically switch JSON, then delete the predecessor—is safe for its single-entry WebUI contract but is explicitly unsuitable for Catalog transactions. Deleting an existing playable asset before registering its replacement is prohibited in the new path.
+
+### Milestone 0 open implementation risks
+
+- The bridge and FFmpeg seams still materialize complete audio in memory. Milestone 1 bounds that work to owned workers and removes bytes from the public result after registration; a path/stream-oriented internal seam should still be additive when introduced.
+- Static registries (`TTSBridgeRegistry`, `TTSProviderRegistry`) have no reset/unload contract. Runtime service lifecycle must be independently start/stop safe.
+- Current Provider cancellation is limited to thread interruption, connection timeouts and eventual process termination; a reliable per-request cancellation handle does not exist.
+- Gson does not by itself guarantee the accepted canonical identity format. Identity serialization needs a dedicated writer and golden tests.
+- Current orphan maintenance intentionally ignores the nested TTS synthesis cache. Catalog asset GC needs an explicit namespace and reference scan so it cannot remove legacy or in-flight files.
+- Existing WebUI permissions are folder-owner/operator based. Manual import/export and best-effort selection require an explicit administrator authorization rule rather than inheriting folder sharing accidentally.
+
+## Dynamic Speech Milestone 1 status
+
+Milestone 1 adds the neutral Runtime Speech API and an addon implementation without changing `TTSBridge` v1 or the existing WebUI synthesis route.
+
+| Feature | Status | Evidence | Remaining limitation |
+|---|---|---|---|
+| Neutral Core API | Implemented and unit tested | `io.github.liquidcatmofu.abs.speech` records/enums, result invariant tests and `RuntimeTtsServiceRegistry` boundary | API has not yet been exercised by an external third-party addon |
+| Async Runtime service | Implemented and component tested | `AddonRuntimeTtsService`, owned two-worker priority executor, bounded capacity and lifecycle registration | real Minecraft server lifecycle remains a runtime check |
+| Cache policy | Implemented and unit tested | bridge tests cover `CACHE_ONLY`, `NO_CACHE` and existing reuse; Runtime service applies all five read/write combinations | no WebUI editor for policy |
+| Deadline and diagnostics | Implemented and component tested | stage estimate diagnostics, deadline-risk fallback and continue-after-deadline tests | transfer/decode stages use defaults until playback feedback exists |
+| Timing observations | Implemented and unit tested | world-scoped JSON, atomic writes, Provider/speaker/text buckets and EMA reload test | current Provider instrumentation measures its HTTP synthesis stage as one span |
+| Priority and capacity | Implemented and component tested | emergency-before-background ordering and configured capacity rejection tests | no WebUI queue monitor yet |
+| Cancellation | Implemented and component tested | queued removal, owned-thread interruption, idempotent service call and shutdown path | `HttpURLConnection` has no independent cancellation token; existing timeouts remain the final bound |
+| Availability snapshot | Implemented and component tested | cached result, recent Provider snapshot, deadline risk and unknown-state behavior | deliberately does not probe Provider synchronously |
+| Provider capabilities | Implemented as additive API | default `TTSProvider.capabilities()` preserves existing implementations | manual capabilities are added with Manual Provider |
+| Runtime voice profiles | Partial | programmatic registry and `providerId/speakerId` compatibility mapping | file-backed named profiles and WebUI are deferred |
+| Immutable speech registration | Implemented and unit tested | full SHA-256 IDs, idempotent atomic registration and duration extraction | Catalog ownership, approval and reference-aware GC are Milestone 2 |
+| Prepared playback integration | Partial | `PreparedSpeechSegment` contains registered lightweight asset IDs; store can resolve them internally | Speaker/Controller consumption of `abs-speech:` references is deferred to announcement integration |
+| Manual Runtime verification | Implemented | OP command supports availability, prepare and cancellation and reports method/deadline/assets/diagnostics | direct playback of the returned asset ID is not yet wired |
+| Prepared Catalog resolution | Missing by milestone boundary | prepared full/phrase/segment enum values remain reserved | Milestone 2 and 3 |
+
+The Runtime service currently resolves cached dynamic synthesis, new live synthesis, subtitle-only and unavailable. It does not claim prepared full utterance, phrase, segment or simplified transit-specific fallback. Simplified wording remains the announcement-side responsibility.
+
+World additions are:
+
+```text
+abs_cache/speech/<full-sha256>.ogg
+abs_speech/timing-observations.json
+```
+
+The nested immutable-asset directory is not traversed by legacy `LibraryCacheMaintenance`. This prevents accidental deletion before the Catalog-aware GC introduced in Milestone 2, at the cost of retaining Milestone 1 assets until that GC exists.
 
 ## Build and modules
 

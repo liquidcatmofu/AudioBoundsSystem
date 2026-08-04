@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import io.github.liquidcatmofu.abs.tts.cache.TTSAudioCache;
+import io.github.liquidcatmofu.abs.speech.CachePolicy;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -123,6 +124,32 @@ class AddonTTSBridgeTest {
 
         assertArrayEquals(first, second);
         assertEquals(before + 1, PROVIDER.synthesisCount);
+    }
+
+    @Test
+    void cacheOnlyRejectsAMissWithoutCallingTheProvider() {
+        TTSAudioCache.init(tempDir);
+        TTSSynthesisRequest request = validRequest();
+        request.text = "cache-only-miss-" + System.nanoTime();
+        int before = PROVIDER.synthesisCount;
+
+        assertThrows(IllegalStateException.class,
+                () -> new AddonTTSBridge().synthesize(request, CachePolicy.CACHE_ONLY));
+        assertEquals(before, PROVIDER.synthesisCount);
+    }
+
+    @Test
+    void noCacheBypassesBothReadAndWrite() throws Exception {
+        TTSAudioCache.init(tempDir);
+        TTSSynthesisRequest request = validRequest();
+        request.text = "no-cache-" + System.nanoTime();
+        int before = PROVIDER.synthesisCount;
+
+        new AddonTTSBridge().synthesize(request, CachePolicy.NO_CACHE);
+        new AddonTTSBridge().synthesize(request, CachePolicy.NO_CACHE);
+
+        assertEquals(before + 2, PROVIDER.synthesisCount);
+        assertTrue(new AddonTTSBridge().loadCached(request).isEmpty());
     }
 
     private static TTSSynthesisRequest validRequest() {

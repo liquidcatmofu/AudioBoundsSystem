@@ -1,0 +1,12 @@
+package io.github.liquidcatmofu.abs.speech;
+
+public enum SpeechProviderCapability {
+    LIVE_SYNTHESIS,
+    BACKGROUND_SYNTHESIS,
+    AUTOMATIC_BATCH_SYNTHESIS,
+    MANUAL_BATCH_EXPORT,
+    MANUAL_AUDIO_IMPORT,
+    PRONUNCIATION_DICTIONARY,
+    PROVIDER_SPECIFIC_PRONUNCIATION,
+    PHONEME_METADATA
+}

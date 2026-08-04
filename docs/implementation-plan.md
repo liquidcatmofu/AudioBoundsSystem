@@ -1,65 +1,125 @@
-# ABS / TTS Addon Stabilization Plan
+# Dynamic Speech and Manual Provider Implementation Plan
 
-## Constraints
+## Scope and compatibility baseline
 
-- Preserve the reported working WebUI → synthesis → registration → playback path.
-- Do not replace the WebUI framework, provider model, package layout, or loader architecture.
-- Forge 1.20.1 and Java 17 are the release baseline; Fabric remains buildable.
-- Railway integrations and new playback modes are outside this stabilization effort.
+This plan implements Dynamic Speech Preparation and Manual Provider incrementally on top of the stable ABS Core and TTS addon path. The comparison baseline is commit `90ddd5d`; current HEAD `d682b05` is one descendant commit that improves Audio Controller playback stopping and does not change the TTS or library service boundaries.
 
-## Milestone 0 — Audit
+The following remain compatibility paths and are not rewritten:
 
-- Keep `implementation-status.md` synchronized with code evidence.
-- Record build/test commands and environment in `testing.md`.
-- Record compatibility-sensitive choices in `architecture-decisions.md`.
-- Resolve whether TOML is authoritative configuration or a comment-preserving export.
+- loopback WebUI and Minecraft Web RPC;
+- synchronous `TTSBridge` v1 discovery and synthesis;
+- VOICEVOX-compatible Provider synthesis;
+- Core FFmpeg process execution;
+- `LibraryTts` registration and `lib:` playback for existing entries;
+- server/client audio transfer and content-hash caches.
 
-Exit: feature states, storage, threads, lifecycle and known risks are documented.
+Forge 1.20.1 and Java 17 remain the release gate. Transit-specific classes, A.I.VOICE2 automation and proprietary project formats remain out of scope.
 
-## Milestone 1 — Regression protection
+## Milestone 0 — Service-boundary audit and design
 
-1. Enable JUnit 5 for pure-Java tests.
-2. Add fake-provider tests for `AddonTTSBridge` request forwarding and unknown engines.
-3. Test provider parameter schemas and deterministic full-request cache keys.
-4. Test bounds geometry and falloff curves, including invalid/clamped inputs.
-5. Test token expiry/single use through a controllable clock or package seam.
-6. Add temporary-directory tests for metadata and atomic cache operations where Minecraft bootstrap is not required.
-7. Separate tests that require a Minecraft runtime from ordinary unit tests.
+Status: Complete (2026-08-04).
 
-Exit: current public behavior is protected without launching Minecraft, and remaining manual tests are listed.
+Deliverables:
 
-## Milestone 2 — Stability fixes
+- `architecture-decisions.md`: accepted contracts, key format, atomicity, rollback, deadline, coverage and ZIP-safety decisions;
+- this implementation plan;
+- `implementation-status.md`: evidence-based inventory and contract-gap table;
+- `testing.md`: canonical Milestone test record;
+- no broad feature implementation.
 
-Apply only issues demonstrated by the audit/tests:
+Exit criteria:
 
-- Own and shut down Web RPC workers, schedulers and client transfer tasks.
-- Bound Provider HTTP calls, track Minecraft transfers, and cancel on disconnect.
-- Keep audio and WebUI traffic on Minecraft networking so no additional public port is required.
-- Add ffmpeg timeout, forced termination and bounded diagnostic capture.
-- Enforce request/text/upload limits while streaming.
-- Add deterministic cache keys covering engine, speaker, text and sorted parameters.
-- Use temporary files plus atomic move for Ogg/metadata commits.
-- Add typed synthesis/transcode/cache errors while retaining existing HTTP response compatibility.
-- Replace unconditional WARN diagnostics with appropriate debug-level diagnostics.
+- current WebUI synthesis, Provider, FFmpeg, registration, cache and playback paths are identified from code;
+- differences between current APIs and the accepted Dynamic Speech contracts are explicit;
+- destructive compatibility changes are classified;
+- canonical persistence identity and import commit model are fixed;
+- regression `test`, `build` and the applicable Forge GameTest baseline are recorded.
 
-Exit: failure, timeout, cancellation and shutdown tests pass; no external process or executor remains after stop.
+## Milestone 1 — Neutral Runtime Speech API
 
-## Milestone 3 — API boundary
+Status: Complete (2026-08-04). Automated evidence is recorded in `testing.md`; real Provider and external-addon runtime checks remain listed as manual limitations rather than implementation blockers.
 
-- Treat the current `TTSBridge` classes as compatibility version 1.
-- Document which classes are public to addons.
-- Prefer default methods/adapters when adding async or typed-result APIs.
-- Prevent provider-specific types from entering ABS Core.
-- Add API compatibility checks before any signature removal.
+1. Add neutral contracts to ABS Core under a provider-agnostic speech package:
+   `RuntimeTtsService`, registry/service lookup, `SpeechRequest`, `SpeechRequestId`,
+   `SpokenContent`, `SpeechDiagnostic`, `SpeechResolutionResult`,
+   `SpeechAvailability`, `CachePolicy`, `ResolutionPolicy`, `PreparedSpeech`,
+   lightweight prepared segments, subtitles and provenance.
+2. Use `Optional<PreparedSpeech>` in `SpeechResolutionResult` and validate method/result invariants.
+3. Keep `TTSBridge` v1 unchanged. Implement the service in the TTS addon with an adapter to existing `AddonTTSBridge`, Provider and synthesis cache.
+4. Add an owned bounded executor, queue ordering, idempotent cancellation and lifecycle shutdown. No Provider, FFmpeg, hashing or registration work runs on the main thread.
+5. Add stage timing observations, conservative defaults, safety margin and `UNKNOWN` handling.
+6. Implement availability and initial resolution methods: cached synthesis, live synthesis, subtitle-only and unavailable. Prepared Catalog methods may report unavailable until Milestone 2.
 
-Exit: the Core/Add-on contract and compatibility policy are explicit and tested.
+Exit: another addon can compile against Core only and asynchronously resolve speech through the installed TTS addon without breaking the existing WebUI.
 
-## Milestone 4 — Release readiness
+## Milestone 2 — Canonical keys, Catalog and pronunciation
 
-- Run with a Java 17 runtime on Forge 1.20.1.
-- Manually verify WebUI settings, synthesis, registration and playback.
-- Verify dedicated-server remote clients, multiple clients, single player and provider-down behavior.
-- Add CI for the reproducible unit/build suite.
-- Publish known limitations: no moving 3D source, no 2D playback, and no timed subtitle track.
+1. Implement one canonical-key utility with NFC, fixed named-field JSON, UTF-8 and SHA-256. Add golden vectors and normalization-collision tests.
+2. Add `SpeechAssetKey`, `SpeechCatalogEntry`, orthogonal asset status/origin and Catalog schema versions.
+3. Add a world-scoped, immutable, full-content-hash Core audio-asset store. Registration is idempotent and never deletes a referenced predecessor first.
+4. Persist Catalog snapshots by atomic replacement and extend orphan GC to consider Catalog references.
+5. Add `PronunciationEntry`, dictionary persistence, `ReviewStatus`, revision invalidation and `STALE` transitions.
+6. Add the smallest WebUI surfaces for Catalog and pronunciation review using the existing router, authentication, CSRF and RPC transport.
 
-Execute and retain the results from `release-checklist.md` for the release candidate.
+Exit: prepared assets are addressable independently of display paths and revision changes safely become stale.
+
+## Milestone 3 — Inventory, preparation and coverage foundation
+
+1. Define `SpeechRequirement` as the compiler input. Do not introduce `AnnouncementPlan` or transit domain classes into Core or the TTS addon.
+2. Add deterministic inventory compilation, canonical deduplication, cardinality classification and segmentation limits.
+3. Add bounded preparation jobs with ID, state, progress, cancellation, queue limits and the specified priority order.
+4. Add strict, effective and file-count coverage with category, weight and importance semantics.
+5. Add prepared full-utterance, phrase and segment-sequence resolution ahead of cached/live synthesis.
+
+Exit: a finite neutral requirement set can be audited, prepared and resolved with deterministic coverage.
+
+## Milestone 4 — Generic Manual Provider
+
+1. Add capability-based providers and generic manual profiles without weakening existing Provider behavior.
+2. Export deterministic Production Packs containing schema-versioned manifest, recording sheet, pronunciation, context, README and scripts.
+3. Implement the complete archive-safety rules from ADR-026 with bounded background I/O.
+4. Validate imported audio, use the existing Core FFmpeg execution seam, and register immutable assets.
+5. Implement `ATOMIC_PACK` as default and explicit administrator-only `BEST_EFFORT_ITEMS`.
+6. Commit one Catalog snapshot per successful import operation and retain item-level reports. A failed Catalog commit may leave only unreferenced immutable assets for GC.
+
+Exit: a Generic Pack round trip reaches Catalog approval without a live synthesis Provider.
+
+## Milestone 5 — A.I.VOICE2 manual preset
+
+1. Add neutral UTF-8 text, CSV, JSON manifest and WAV conventions only.
+2. Generate `README-AIVOICE2.md`, numbered `sequence_assetId` scripts and pronunciation/tuning guidance.
+3. Exercise Asset ID, expected filename, sequence and sidecar matching.
+4. Perform and record the manual export/render/import/listen/approve flow.
+
+Exit: the preset supports documented manual production without automating A.I.VOICE2 or generating undocumented formats.
+
+## Milestone 6 — Announcement-facing integration
+
+1. Use a fake transit-side adapter to compile fake plans into neutral `SpeechRequirement` values.
+2. Test prepared, cached live, new live, manual-only, simplified, subtitle-only and unavailable paths.
+3. Verify alternative Plan coverage and deadline-risk behavior.
+4. Resolve prepared segments into existing ABS playback requests without adding transit types to the TTS addon.
+5. Run all unit/component/integration tests, Forge build and Forge GameTest, then execute remaining manual acceptance checks.
+
+Exit: the end-to-end fake announcement flow satisfies the accepted checklist while the stable WebUI path remains operational.
+
+## Contract gap and compatibility strategy
+
+| Area | Current contract | Accepted target | Strategy |
+|---|---|---|---|
+| Runtime result | synchronous `byte[]` through `TTSBridge` | async `SpeechResolutionResult` | additive Core API and addon adapter; retain v1 |
+| Absence | `null` bridge, exceptions, optional lookups | explicit availability and optional prepared speech | use `Optional`, diagnostics and validated results |
+| Provider model | live synthesis methods only | enumerated live/manual capabilities | additive capability adapter |
+| Identity | request-specific length framing; library UUID plus hash suffix | NFC canonical named fields and full SHA-256 | centralized v1 canonicalizer; display paths excluded |
+| Registration | per-entry mutable library metadata | immutable asset registration plus Catalog snapshot | new Core seam; legacy library unchanged |
+| Compilation input | no inventory compiler | neutral `SpeechRequirement` | transit expansion remains outside TTS addon |
+| Status | no Catalog/manual workflow | separate asset, manual-production, origin and review state | new orthogonal fields |
+| Deadline | fixed HTTP/FFmpeg timeouts only | stage estimate plus policy and diagnostics | measured/default estimates; strict `UNKNOWN` rule |
+| Coverage | none | strict/effective weighted Plans plus file count | new deterministic calculator |
+| Bulk import | single audio upload only | atomic pack or explicit best effort | staged validation and one Catalog commit |
+
+No destructive public API change is required for Milestones 1–6. A future internal path/stream synthesis seam can be additive. Changing or removing `TTSBridge` v1, changing `lib:` semantics, or silently migrating existing library metadata requires a separate compatibility decision and is not authorized by this plan.
+
+## Verification and records
+
+At every Milestone, run the relevant unit/component/integration tests followed by the project `test` and `build` tasks. Run Forge GameTest whenever Core playback, registration, lifecycle or networking can be affected. Record the environment, exact commands, failures, skips, manual checks, limitations and CI evidence in `testing.md`; detailed logs may live under `docs/test-results/` only when linked from that canonical record.

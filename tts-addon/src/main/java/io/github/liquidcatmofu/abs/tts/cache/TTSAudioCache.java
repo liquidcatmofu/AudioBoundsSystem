@@ -138,6 +138,19 @@ public final class TTSAudioCache {
         }
     }
 
+    public static synchronized boolean isCached(String engineId, String speakerId, String text,
+                                                Map<String, Double> params) {
+        if (cacheDir == null) return false;
+        Path path = resolve(engineId, speakerId, text, params);
+        try {
+            return AudioContent.hasOggHeader(path)
+                    && Files.size(path) > 0
+                    && Files.size(path) <= MAX_CACHE_FILE_BYTES;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
     public static synchronized void save(String engineId, String speakerId, String text,
                                          Map<String, Double> params, byte[] oggBytes) throws IOException {
         if (cacheDir == null) return;

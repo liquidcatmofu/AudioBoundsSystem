@@ -136,14 +136,148 @@ Speaker and Audio Controller state is restored exclusively from BlockEntity NBT.
 
 The unused `tomlLoaded` flags and no-op BlockEntity load hooks are removed. Existing TOML parsing helpers may support an explicit import command in the future, but such an import must be an intentional mutation that updates NBT and synchronizes clients rather than a hidden second restore path.
 
+## ADR-019: Dynamic Speech is an additive API beside TTS Bridge v1
+
+Status: Accepted for Dynamic Speech Milestone 0
+
+The synchronous `io.github.liquidcatmofu.abs.ttsbridge.TTSBridge` contract remains the compatibility path used by the existing WebUI. Dynamic Speech does not replace it. Neutral contracts such as `RuntimeTtsService`, `SpeechRequest`, `SpeechRequirement`, `SpeechPlan` and their value types will live in ABS Core so another addon can compile against them without depending on the TTS addon. The TTS addon will provide the runtime implementation and adapt its existing Provider, synthesis-cache and FFmpeg path.
+
+`RuntimeTtsService.prepare` returns `CompletableFuture<SpeechResolutionResult>`. `SpeechResolutionResult` contains the selected method, diagnostics, deadline result and resolution time. This repository consistently uses `Optional` for absent values and contains no established sealed-result convention, so the initial contract is:
+
+```java
+public record SpeechResolutionResult(
+        SpeechResolutionMethod method,
+        Optional<PreparedSpeech> speech,
+        List<SpeechDiagnostic> diagnostics,
+        boolean metDeadline,
+        Instant resolvedAt
+) {}
+```
+
+`speech` must be present for every method that provides an effective output. `SUBTITLE_ONLY` therefore returns a `PreparedSpeech` with no audio segments and a non-empty subtitle track. Only `UNAVAILABLE` has an empty `speech`. Construction validates this invariant. Cancellation remains keyed by `SpeechRequestId` and must be idempotent. It cancels queued or owned work where possible; it does not delete a completed immutable asset.
+
+`PreparedSpeech` holds `List<PreparedSpeechSegment> segments`, `Duration estimatedDuration`, `SubtitleTrack subtitles` and `SpeechProvenance provenance`. Every segment refers to an ABS-registered or registerable asset; the record must not retain large audio byte arrays after registration. The existing `TTSBridge.synthesize` byte-array result is confined to the compatibility adapter until a stream/path-oriented internal synthesis seam is added.
+
+Availability is represented by `SpeechAvailability(status, availableMethods, estimatedReadyAt, diagnostics)`, where status is `READY`, `PREPARABLE`, `DEADLINE_RISK`, `UNAVAILABLE` or `UNKNOWN`, and the estimate is an `Optional<Instant>`. Cache behavior is exactly `USE_OR_CREATE`, `CACHE_ONLY`, `BYPASS_READ`, `BYPASS_WRITE` or `NO_CACHE`. These are independent of resolution policy: bypassing a cache does not implicitly authorize a disallowed Provider or fallback.
+
+`ResolutionPolicy` must contain, either directly or through a validated builder, the allowed resolution-method set, approved-manual-only flag, subtitle-only permission, live-synthesis permission, continue-after-deadline flag, optimistic-unknown-estimate permission and positive maximum segment count. Redundant booleans and method-set entries must be normalized or rejected so a policy cannot be internally contradictory.
+
+## ADR-020: Speech identity uses canonical named fields, NFC and SHA-256
+
+Status: Accepted
+
+The Java field order of `SpeechAssetKey` is fixed as `voiceProfile`, `locale`, `semanticId`, `pronunciationRevision`, `synthesisProfileRevision`. Java record position, `toString()` and display paths are never persistence identities.
+
+Version 1 canonical bytes are the UTF-8 encoding of a JSON object with no insignificant whitespace and exactly this field order:
+
+1. `locale`
+2. `pronunciationRevision`
+3. `semanticId`
+4. `synthesisProfileRevision`
+5. `voiceProfile`
+
+All string values are Unicode NFC-normalized before JSON escaping. Locale is serialized with `Locale.toLanguageTag()`. Revisions are non-negative base-10 JSON integers. Duplicate keys, unknown keys and non-canonical numeric or string encodings are rejected when canonical input is accepted directly. The persistent ID is the lowercase hexadecimal representation of `SHA-256(canonicalBytes)`.
+
+The canonical byte sequence for the specification example is:
+
+```json
+{"locale":"ja-JP","pronunciationRevision":3,"semanticId":"station.mtr:12345","synthesisProfileRevision":2,"voiceProfile":"default"}
+```
+
+`ja-JP/default/...` is only a human-readable display path. The canonicalizer and its test vectors will be centralized rather than reimplemented by Catalog, Inventory and cache code. A future incompatible encoding requires a new key-format version; it must not silently reinterpret version 1 IDs.
+
+## ADR-021: Provider capabilities extend the provider model without replacing it
+
+Status: Accepted
+
+The current `TTSProvider` exposes synchronous discovery and `synthesizeToOgg`; it has no capability set, background queue, cancellation or manual-production operations. Dynamic Speech adds capability-bearing interfaces/adapters. Existing VOICEVOX-compatible providers are adapted as live/background synthesis providers. Manual providers implement production export/import capabilities and do not pretend to synthesize.
+
+Provider-specific details remain inside the TTS addon. `SpeechRequirement` is the neutral compiler input. Transit template expansion, station/line models and `AnnouncementPlan` stay outside Core and the TTS addon:
+
+```text
+Transit Announcement Module
+  -> Collection<SpeechRequirement>
+  -> Neutral Speech API in ABS Core
+  -> Runtime implementation in ABS TTS Addon
+```
+
+## ADR-022: Catalog status, production workflow and origin are orthogonal
+
+Status: Accepted
+
+Catalog entries use `SpeechAssetStatus`: `AVAILABLE`, `NEEDS_REVIEW`, `APPROVED`, `STALE`, `INVALID`, `REJECTED`. Manual workflow uses `ManualProductionStatus`: `REQUIRED`, `EXPORTED`, `RENDERED`, `IMPORTED`, `MISSING`. Origin uses `SpeechAssetOrigin`: `LIVE_SYNTHESIS`, `BATCH_SYNTHESIS`, `MANUAL_IMPORT`, `RECORDED_VOICE`.
+
+Automatic assets never receive a manual-production status. Runtime policy decides whether `AVAILABLE` is usable or whether only `APPROVED` manual assets are eligible. Pronunciation review independently uses `ReviewStatus`: `UNREVIEWED`, `NEEDS_REVIEW`, `APPROVED`, `REJECTED`.
+
+## ADR-023: Dynamic Speech uses immutable assets and atomic Catalog snapshots
+
+Status: Accepted
+
+The existing `LibraryTts.create/update` API is not a transactional bulk-registration API. It assigns a UUID, writes an ID-plus-hash Ogg and per-entry JSON, and `update` deletes the old Ogg after metadata replacement. It remains in place for the current WebUI path, but Production Pack import will not perform delete-then-register updates through it.
+
+Dynamic Speech will add a Core-owned immutable audio-asset registration seam. Its physical identity is the full content hash and registration is idempotent. Import order is:
+
+```text
+validate
+  -> transcode in an isolated temporary area
+  -> calculate content hashes
+  -> register immutable ABS assets
+  -> build the proposed Catalog snapshot
+  -> atomically replace the Catalog snapshot
+```
+
+`ATOMIC_PACK` is the WebUI and service default: any item validation or registration failure prevents the Catalog commit. `BEST_EFFORT_ITEMS` must be explicitly selected by an administrator: all successful items are committed together as one Catalog snapshot and all failures remain in the import report. In both modes a failed Catalog commit may leave unreferenced immutable assets; this is safe and they are reclaimed by Catalog-aware cache GC.
+
+The selected implementation strategy is **immutable content-addressed asset storage**, not staging mutable library IDs. Existing `ServerAudioCache` and `LibraryCacheMaintenance` prove the content-hash and orphan-GC model, but require an additive registration API and Catalog-aware reference scan. The legacy library layout is not silently migrated during this feature.
+
+## ADR-024: Deadline estimates are measured per stage and conservative by default
+
+Status: Accepted
+
+Deadline estimation is the sum of Provider queue, synthesis, transcode, ABS registration, transfer, client decode-start and safety margin estimates. Measurements are grouped at least by Provider, Voice Profile, text-length bucket and operation kind, and use a bounded moving average or exponential moving average persisted without secrets. Defaults are conservative. Missing both measurements and defaults yields `UNKNOWN`.
+
+For a time-critical request, `UNKNOWN` live synthesis is ineligible unless `ResolutionPolicy` explicitly enables optimistic execution. `ResolutionPolicy` also expresses allowed resolution methods, approved-manual-only behavior, subtitle-only permission, live-synthesis permission, whether work continues after the deadline and maximum segment count. Diagnostics expose which estimates, samples, defaults, safety factor and margin affected the decision; advanced prediction is outside the current scope.
+
+## ADR-025: Coverage has strict, effective and file-count views
+
+Status: Accepted
+
+Requirements carry a category (default `uncategorized`), positive finite weight (default `1.0`) and importance. `REQUIRED` controls Plan viability, `OPTIONAL` does not make a Plan unplayable, and `ENHANCEMENT` contributes only to quality metrics. Strict Coverage requires the requested standard-quality construction without fallback. Effective Coverage accepts at least one complete configured alternative, including permitted fallback. Both Plan metrics are weight-based; raw asset/file counts are reported separately and never substitute for Plan viability.
+
+## ADR-026: Production ZIP input is normalized before trust
+
+Status: Accepted
+
+ZIP processing rejects absolute paths, `..` traversal components, NUL characters, duplicate entry names, symbolic links, hard links, excessive entry count or directory depth, excessive per-entry or aggregate expanded size, excessive compression ratio, an oversized manifest, manifest-declared-size mismatches and Windows reserved or otherwise dangerous platform names. Entry names are NFC-normalized and revalidated; normalization collisions are checked both exactly and with case-insensitive Windows semantics. Extraction verifies normalized and real paths remain under the unique temporary root and verifies the resulting file type even when archive metadata cannot reliably identify links. ZIP, manifest, WAV validation, hashing and FFmpeg work run on bounded background workers, never the Minecraft main thread.
+
+## ADR-027: Dynamic Speech persistence separates machine and world state
+
+Status: Accepted
+
+Machine configuration under `config/` owns Provider URLs, voice/manual-provider profiles and FFmpeg settings. World data owns Catalog snapshots, inventories, production-pack metadata, import reports, coverage reports, deadline observations and Catalog-GC references. Snapshot files use atomic replacement through the existing `AtomicFiles` pattern, with explicit schema and key-format versions. Production Packs contain no Provider credentials, session tokens, machine paths or other secrets.
+
+## ADR-028: Milestone 1 uses bounded workers, snapshot availability and transitional profiles
+
+Status: Accepted and implemented
+
+Runtime Speech v1 is documented in [runtime-speech-api-v1.md](runtime-speech-api-v1.md). The TTS addon owns a two-thread priority executor with capacity for 256 queued requests. It registers the service during server start, cancels and closes it during server stop, and leaves `TTSBridge` v1 registered as the existing WebUI compatibility path.
+
+`checkAvailability` never performs a fresh Provider network probe. It uses a validated synthesis-cache presence check and the existing five-second Provider discovery snapshot. An absent or expired Provider snapshot yields `UNKNOWN` unless cache or subtitle fallback is immediately ready. `prepare` performs the live probe on its worker before synthesis.
+
+Named profiles can be installed programmatically with `RuntimeVoiceProfileRegistry`. Until file-backed voice profiles arrive with later persistence/UI work, `providerId/speakerId` is accepted as a transitional opaque profile ID with empty parameters and revision zero. It is neither a Speech Asset persistence key nor a reason for neutral callers to reference Provider classes.
+
+Milestone 1 registers generated audio in the world-scoped `abs_cache/speech/<full-sha256>.ogg` namespace and returns `abs-speech:sha256:<full-sha256>` references. The namespace is immutable and deliberately nested so legacy root-only library GC cannot delete it. Catalog ownership, approval and reference-aware cleanup remain Milestone 2 work.
+
+Stage observations are stored in `abs_speech/timing-observations.json` as Provider/speaker/text-bucket exponential moving averages. Queue, synthesis, transcode and registration are measured now; transfer and client decode-start use conservative defaults until playback feedback is connected. The Production Pack and Catalog must never depend on these estimates for identity.
+
 ## Open decisions
 
 ### Bounds falloff semantics
 
 Current code attenuates from the source center to the boundary. The original specification describes full volume inside the bounds and a configurable fade outside the boundary. Changing this affects existing worlds and needs an explicit migration/compatibility choice.
 
-### Bridge evolution after v1
+### Bridge v1 byte-array adaptation lifetime
 
-Status: Deferred
+Status: Deferred implementation detail
 
-The synchronous byte-array bridge remains the compatibility baseline. Async, streaming or cancellable synthesis requires an additive interface or adapter as described in `tts-bridge-api-v1.md`; no concrete v2 design is selected yet.
+ADR-019 resolves the public evolution direction: Dynamic Speech is additive and asynchronous. The remaining decision is when the implementation can introduce a path/stream-oriented internal synthesis result so large Provider and FFmpeg outputs no longer pass through complete byte arrays. Until that seam exists, the adapter must keep byte-array lifetimes bounded and off the Minecraft main thread.

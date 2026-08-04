@@ -11,6 +11,8 @@ import io.github.liquidcatmofu.abs.tts.transcode.FfmpegTranscoder;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSParam;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSSpeaker;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSSynthesisException;
+import io.github.liquidcatmofu.abs.tts.runtime.SpeechTimingMetrics;
+import io.github.liquidcatmofu.abs.tts.runtime.SpeechTimingStage;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -21,6 +23,7 @@ import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -143,6 +146,7 @@ public class VoiceVoxCompatibleProvider implements TTSProvider {
     }
 
     private byte[] synthesize(String text, String speakerId, Map<String, Double> params) throws Exception {
+        long providerStartedAt = System.nanoTime();
         String base = baseUrl();
         String encodedText = URLEncoder.encode(text, StandardCharsets.UTF_8);
 
@@ -204,12 +208,19 @@ public class VoiceVoxCompatibleProvider implements TTSProvider {
             synthCon.disconnect();
         }
 
+        SpeechTimingMetrics.record(SpeechTimingStage.SYNTHESIS, id, speakerId, text.length(),
+                Duration.ofNanos(System.nanoTime() - providerStartedAt));
+
         // 4. WAV → Ogg Vorbis
+        long transcodeStartedAt = System.nanoTime();
         try {
             return FfmpegTranscoder.toOgg(wav, TTSConfig.get().ffmpegPath());
         } catch (IOException e) {
             throw new TTSSynthesisException(TTSSynthesisException.Kind.TRANSCODE,
                     "FFmpeg conversion failed: " + e.getMessage(), e);
+        } finally {
+            SpeechTimingMetrics.record(SpeechTimingStage.TRANSCODE, id, speakerId, text.length(),
+                    Duration.ofNanos(System.nanoTime() - transcodeStartedAt));
         }
     }
 

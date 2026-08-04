@@ -7,12 +7,16 @@ import io.github.liquidcatmofu.abs.ttsbridge.TTSBridge;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSEngine;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSParam;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSSynthesisRequest;
+import io.github.liquidcatmofu.abs.speech.CachePolicy;
+import io.github.liquidcatmofu.abs.speech.SpeechProviderCapability;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
@@ -78,9 +82,14 @@ public class AddonTTSBridge implements TTSBridge {
 
     @Override
     public byte[] synthesize(TTSSynthesisRequest request) throws Exception {
+        return synthesize(request, CachePolicy.USE_OR_CREATE);
+    }
+
+    public byte[] synthesize(TTSSynthesisRequest request, CachePolicy cachePolicy) throws Exception {
         if (request == null || request.engineId == null) {
             throw new IllegalArgumentException("TTS request and engineId are required");
         }
+        if (cachePolicy == null) throw new IllegalArgumentException("cachePolicy is required");
         TTSProvider provider = findProvider(request.engineId);
         if (provider == null) {
             throw new IllegalArgumentException("Unknown TTS engine: " + request.engineId);
@@ -90,19 +99,62 @@ public class AddonTTSBridge implements TTSBridge {
                 request.engineId, request.speakerId, request.text, request.params);
         Object lock = CACHE_LOCKS[Math.floorMod(cacheKey.hashCode(), CACHE_LOCKS.length)];
         synchronized (lock) {
-            byte[] cached = TTSAudioCache.load(
-                    request.engineId, request.speakerId, request.text, request.params).orElse(null);
-            if (cached != null) return cached;
+            if (cachePolicy.readsCache()) {
+                byte[] cached = loadCached(request).orElse(null);
+                if (cached != null) return cached;
+            }
+            if (cachePolicy == CachePolicy.CACHE_ONLY) {
+                throw new IllegalStateException("synthesis cache miss");
+            }
 
             byte[] synthesized = provider.synthesizeToOgg(request.text, request.speakerId, request.params);
             AudioContent.requireOgg(synthesized);
-            try {
-                TTSAudioCache.save(request.engineId, request.speakerId, request.text,
-                        request.params, synthesized);
-            } catch (java.io.IOException e) {
-                TTSAddon.LOGGER.warn("ABS TTS: failed to cache synthesis result", e);
+            if (cachePolicy.writesCache()) {
+                try {
+                    TTSAudioCache.save(request.engineId, request.speakerId, request.text,
+                            request.params, synthesized);
+                } catch (java.io.IOException e) {
+                    TTSAddon.LOGGER.warn("ABS TTS: failed to cache synthesis result", e);
+                }
             }
             return synthesized;
+        }
+    }
+
+    public Optional<byte[]> loadCached(TTSSynthesisRequest request) {
+        if (request == null || request.engineId == null) return Optional.empty();
+        return TTSAudioCache.load(request.engineId, request.speakerId, request.text, request.params);
+    }
+
+    public boolean isCached(TTSSynthesisRequest request) {
+        return request != null && request.engineId != null
+                && TTSAudioCache.isCached(
+                        request.engineId, request.speakerId, request.text, request.params);
+    }
+
+    public boolean isKnownProvider(String providerId) {
+        return findProvider(providerId) != null;
+    }
+
+    public Set<SpeechProviderCapability> providerCapabilities(String providerId) {
+        TTSProvider provider = findProvider(providerId);
+        return provider == null ? Set.of() : Set.copyOf(provider.capabilities());
+    }
+
+    public Optional<Boolean> cachedProviderAvailability(String providerId) {
+        synchronized (discoveryLock) {
+            AvailabilitySnapshot cached = availabilityCache.get(providerId);
+            long now = nanoTime.getAsLong();
+            return cached != null && isFresh(cached.checkedAtNanos(), now)
+                    ? Optional.of(cached.available()) : Optional.empty();
+        }
+    }
+
+    public boolean isProviderAvailable(String providerId) {
+        TTSProvider provider = findProvider(providerId);
+        if (provider == null) return false;
+        synchronized (discoveryLock) {
+            return isProviderAvailable(provider, nanoTime.getAsLong());
         }
     }
 
