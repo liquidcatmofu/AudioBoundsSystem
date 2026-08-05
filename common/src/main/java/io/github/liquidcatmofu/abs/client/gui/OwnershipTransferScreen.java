@@ -46,20 +46,20 @@ public final class OwnershipTransferScreen extends Screen implements WorldObject
     @Override
     protected void init() {
         int left = (width - 320) / 2;
-        int top = Math.max(18, (height - 190) / 2);
+        int top = Math.max(8, (height - 238) / 2);
         addRenderableWidget(CycleButton.<TargetKind>builder(value -> Component.literal(value.name()))
                 .withValues(TargetKind.values()).withInitialValue(targetKind)
-                .create(left, top + 30, 320, 20, Component.literal("Target"),
+                .create(left, top + 48, 320, 20, Component.literal("移転先"),
                         (button, value) -> targetKind = value));
-        target = new EditBox(font, left, top + 54, 320, 20, Component.literal("Target ID"));
+        target = new EditBox(font, left, top + 72, 320, 20, Component.literal("移転先ID"));
         target.setMaxLength(128);
         target.setHint(Component.literal("Personal: player name/UUID, Organization: organization ID"));
         addRenderableWidget(target);
-        addRenderableWidget(Button.builder(Component.literal("Request transfer"), button ->
+        addRenderableWidget(Button.builder(Component.literal("移転を依頼"), button ->
                         send("REQUEST", targetKind.name(), target.getValue()))
-                .bounds(left, top + 78, 130, 20).build());
+                .bounds(left, top + 96, 130, 20).build());
 
-        requestId = new EditBox(font, left, top + 106, 210, 20, Component.literal("Request ID"));
+        requestId = new EditBox(font, left, top + 141, 265, 20, Component.literal("Request ID"));
         requestId.setMaxLength(36);
         requestId.setHint(Component.literal("requestId UUID"));
         if (!activeRequestIds.isEmpty()) {
@@ -67,37 +67,43 @@ public final class OwnershipTransferScreen extends Screen implements WorldObject
             status = Component.literal("この機器には未完了の移転リクエストがあります。承認・拒否・取消を選べます。");
         }
         addRenderableWidget(requestId);
-        addRenderableWidget(Button.builder(Component.literal("Copy"), button -> {
+        addRenderableWidget(Button.builder(Component.literal("コピー"), button -> {
                     if (!copyValue.isBlank()) Minecraft.getInstance().keyboardHandler.setClipboard(copyValue);
-                }).bounds(left + 214, top + 106, 50, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Accept"), button ->
-                        send("ACCEPT", requestId.getValue(), ""))
-                .bounds(left, top + 130, 72, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Cancel"), button ->
-                        send("CANCEL", requestId.getValue(), ""))
-                .bounds(left + 76, top + 130, 72, 20).build());
-        reason = new EditBox(font, left + 152, top + 130, 168, 20, Component.literal("Reject reason"));
+                }).bounds(left + 269, top + 141, 51, 20).build());
+        reason = new EditBox(font, left, top + 165, 230, 20, Component.literal("拒否理由"));
         reason.setMaxLength(128);
-        reason.setHint(Component.literal("Reject reason (Enter to reject)"));
-        reason.setResponder(value -> {});
+        reason.setHint(Component.literal("拒否する場合の理由（任意）"));
         addRenderableWidget(reason);
-        addRenderableWidget(Button.builder(Component.literal("Reject"), button ->
+        addRenderableWidget(Button.builder(Component.literal("拒否"), button ->
                         send("REJECT", requestId.getValue(), reason.getValue()))
-                .bounds(left + 268, top + 106, 52, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Back"), button -> onClose())
-                .bounds(left + 248, top + 158, 72, 20).build());
+                .bounds(left + 234, top + 165, 86, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("承認"), button ->
+                        send("ACCEPT", requestId.getValue(), ""))
+                .bounds(left, top + 189, 100, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("取消"), button ->
+                        send("CANCEL", requestId.getValue(), ""))
+                .bounds(left + 110, top + 189, 100, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("戻る"), button -> onClose())
+                .bounds(left + 220, top + 189, 100, 20).build());
     }
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         renderBackground(graphics);
-        int top = Math.max(18, (height - 190) / 2);
+        int left = (width - 320) / 2;
+        int top = Math.max(8, (height - 238) / 2);
         graphics.drawCenteredString(font, title, width / 2, top, 0xFFFFFF);
         graphics.drawCenteredString(font, Component.literal("Current owner: " + ownerDisplay),
                 width / 2, top + 14, 0xA0A0A0);
+        graphics.drawString(font, Component.literal("新しい所有権移転を依頼"),
+                left + 4, top + 30, 0xFFFFFF);
+        graphics.fill(left, top + 42, left + 320, top + 43, 0xFF606060);
+        graphics.drawString(font, Component.literal("未完了の移転リクエストを処理"),
+                left + 4, top + 123, 0xFFFFFF);
+        graphics.fill(left, top + 135, left + 320, top + 136, 0xFF606060);
         super.render(graphics, mouseX, mouseY, partialTick);
         if (!status.getString().isBlank()) {
-            graphics.drawCenteredString(font, status, width / 2, top + 180,
+            graphics.drawCenteredString(font, status, width / 2, top + 218,
                     lastSuccess ? 0x80FF80 : 0xFF8080);
         }
     }

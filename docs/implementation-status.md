@@ -172,6 +172,8 @@ The same client acceptance showed an empty left navigation column. The start pag
 
 Initial Fabric acceptance found two loader-specific UX issues. Architectury's placement event also runs during Fabric client prediction; the shared ownership guard treated the client `LocalPlayer` as an invalid non-server placer, cancelling only the predicted interaction before the server block appeared. The guard now runs only for a `ServerLevel`, preserving normal hand animation while retaining authoritative server validation. Fabric `/abs help` and `/abs guide` now state that GuideME has no Minecraft 1.20.1 Fabric build, link to GitHub, and identify Forge plus GuideME as the in-game-manual option.
 
+Ownership-transfer UI now separates creation from processing. The upper section, `新しい所有権移転を依頼`, contains target kind, target identity and request creation. A divider separates the lower `未完了の移転リクエストを処理` section containing request ID, copy, optional rejection reason, accept, cancel and reject operations. Placement-scope lifetime and an optional selector item remain a design discussion rather than an implemented behavior change.
+
 Remaining gaps are explicit scope/reviewer provenance in Catalog and pronunciation entries, Public grant operations, authenticated organization administration WebUI and static Audio Library ownership enforcement. Milestone 2.5 is therefore not yet a complete multiplayer authorization feature.
 
 ## Build and modules
