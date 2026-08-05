@@ -166,6 +166,8 @@ Organization archive is now a two-step destructive operation. The initial OP com
 
 An initial Japanese in-game manual is now packaged as the data-driven `abs:guide` GuideME guide. `/abs guide` provides a clickable open action when GuideME is loaded, while `/abs help` remains available without it. The manual covers first playback, Speaker, Controller, WebUI, organizations and roles, ownership transfer, authorization modes and Dynamic Speech concepts. GuideME 20.1.5 is a development runtime and optional Forge metadata dependency only; Fabric and production installs without GuideME continue to load ABS normally. The integration contract is documented in `in-game-guide.md`.
 
+Manual client verification found that GuideME 20.1.5's published command example and registered client command tree use different argument orders. ABS follows the runtime form `/guidemec abs:guide open`. The guide itself, Japanese rendering, item-tooltip `G` lookup and internal ownership/transfer links were confirmed working. Forge development can disable its GuideME runtime with `:forge:runClientNoGuideMe -Pguideme_dev_runtime=false`; this task uses a separate run directory so toggling the optional mod does not remove its registered guide item from an existing development world.
+
 Remaining gaps are explicit scope/reviewer provenance in Catalog and pronunciation entries, Public grant operations, authenticated organization administration WebUI and static Audio Library ownership enforcement. Milestone 2.5 is therefore not yet a complete multiplayer authorization feature.
 
 ## Build and modules

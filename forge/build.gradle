@@ -66,6 +66,14 @@ loom {
             programArg "PlayerTwo"
         }
 
+        clientNoGuideMe {
+            client()
+            name "Forge Client Without GuideME"
+            runDir "run-client-no-guideme"
+            programArg "--username"
+            programArg "PlayerNoGuideMe"
+        }
+
         gameTestServer {
             environment "gameTestServer"
             // Architectury's parent layer already owns Forge bootstrap modules. Only ASM is
@@ -146,7 +154,9 @@ dependencies {
     forge "net.minecraftforge:forge:$rootProject.forge_version"
 
     modImplementation "dev.architectury:architectury-forge:$rootProject.architectury_api_version"
-    modRuntimeOnly "org.appliedenergistics:guideme:$rootProject.guideme_version"
+    if (providers.gradleProperty('guideme_dev_runtime').map { it.toBoolean() }.getOrElse(true)) {
+        modRuntimeOnly "org.appliedenergistics:guideme:$rootProject.guideme_version"
+    }
     implementation "com.electronwill.night-config:toml:3.6.7"
     shadowBundle "com.electronwill.night-config:toml:3.6.7"
 

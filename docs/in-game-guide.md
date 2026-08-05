@@ -16,7 +16,17 @@ For Minecraft 1.20.1 the selected baseline is GuideME 20.1.5 on Forge. The upstr
 
 The guide definition is `assets/abs/guideme_guides/guide.json`. Pages are Markdown under `assets/abs/guides/abs/guide/`. Japanese is the default language. Future translations use GuideME's `_<language-code>` subdirectories without changing page IDs.
 
-When GuideME is loaded, `/abs guide` sends a clickable client command for `/guidemec open abs:guide`. The client-side command opens the guide for the invoking player and does not require the server-side OP-only command that can target other players. With GuideME absent, `/abs guide` explains the optional dependency and points to `/abs help`.
+When GuideME is loaded, `/abs guide` sends a clickable client command for `/guidemec abs:guide open`. GuideME 20.1.5 registers this argument order even though its published commands page shows `/guidemec open <guide-id>`. ABS follows the executable 20.1.5 command tree. The client-side command opens the guide for the invoking player and does not require the server-side OP-only command that can target other players. With GuideME absent, `/abs guide` explains the optional dependency and points to `/abs help`.
+
+GuideME itself does not provide a screen that enumerates every installed guide. AE2 supplies its own guide entry point; it is not a generic GuideME catalog. ABS therefore opens `abs:guide` directly. A physical generic guide item can still be created by an operator with `/guideme give @s abs:guide`.
+
+Forge development runs include GuideME by default. To exercise the no-GuideME fallback without editing Gradle files, launch with:
+
+```text
+./gradlew :forge:runClientNoGuideMe -Pguideme_dev_runtime=false
+```
+
+The dedicated task uses `forge/run-client-no-guideme`, avoiding removal of GuideME's generic guide item from a development world previously opened with GuideME. Use the normal `./gradlew :forge:runClient` to restore the GuideME-enabled development run. Do not open the same valuable test world alternately with and without GuideME.
 
 ## Content rules
 
@@ -42,7 +52,7 @@ Automated build verification must confirm that guide resources are packaged in t
 2. open every navigation entry and use full-text search;
 3. use `G` from Speaker and Controller tooltips to reach their pages;
 4. verify `/abs ui` links still receive normal server authorization;
-5. launch without GuideME and confirm `/abs help` works and `/abs guide` fails clearly;
+5. launch Forge with `:forge:runClientNoGuideMe -Pguideme_dev_runtime=false` and confirm `/abs help` works and `/abs guide` fails clearly;
 6. launch Fabric without GuideME and confirm there is no missing-mod failure.
 
 English content and illustrated 3D scenes are follow-up documentation work. They must preserve the stable page paths so existing cross-links and item indices remain valid.

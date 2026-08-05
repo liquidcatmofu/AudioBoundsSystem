@@ -99,7 +99,7 @@ public final class ABSCommands {
         Component open = Component.literal("[ABS説明書を開く]").setStyle(Style.EMPTY
                 .withColor(0x55FFFF).withUnderlined(true)
                 .withClickEvent(new ClickEvent(
-                        ClickEvent.Action.RUN_COMMAND, "/guidemec open abs:guide")));
+                        ClickEvent.Action.RUN_COMMAND, "/guidemec abs:guide open")));
         source.sendSuccess(() -> Component.literal("[ABS] ").append(open), false);
     }
 
