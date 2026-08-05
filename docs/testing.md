@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## GuideME navigation tree correction — 2026-08-05
+
+Manual client acceptance showed that the guide content rendered while the left navigation column remained empty. This checkpoint registers the missing root node and protects the full tree structure.
+
+| Field | Result |
+|---|---|
+| Milestone | Cross-cutting in-game documentation navigation correction |
+| Commit | `ec08af1` |
+| Date | 2026-08-05 (Asia/Tokyo) |
+| Environment | User Forge client plus local Windows 11 amd64 verification; Minecraft 1.20.1; Forge 47.4.10; GuideME 20.1.5; Gradle 8.8; Eclipse Temurin 17.0.20 |
+| Commands | GuideME `v20.1.5` source inspection through `rtk gh api`; `rtk ./gradlew :common:test --no-daemon`; XML result aggregation; `rtk ./gradlew build --no-daemon`; `rtk lychee --offline docs/in-game-guide.md common/src/main/resources/assets/abs/guides/abs/guide/*.md`; `rtk git diff --check` |
+| Passed | 233 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; 10 guide/document links passed. `GuideNavigationResourcesTest` requires one parentless `index.md` navigation root and all eight `parent: index.md` child pages. |
+| Failed | The prior manual client build displayed no navigation entries because `index.md` lacked navigation frontmatter; GuideME omitted the root and treated all children as having an unknown parent. Corrected in `ec08af1`. |
+| Skipped | User retest of the rendered left navigation tree remains pending. |
+| Manual checks | The supplied screenshot confirms correct Japanese body rendering and an empty reserved navigation column, consistent with the inspected GuideME tree-builder behavior. |
+| Known limitations | The first hierarchy is one `Audio Bounds System` root with eight direct children. More category nodes and page-specific icons may be added after the corrected tree is visually accepted. |
+| Evidence / CI URL | User-provided screenshot and local build/test output in this Codex task; no CI URL is available until pushed |
+
 ## GuideME client command correction — 2026-08-05
 
 Manual client acceptance found an upstream documentation/runtime command-order mismatch. This checkpoint follows the GuideME 20.1.5 command tree and adds an isolated no-GuideME Forge run.
