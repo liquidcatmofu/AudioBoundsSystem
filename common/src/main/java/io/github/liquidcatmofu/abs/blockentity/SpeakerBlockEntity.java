@@ -370,6 +370,9 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
             return;
         }
 
+        io.github.liquidcatmofu.abs.server.WorldObjectLocator.register(
+                serverLevel, pos, speaker);
+
         if (speaker.needsOwnershipReconciliation) {
             speaker.needsOwnershipReconciliation = false;
             io.github.liquidcatmofu.abs.server.WorldObjectOwnershipReconciliation.reconcile(speaker);

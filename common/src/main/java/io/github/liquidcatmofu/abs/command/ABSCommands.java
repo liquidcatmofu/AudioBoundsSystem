@@ -6,6 +6,7 @@ import com.mojang.brigadier.context.CommandContext;
 import dev.architectury.event.events.common.CommandRegistrationEvent;
 import dev.architectury.networking.NetworkManager;
 import io.github.liquidcatmofu.abs.authorization.OrganizationId;
+import io.github.liquidcatmofu.abs.authorization.OrganizationArchiveConfirmations;
 import io.github.liquidcatmofu.abs.authorization.OrganizationManagementService;
 import io.github.liquidcatmofu.abs.authorization.OrganizationRole;
 import io.github.liquidcatmofu.abs.authorization.OwnershipTransferRequest;
@@ -19,6 +20,7 @@ import io.github.liquidcatmofu.abs.blockentity.OwnedWorldObject;
 import io.github.liquidcatmofu.abs.library.ABSLibrary;
 import io.github.liquidcatmofu.abs.network.ABSNetwork;
 import io.github.liquidcatmofu.abs.server.WorldObjectPlacementSelections;
+import io.github.liquidcatmofu.abs.server.WorldObjectLocator;
 import io.netty.buffer.Unpooled;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -41,6 +43,9 @@ import java.util.Arrays;
 import java.util.stream.Collectors;
 
 public final class ABSCommands {
+    private static final OrganizationArchiveConfirmations ARCHIVE_CONFIRMATIONS =
+            new OrganizationArchiveConfirmations();
+
     private ABSCommands() {}
 
     public static void register() {
@@ -63,6 +68,10 @@ public final class ABSCommands {
                                 .then(Commands.argument("displayName", StringArgumentType.greedyString())
                                         .executes(ABSCommands::executeOrganizationCreate))))
                 .then(Commands.literal("archive")
+                        .then(Commands.literal("confirm")
+                                .then(Commands.argument("id", StringArgumentType.word())
+                                        .then(Commands.argument("token", StringArgumentType.word())
+                                                .executes(ABSCommands::executeOrganizationArchiveConfirm))))
                         .then(Commands.argument("id", StringArgumentType.word())
                                 .then(Commands.argument("reason", StringArgumentType.greedyString())
                                         .executes(ABSCommands::executeOrganizationArchive))))
@@ -173,11 +182,46 @@ public final class ABSCommands {
     private static int executeOrganizationArchive(CommandContext<CommandSourceStack> ctx) {
         return execute(ctx, () -> {
             CommandSourceStack source = ctx.getSource();
+            if (!isOperator(source)) throw new SecurityException("operator authority is required");
             OrganizationId id = organizationId(ctx);
             String reason = StringArgumentType.getString(ctx, "reason");
-            management().archive(actor(source), isOperator(source), id, reason);
+            var confirmation = ARCHIVE_CONFIRMATIONS.request(
+                    actor(source), id, reason, Instant.now());
+            String command = "/abs organization archive confirm " + id + " "
+                    + confirmation.token();
+            Component confirm = Component.literal("[Confirm archive]").setStyle(Style.EMPTY
+                    .withColor(0xFF5555).withUnderlined(true)
+                    .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command)));
+            source.sendSuccess(() -> Component.literal(
+                            "[ABS] 警告: 組織 " + id
+                                    + " をアーカイブすると新規設置・変更が停止します。60秒以内に ")
+                    .append(confirm)
+                    .append(Component.literal(" を押して確定してください。")), false);
+            return "[ABS] この時点ではまだ変更されていません。reason=" + reason;
+        });
+    }
+
+    private static int executeOrganizationArchiveConfirm(
+            CommandContext<CommandSourceStack> ctx) {
+        return execute(ctx, () -> {
+            CommandSourceStack source = ctx.getSource();
+            if (!isOperator(source)) throw new SecurityException("operator authority is required");
+            OrganizationId id = organizationId(ctx);
+            UUID token;
+            try {
+                token = UUID.fromString(StringArgumentType.getString(ctx, "token"));
+            } catch (IllegalArgumentException exception) {
+                throw new IllegalArgumentException("archive confirmation token is invalid");
+            }
+            var confirmation = ARCHIVE_CONFIRMATIONS.confirm(
+                    actor(source), id, token, Instant.now());
+            management().archive(actor(source), true, id, confirmation.reason());
             return "[ABS] 組織 " + id + " をアーカイブしました。";
         });
+    }
+
+    public static void clearTransientConfirmations() {
+        ARCHIVE_CONFIRMATIONS.clear();
     }
 
     private static int executeMembershipSet(CommandContext<CommandSourceStack> ctx) {
@@ -326,10 +370,10 @@ public final class ABSCommands {
     private static int executeTransferAccept(CommandContext<CommandSourceStack> ctx) {
         return execute(ctx, () -> {
             CommandSourceStack source = ctx.getSource();
-            OwnedTarget selected = lookedAtOwnedObject(ctx);
-            OwnedWorldObject object = selected.object();
             UUID requestId = requestId(ctx);
             OwnershipTransferService transfers = transfers();
+            OwnershipTransferRequest request = visibleTransfer(transfers, source, requestId);
+            OwnedWorldObject object = locateTransferObject(source, request);
             transfers.accept(requestId, actor(source), isOperator(source), Instant.now());
             WorldObjectIdentity committed = transfers.complete(
                     requestId, actor(source), requireIdentity(object), Instant.now());
@@ -360,9 +404,11 @@ public final class ABSCommands {
     private static int executeTransferOverride(CommandContext<CommandSourceStack> ctx) {
         return execute(ctx, () -> {
             CommandSourceStack source = ctx.getSource();
-            OwnedWorldObject object = lookedAtOwnedObject(ctx).object();
             UUID requestId = requestId(ctx);
-            WorldObjectIdentity committed = transfers().completeWithOperatorOverride(
+            OwnershipTransferService transfers = transfers();
+            OwnershipTransferRequest request = visibleTransfer(transfers, source, requestId);
+            OwnedWorldObject object = locateTransferObject(source, request);
+            WorldObjectIdentity committed = transfers.completeWithOperatorOverride(
                     requestId, actor(source), isOperator(source), requireIdentity(object),
                     Instant.now(), StringArgumentType.getString(ctx, "reason"));
             object.reconcileCommittedOwnership(committed);
@@ -398,7 +444,7 @@ public final class ABSCommands {
             }
             if (!active.isEmpty()) {
                 source.sendSuccess(() -> Component.literal(
-                        "[ABS] Acceptは対象のSpeaker/Controllerを見ながら実行します。"), false);
+                        "[ABS] AcceptはrequestIdだけで対象を解決します。対象チャンクはロードされている必要があります。"), false);
             }
             return Command.SINGLE_SUCCESS;
         } catch (Exception exception) {
@@ -413,7 +459,7 @@ public final class ABSCommands {
         source.sendSuccess(() -> Component.literal(
                 "[ABS] list: 自分が申請・承認・取消できる未完了リクエストを表示します。"), false);
         source.sendSuccess(() -> Component.literal(
-                "[ABS] accept: 対象機器を見ながら、移転先として承認して完了します。"), false);
+                "[ABS] accept: requestIdに結び付いた機器を解決し、移転先として承認して完了します。"), false);
         source.sendSuccess(() -> Component.literal(
                 "[ABS] override: OPが障害復旧時に相手の承認を省略して完了します。理由は監査へ必ず記録されます。"), false);
         return Command.SINGLE_SUCCESS;
@@ -431,6 +477,23 @@ public final class ABSCommands {
         } catch (RuntimeException exception) {
             return builder.buildFuture();
         }
+    }
+
+    private static OwnershipTransferRequest visibleTransfer(
+            OwnershipTransferService transfers,
+            CommandSourceStack source,
+            UUID requestId) {
+        return transfers.visibleActive(actor(source), isOperator(source), Instant.now()).stream()
+                .filter(value -> value.requestId().equals(requestId))
+                .findFirst().orElseThrow(() -> new SecurityException(
+                        "このrequestIdは存在しないか、操作する権限がありません"));
+    }
+
+    private static OwnedWorldObject locateTransferObject(
+            CommandSourceStack source, OwnershipTransferRequest request) {
+        return WorldObjectLocator.locate(source.getServer(), request.objectId())
+                .orElseThrow(() -> new IllegalStateException(
+                        "対象機器がロードされていません。対象チャンクをロードしてから再実行してください"));
     }
 
     private static OrganizationManagementService management() {

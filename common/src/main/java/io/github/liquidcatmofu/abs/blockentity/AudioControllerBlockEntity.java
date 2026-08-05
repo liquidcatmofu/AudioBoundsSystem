@@ -341,6 +341,9 @@ public class AudioControllerBlockEntity extends BlockEntity implements OwnedWorl
             return;
         }
 
+        io.github.liquidcatmofu.abs.server.WorldObjectLocator.register(
+                serverLevel, pos, controller);
+
         if (controller.needsOwnershipReconciliation) {
             controller.needsOwnershipReconciliation = false;
             io.github.liquidcatmofu.abs.server.WorldObjectOwnershipReconciliation.reconcile(controller);

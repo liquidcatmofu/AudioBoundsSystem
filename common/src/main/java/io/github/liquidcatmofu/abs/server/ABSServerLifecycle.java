@@ -11,6 +11,7 @@ import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegis
 import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.blockentity.AudioControllerBlockEntity;
 import io.github.liquidcatmofu.abs.blockentity.SpeakerBlockEntity;
+import io.github.liquidcatmofu.abs.command.ABSCommands;
 import io.github.liquidcatmofu.abs.init.ABSBlocks;
 import io.github.liquidcatmofu.abs.library.ABSLibrary;
 import io.github.liquidcatmofu.abs.library.LibraryCacheMaintenance;
@@ -64,6 +65,8 @@ public class ABSServerLifecycle {
         });
 
         LifecycleEvent.SERVER_STARTING.register(server -> {
+            ABSCommands.clearTransientConfirmations();
+            WorldObjectLocator.clear();
             var worldRoot = server.getWorldPath(LevelResource.ROOT);
             ABSLibrary.init(worldRoot);
             try {
@@ -84,6 +87,8 @@ public class ABSServerLifecycle {
         });
 
         LifecycleEvent.SERVER_STOPPING.register(server -> {
+            ABSCommands.clearTransientConfirmations();
+            WorldObjectLocator.clear();
             LibraryCacheMaintenance.stop();
             AudioTransferService.stop();
             WebRpcService.stop();
