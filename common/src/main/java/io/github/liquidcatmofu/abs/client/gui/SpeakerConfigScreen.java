@@ -2,6 +2,7 @@ package io.github.liquidcatmofu.abs.client.gui;
 
 import dev.architectury.networking.NetworkManager;
 import io.github.liquidcatmofu.abs.blockentity.SpeakerBlockEntity;
+import io.github.liquidcatmofu.abs.client.WorldObjectAccessInfo;
 import io.github.liquidcatmofu.abs.data.AudioBounds;
 import io.github.liquidcatmofu.abs.data.BoundsShape;
 import io.github.liquidcatmofu.abs.data.FalloffCurve;
@@ -27,10 +28,10 @@ import java.util.List;
 import java.util.UUID;
 
 @Environment(EnvType.CLIENT)
-public final class SpeakerConfigScreen extends Screen {
+public final class SpeakerConfigScreen extends Screen implements WorldObjectOperationScreen {
     private static final int PANEL_WIDTH   = 300;
     private static final int ROW_HEIGHT    = 24;
-    private static final int CONTENT_HEIGHT = ROW_HEIGHT * 16 + 34;
+    private static final int CONTENT_HEIGHT = ROW_HEIGHT * 17 + 34;
     private static final int SCREEN_MARGIN = 12;
 
     private final BlockPos pos;
@@ -50,7 +51,9 @@ public final class SpeakerConfigScreen extends Screen {
     private EditBox heightValue;
     private EditBox trackTitle;
     private EditBox subtitle;
+    private Button saveButton;
     private Component error = Component.empty();
+    private WorldObjectAccessInfo access;
 
     public SpeakerConfigScreen(BlockPos pos, Screen parent) {
         super(Component.literal("ABS - Speaker Area"));
@@ -137,16 +140,22 @@ public final class SpeakerConfigScreen extends Screen {
 
         // Row 13: Save / Cancel
         boolean saveEnabled = canSave();
-        Button saveBtn = Button.builder(Component.literal("Save"), button -> save())
+        saveButton = Button.builder(Component.literal("Save"), button -> save())
                 .bounds(x + PANEL_WIDTH - 154, y + ROW_HEIGHT * 13 + 4, 74, 20)
                 .build();
-        saveBtn.active = saveEnabled;
-        addPositionedWidget(saveBtn, ROW_HEIGHT * 13 + 4);
+        saveButton.active = saveEnabled;
+        addPositionedWidget(saveButton, ROW_HEIGHT * 13 + 4);
+        Button transferButton = Button.builder(Component.literal("Transfer..."), button ->
+                        Minecraft.getInstance().setScreen(new OwnershipTransferScreen(
+                                pos, this, ownerDisplay())))
+                .bounds(x, y + ROW_HEIGHT * 13 + 4, 100, 20).build();
+        addPositionedWidget(transferButton, ROW_HEIGHT * 13 + 4);
         addPositionedWidget(Button.builder(Component.literal("Cancel"), button -> onClose())
                 .bounds(x + PANEL_WIDTH - 74, y + ROW_HEIGHT * 13 + 4, 74, 20)
                 .build(), ROW_HEIGHT * 13 + 4);
 
         updateWidgetPositions();
+        if (access == null) requestAccess();
     }
 
     @Override
@@ -173,12 +182,18 @@ public final class SpeakerConfigScreen extends Screen {
         int audioColor    = selectedAudioRef.isEmpty() ? 0x808080 : 0xFFFFFF;
         graphics.drawString(font, fitText(audioText, audioTextMaxW), x + 110, y + ROW_HEIGHT * 9 + 6, audioColor);
 
-        if (!canSave()) {
+        graphics.drawString(this.font, Component.literal("Owner: " + ownerDisplay()),
+                x, y + ROW_HEIGHT * 14, 0xA0A0A0);
+        if (!error.getString().isBlank()) {
+            graphics.drawString(this.font, error, x, y + ROW_HEIGHT * 15, 0xFF6666);
+        } else if (access == null) {
             graphics.drawString(this.font,
-                    Component.literal("You are not the owner of this speaker."),
-                    x, y + ROW_HEIGHT * 14, 0xFF6666);
-        } else if (error != Component.empty()) {
-            graphics.drawString(this.font, error, x, y + ROW_HEIGHT * 14, 0xFF6666);
+                    Component.literal("権限をサーバーへ確認しています…"),
+                    x, y + ROW_HEIGHT * 15, 0xFFFF80);
+        } else if (!access.canConfigure()) {
+            graphics.drawString(this.font,
+                    Component.literal("設定権限がありません。変更内容は保存されません。"),
+                    x, y + ROW_HEIGHT * 15, 0xFF6666);
         }
         super.render(graphics, mouseX, mouseY, partialTick);
     }
@@ -235,20 +250,44 @@ public final class SpeakerConfigScreen extends Screen {
         buf.writeUtf(subtitle.getValue(), 512);
         buf.writeUtf(displayNameBox.getValue(), 128);
         NetworkManager.sendToServer(ABSNetwork.SAVE_SPEAKER_CONFIG, buf);
-        onClose();
+        error = Component.literal("サーバーの保存結果を待っています…");
     }
 
-    /** プレイヤーがこのスピーカーの設定を保存できるか（クライアント側判定）。 */
     private boolean canSave() {
-        SpeakerBlockEntity speaker = currentSpeaker();
-        if (speaker == null) return false;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null) return false;
-        if (mc.player.hasPermissions(2)) return true;
-        if (speaker.getWorldObjectIdentity() == null) return false;
-        return speaker.getWorldObjectIdentity().owner().playerId()
-                .map(mc.player.getUUID()::equals)
-                .orElse(true);
+        return access != null && access.canConfigure();
+    }
+
+    private void requestAccess() {
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        buffer.writeBlockPos(pos);
+        NetworkManager.sendToServer(ABSNetwork.REQUEST_WORLD_OBJECT_ACCESS, buffer);
+    }
+
+    private String ownerDisplay() {
+        return access == null ? "確認中" : access.ownerDisplay();
+    }
+
+    @Override
+    public BlockPos worldObjectPos() {
+        return pos;
+    }
+
+    @Override
+    public void onWorldObjectAccess(WorldObjectAccessInfo replacement) {
+        access = replacement;
+        if (saveButton != null) saveButton.active = replacement.canConfigure();
+    }
+
+    @Override
+    public void onWorldObjectOperationResult(
+            String operation, boolean success, String message, String copyValue) {
+        if ("ACCESS".equals(operation) && !success) {
+            error = Component.literal(message);
+            return;
+        }
+        if (!"SAVE".equals(operation)) return;
+        if (success) onClose();
+        else error = Component.literal(message);
     }
 
     private EditBox addEditBox(int x, int y, int editWidth, String name, double value) {

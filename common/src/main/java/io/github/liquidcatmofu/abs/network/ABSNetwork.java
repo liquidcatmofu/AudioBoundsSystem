@@ -2,12 +2,21 @@ package io.github.liquidcatmofu.abs.network;
 
 import dev.architectury.networking.NetworkManager;
 import io.github.liquidcatmofu.abs.blockentity.AudioControllerBlockEntity;
+import io.github.liquidcatmofu.abs.blockentity.OwnedWorldObject;
 import io.github.liquidcatmofu.abs.blockentity.SpeakerBlockEntity;
+import io.github.liquidcatmofu.abs.authorization.ManagementState;
+import io.github.liquidcatmofu.abs.authorization.OrganizationId;
+import io.github.liquidcatmofu.abs.authorization.OwnershipTransferService;
+import io.github.liquidcatmofu.abs.authorization.SpeechActorRef;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry;
 import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
+import io.github.liquidcatmofu.abs.authorization.WorldObjectIdentity;
+import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectAccessPolicy;
 import io.github.liquidcatmofu.abs.client.ClientPacketHandler;
 import io.github.liquidcatmofu.abs.client.LibraryEntryInfo;
 import io.github.liquidcatmofu.abs.client.LibraryFolderInfo;
+import io.github.liquidcatmofu.abs.client.WorldObjectAccessInfo;
 import io.github.liquidcatmofu.abs.client.audio.SpeakerAudioManager;
 import io.github.liquidcatmofu.abs.client.web.WebRpcClient;
 import io.github.liquidcatmofu.abs.client.web.ClientWebServer;
@@ -48,6 +57,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.time.Instant;
 
 public final class ABSNetwork {
     private static final int MAX_CONTROLLER_TARGETS = 256;
@@ -72,6 +82,14 @@ public final class ABSNetwork {
             new ResourceLocation("abs", "test_audio_controller_signal");
     public static final ResourceLocation STOP_AUDIO_CONTROLLER_PLAYBACK =
             new ResourceLocation("abs", "stop_audio_controller_playback");
+    public static final ResourceLocation REQUEST_WORLD_OBJECT_ACCESS =
+            new ResourceLocation("abs", "request_world_object_access");
+    public static final ResourceLocation WORLD_OBJECT_ACCESS_RESPONSE =
+            new ResourceLocation("abs", "world_object_access_response");
+    public static final ResourceLocation WORLD_OBJECT_OPERATION_RESULT =
+            new ResourceLocation("abs", "world_object_operation_result");
+    public static final ResourceLocation WORLD_OBJECT_TRANSFER_OPERATION =
+            new ResourceLocation("abs", "world_object_transfer_operation");
 
     // ライブラリブラウザ用パケット
     public static final ResourceLocation REQUEST_LIBRARY_FOLDERS  = new ResourceLocation("abs", "req_lib_folders");
@@ -82,6 +100,29 @@ public final class ABSNetwork {
     private ABSNetwork() {}
 
     public static void registerServerHandlers() {
+        NetworkManager.registerReceiver(NetworkManager.Side.C2S, REQUEST_WORLD_OBJECT_ACCESS,
+                (buf, ctx) -> {
+                    BlockPos pos = buf.readBlockPos();
+                    ctx.queue(() -> {
+                        if (ctx.getPlayer() instanceof ServerPlayer player) {
+                            sendWorldObjectAccess(player, pos);
+                        }
+                    });
+                });
+
+        NetworkManager.registerReceiver(NetworkManager.Side.C2S, WORLD_OBJECT_TRANSFER_OPERATION,
+                (buf, ctx) -> {
+                    BlockPos pos = buf.readBlockPos();
+                    String action = buf.readUtf(16);
+                    String value1 = buf.readUtf(128);
+                    String value2 = buf.readUtf(128);
+                    ctx.queue(() -> {
+                        if (ctx.getPlayer() instanceof ServerPlayer player) {
+                            handleWorldObjectTransfer(player, pos, action, value1, value2);
+                        }
+                    });
+                });
+
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, WEB_RPC_REQUEST_START, (buf, ctx) -> {
             UUID requestId = buf.readUUID();
             String method = buf.readUtf(8);
@@ -149,10 +190,15 @@ public final class ABSNetwork {
                 if (player == null || player.level() == null) return;
 
                 BlockEntity blockEntity = player.level().getBlockEntity(pos);
-                if (!(blockEntity instanceof SpeakerBlockEntity speaker)) return;
+                if (!(player instanceof ServerPlayer serverPlayer)
+                        || !(blockEntity instanceof SpeakerBlockEntity speaker)) return;
 
                 // オーナーまたは OP のみ保存可能
-                if (!canModifySpeaker(player, speaker)) return;
+                if (!canModifySpeaker(player, speaker)) {
+                    sendOperationResult(serverPlayer, pos, "SAVE", false,
+                            "このSpeakerを設定する権限がありません。", "");
+                    return;
+                }
 
                 AudioBounds bounds = new AudioBounds(shape, radius, width, depth, height);
                 speaker.applyLoadedConfig(bounds, curve, redstoneMode, audioFile, subtitleEnabled,
@@ -161,6 +207,9 @@ public final class ABSNetwork {
                 SpeakerTomlConfig.save(player.level(), speaker);
                 speaker.setChanged();
                 speaker.syncConfigToClients();
+                sendOperationResult(serverPlayer, pos, "SAVE", true,
+                        "Speaker設定を保存しました。", "");
+                sendWorldObjectAccess(serverPlayer, pos);
             });
         });
 
@@ -196,15 +245,27 @@ public final class ABSNetwork {
                 if (player == null || player.level() == null) return;
 
                 BlockEntity blockEntity = player.level().getBlockEntity(pos);
-                if (!(blockEntity instanceof AudioControllerBlockEntity controller)) return;
-                if (!canModifyController(player, controller, pos)) return;
+                if (!(player instanceof ServerPlayer serverPlayer)
+                        || !(blockEntity instanceof AudioControllerBlockEntity controller)) return;
+                if (!canModifyController(player, controller, pos)) {
+                    sendOperationResult(serverPlayer, pos, "SAVE", false,
+                            "このControllerを設定する権限がありません。", "");
+                    return;
+                }
                 if (!targetOffsets.equals(controller.getTargetSpeakerOffsets())
-                        && !canLinkControllerTargets(player, controller, targetOffsets)) return;
+                        && !canLinkControllerTargets(player, controller, targetOffsets)) {
+                    sendOperationResult(serverPlayer, pos, "SAVE", false,
+                            "Speakerとのリンク権限がないか、所有者の組み合わせが許可されていません。", "");
+                    return;
+                }
 
                 controller.applyLoadedConfig(controllerId, targetOffsets, queues, redstoneMode, retriggerMode);
                 AudioControllerTomlConfig.save(player.level(), controller);
                 controller.setChanged();
                 controller.syncConfigToClients();
+                sendOperationResult(serverPlayer, pos, "SAVE", true,
+                        "Controller設定を保存しました。", "");
+                sendWorldObjectAccess(serverPlayer, pos);
             });
         });
 
@@ -309,6 +370,26 @@ public final class ABSNetwork {
 
     @Environment(EnvType.CLIENT)
     public static void registerClientHandlers() {
+        NetworkManager.registerReceiver(NetworkManager.Side.S2C, WORLD_OBJECT_ACCESS_RESPONSE,
+                (buf, ctx) -> {
+                    WorldObjectAccessInfo access = new WorldObjectAccessInfo(
+                            buf.readBlockPos(), buf.readUtf(256), buf.readUtf(64),
+                            buf.readLong(), buf.readBoolean(), buf.readBoolean(),
+                            buf.readBoolean(), buf.readBoolean());
+                    ctx.queue(() -> ClientPacketHandler.onWorldObjectAccess(access));
+                });
+
+        NetworkManager.registerReceiver(NetworkManager.Side.S2C, WORLD_OBJECT_OPERATION_RESULT,
+                (buf, ctx) -> {
+                    BlockPos pos = buf.readBlockPos();
+                    String operation = buf.readUtf(32);
+                    boolean success = buf.readBoolean();
+                    String message = buf.readUtf(512);
+                    String copyValue = buf.readUtf(128);
+                    ctx.queue(() -> ClientPacketHandler.onWorldObjectOperationResult(
+                            pos, operation, success, message, copyValue));
+                });
+
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, OPEN_WEB_UI, (buf, ctx) ->
                 ctx.queue(() -> ClientWebServer.INSTANCE.open()));
 
@@ -394,6 +475,143 @@ public final class ABSNetwork {
     }
 
     /** プレイヤーがスピーカーの設定を変更できるか: オーナーまたは OP。オーナー未設定なら誰でも可。 */
+    private static void sendWorldObjectAccess(ServerPlayer player, BlockPos pos) {
+        BlockEntity blockEntity = player.level().getBlockEntity(pos);
+        if (!(blockEntity instanceof OwnedWorldObject owned)
+                || player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5,
+                pos.getZ() + 0.5) > MAX_CONFIG_DISTANCE_SQR) {
+            sendOperationResult(player, pos, "ACCESS", false,
+                    "対象のABS機器が見つからないか、遠すぎます。", "");
+            return;
+        }
+        WorldObjectIdentity identity = owned.getWorldObjectIdentity();
+        FriendlyByteBuf response = new FriendlyByteBuf(Unpooled.buffer());
+        response.writeBlockPos(pos);
+        response.writeUtf(ownerDisplay(player, identity), 256);
+        response.writeUtf(identity == null ? "" : identity.objectId().toString(), 64);
+        response.writeLong(identity == null ? -1L : identity.ownershipRevision());
+        response.writeBoolean(can(player, identity, SpeechPermission.WORLD_OBJECT_CONFIGURE));
+        response.writeBoolean(can(player, identity, SpeechPermission.WORLD_OBJECT_TRIGGER));
+        response.writeBoolean(can(player, identity, SpeechPermission.WORLD_OBJECT_LINK));
+        response.writeBoolean(can(player, identity, SpeechPermission.WORLD_OBJECT_TRANSFER));
+        NetworkManager.sendToPlayer(player, WORLD_OBJECT_ACCESS_RESPONSE, response);
+    }
+
+    private static void handleWorldObjectTransfer(
+            ServerPlayer player, BlockPos pos, String action, String value1, String value2) {
+        BlockEntity blockEntity = player.level().getBlockEntity(pos);
+        if (!(blockEntity instanceof OwnedWorldObject owned)
+                || owned.getWorldObjectIdentity() == null
+                || player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5,
+                pos.getZ() + 0.5) > MAX_CONFIG_DISTANCE_SQR) {
+            sendOperationResult(player, pos, "TRANSFER", false,
+                    "対象のABS機器が見つからないか、遠すぎます。", "");
+            return;
+        }
+        boolean operator = player.getServer().getPlayerList().isOp(player.getGameProfile());
+        SpeechActorRef actor = SpeechActorRef.player(player.getUUID());
+        OwnershipTransferService service = new OwnershipTransferService(
+                SpeechAuthorizationServiceRegistry.delegating());
+        try {
+            switch (action.toUpperCase(java.util.Locale.ROOT)) {
+                case "REQUEST" -> {
+                    WorldObjectOwner target = transferTarget(player, value1, value2);
+                    var request = service.request(actor, operator, owned.getWorldObjectIdentity(),
+                            target, Instant.now(), OwnershipTransferService.DEFAULT_EXPIRY);
+                    sendOperationResult(player, pos, "TRANSFER", true,
+                            "所有権移転を申請しました。requestIdを相手へ渡してください。",
+                            request.requestId().toString());
+                }
+                case "ACCEPT" -> {
+                    UUID requestId = UUID.fromString(value1.strip());
+                    service.accept(requestId, actor, operator, Instant.now());
+                    WorldObjectIdentity completed = service.complete(
+                            requestId, actor, owned.getWorldObjectIdentity(), Instant.now());
+                    owned.reconcileCommittedOwnership(completed);
+                    sendOperationResult(player, pos, "TRANSFER", true,
+                            "所有権移転を承認・完了しました。", "");
+                    sendWorldObjectAccess(player, pos);
+                }
+                case "REJECT" -> {
+                    service.reject(UUID.fromString(value1.strip()), actor, operator,
+                            Instant.now(), value2);
+                    sendOperationResult(player, pos, "TRANSFER", true,
+                            "所有権移転を拒否しました。", "");
+                }
+                case "CANCEL" -> {
+                    service.cancel(UUID.fromString(value1.strip()), actor, operator, Instant.now());
+                    sendOperationResult(player, pos, "TRANSFER", true,
+                            "所有権移転を取り消しました。", "");
+                }
+                default -> throw new IllegalArgumentException("未対応の移転操作です");
+            }
+        } catch (Exception exception) {
+            String detail = exception.getMessage() == null
+                    ? exception.getClass().getSimpleName() : exception.getMessage();
+            sendOperationResult(player, pos, "TRANSFER", false,
+                    "所有権移転が拒否されました: " + detail, "");
+        }
+    }
+
+    private static WorldObjectOwner transferTarget(
+            ServerPlayer actor, String kind, String targetValue) {
+        return switch (kind.toUpperCase(java.util.Locale.ROOT)) {
+            case "PERSONAL" -> {
+                ServerPlayer target = actor.getServer().getPlayerList()
+                        .getPlayerByName(targetValue.strip());
+                if (target != null) yield WorldObjectOwner.personal(target.getUUID());
+                try {
+                    yield WorldObjectOwner.personal(UUID.fromString(targetValue.strip()));
+                } catch (IllegalArgumentException exception) {
+                    throw new IllegalArgumentException(
+                            "Personalの移転先はオンラインのプレイヤー名またはUUIDで指定してください");
+                }
+            }
+            case "ORGANIZATION" -> WorldObjectOwner.organization(new OrganizationId(targetValue));
+            case "PUBLIC" -> WorldObjectOwner.publicOwnership();
+            default -> throw new IllegalArgumentException("移転先種別が不正です");
+        };
+    }
+
+    private static void sendOperationResult(
+            ServerPlayer player, BlockPos pos, String operation,
+            boolean success, String message, String copyValue) {
+        FriendlyByteBuf response = new FriendlyByteBuf(Unpooled.buffer());
+        response.writeBlockPos(pos);
+        response.writeUtf(operation, 32);
+        response.writeBoolean(success);
+        response.writeUtf(message, 512);
+        response.writeUtf(copyValue == null ? "" : copyValue, 128);
+        NetworkManager.sendToPlayer(player, WORLD_OBJECT_OPERATION_RESULT, response);
+        if (!success) player.displayClientMessage(Component.literal("[ABS] " + message), true);
+    }
+
+    private static boolean can(
+            ServerPlayer player, WorldObjectIdentity identity, SpeechPermission permission) {
+        return WorldObjectAccess.can(player, identity, permission);
+    }
+
+    private static String ownerDisplay(ServerPlayer player, WorldObjectIdentity identity) {
+        if (identity == null) return "Uninitialized";
+        WorldObjectOwner owner = identity.owner();
+        return switch (owner.kind()) {
+            case PERSONAL -> {
+                UUID playerId = owner.playerId().orElseThrow();
+                ServerPlayer online = player.getServer().getPlayerList().getPlayer(playerId);
+                yield online == null ? "Personal: " + playerId
+                        : "Personal: " + online.getGameProfile().getName() + " (" + playerId + ")";
+            }
+            case ORGANIZATION -> {
+                OrganizationId organizationId = owner.organizationId().orElseThrow();
+                String displayName = ManagementState.snapshot().content().organizations().stream()
+                        .filter(value -> value.id().equals(organizationId))
+                        .map(value -> value.displayName()).findFirst().orElse(organizationId.value());
+                yield "Organization: " + displayName + " (" + organizationId + ")";
+            }
+            case PUBLIC -> "Public";
+        };
+    }
+
     private static boolean canModifySpeaker(Player player, SpeakerBlockEntity speaker) {
         if (!(player instanceof ServerPlayer serverPlayer)) return false;
         BlockPos pos = speaker.getBlockPos();

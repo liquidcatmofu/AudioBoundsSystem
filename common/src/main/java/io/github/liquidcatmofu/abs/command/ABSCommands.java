@@ -22,6 +22,7 @@ import io.github.liquidcatmofu.abs.server.WorldObjectPlacementSelections;
 import io.netty.buffer.Unpooled;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.network.FriendlyByteBuf;
@@ -35,6 +36,8 @@ import java.time.Instant;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.Arrays;
+import java.util.stream.Collectors;
 
 public final class ABSCommands {
     private ABSCommands() {}
@@ -55,26 +58,41 @@ public final class ABSCommands {
     organizationCommands() {
         return Commands.literal("organization")
                 .then(Commands.literal("create")
-                        .requires(source -> source.hasPermission(2))
                         .then(Commands.argument("id", StringArgumentType.word())
                                 .then(Commands.argument("displayName", StringArgumentType.greedyString())
                                         .executes(ABSCommands::executeOrganizationCreate))))
                 .then(Commands.literal("archive")
-                        .requires(source -> source.hasPermission(2))
                         .then(Commands.argument("id", StringArgumentType.word())
                                 .then(Commands.argument("reason", StringArgumentType.greedyString())
                                         .executes(ABSCommands::executeOrganizationArchive))))
                 .then(Commands.literal("member")
+                        .then(Commands.literal("list")
+                                .then(Commands.argument("id", StringArgumentType.word())
+                                        .executes(ABSCommands::executeMembershipList)))
                         .then(Commands.literal("set")
                                 .then(Commands.argument("id", StringArgumentType.word())
                                         .then(Commands.argument("player", EntityArgument.player())
                                                 .then(Commands.argument("role", StringArgumentType.word())
+                                                        .suggests((context, builder) ->
+                                                                SharedSuggestionProvider.suggest(
+                                                                        Arrays.stream(OrganizationRole.values())
+                                                                                .map(Enum::name), builder))
                                                         .executes(ABSCommands::executeMembershipSet)))))
                         .then(Commands.literal("remove")
                                 .then(Commands.argument("id", StringArgumentType.word())
                                         .then(Commands.argument("player", EntityArgument.player())
                                                 .then(Commands.argument("reason", StringArgumentType.greedyString())
-                                                        .executes(ABSCommands::executeMembershipRemove))))));
+                                                        .executes(ABSCommands::executeMembershipRemove)))))
+                .then(Commands.literal("role")
+                        .then(Commands.literal("list")
+                                .executes(ABSCommands::executeRoleList))
+                        .then(Commands.literal("describe")
+                                .then(Commands.argument("role", StringArgumentType.word())
+                                        .suggests((context, builder) ->
+                                                SharedSuggestionProvider.suggest(
+                                                        Arrays.stream(OrganizationRole.values())
+                                                                .map(Enum::name), builder))
+                                        .executes(ABSCommands::executeRoleDescribe)))));
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
@@ -111,7 +129,6 @@ public final class ABSCommands {
                                 .then(Commands.argument("requestId", StringArgumentType.word())
                                         .executes(ABSCommands::executeTransferCancel)))
                         .then(Commands.literal("override")
-                                .requires(source -> source.hasPermission(2))
                                 .then(Commands.argument("pos", BlockPosArgument.blockPos())
                                         .then(Commands.argument("requestId", StringArgumentType.word())
                                                 .then(Commands.argument("reason", StringArgumentType.greedyString())
@@ -156,19 +173,59 @@ public final class ABSCommands {
             CommandSourceStack source = ctx.getSource();
             OrganizationId id = organizationId(ctx);
             ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
-            OrganizationRole role;
-            try {
-                role = OrganizationRole.valueOf(
-                        StringArgumentType.getString(ctx, "role").toUpperCase(Locale.ROOT));
-            } catch (IllegalArgumentException exception) {
-                throw new IllegalArgumentException(
-                        "role は VIEWER/EDITOR/REVIEWER/OPERATOR/BUILDER/MANAGER のいずれかです");
-            }
+            OrganizationRole role = parseRole(ctx);
             management().setMembership(actor(source), isOperator(source), id,
                     target.getUUID(), Set.of(role), Instant.now());
             return "[ABS] " + target.getGameProfile().getName() + " に " + id
                     + " の " + role + " を設定しました。";
         });
+    }
+
+    private static int executeMembershipList(CommandContext<CommandSourceStack> ctx) {
+        try {
+            CommandSourceStack source = ctx.getSource();
+            OrganizationId id = organizationId(ctx);
+            var memberships = management().listMemberships(
+                    actor(source), isOperator(source), id, Instant.now());
+            source.sendSuccess(() -> Component.literal(
+                    "[ABS] " + id + " のメンバー: " + memberships.size() + "人"), false);
+            for (var membership : memberships) {
+                ServerPlayer online = source.getServer().getPlayerList()
+                        .getPlayer(membership.playerId());
+                String player = online == null ? membership.playerId().toString()
+                        : online.getGameProfile().getName() + " (" + membership.playerId() + ")";
+                String roles = membership.roles().stream().map(Enum::name).sorted()
+                        .collect(Collectors.joining(", "));
+                source.sendSuccess(() -> Component.literal(" - " + player + ": " + roles), false);
+            }
+            return Command.SINGLE_SUCCESS;
+        } catch (Exception exception) {
+            return fail(ctx, exception);
+        }
+    }
+
+    private static int executeRoleList(CommandContext<CommandSourceStack> ctx) {
+        ctx.getSource().sendSuccess(() -> Component.literal(
+                "[ABS] ROLE: " + Arrays.stream(OrganizationRole.values())
+                        .map(Enum::name).collect(Collectors.joining(", "))), false);
+        ctx.getSource().sendSuccess(() -> Component.literal(
+                "[ABS] 詳細: /abs organization role describe <ROLE>"), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int executeRoleDescribe(CommandContext<CommandSourceStack> ctx) {
+        try {
+            OrganizationRole role = parseRole(ctx);
+            String permissions = role.permissions().stream().map(Enum::name).sorted()
+                    .collect(Collectors.joining(", "));
+            ctx.getSource().sendSuccess(() -> Component.literal(
+                    "[ABS] " + role + " — " + roleSummary(role)), false);
+            ctx.getSource().sendSuccess(() -> Component.literal(
+                    "[ABS] 権限: " + permissions), false);
+            return Command.SINGLE_SUCCESS;
+        } catch (Exception exception) {
+            return fail(ctx, exception);
+        }
     }
 
     private static int executeMembershipRemove(CommandContext<CommandSourceStack> ctx) {
@@ -359,9 +416,34 @@ public final class ABSCommands {
     }
 
     private static int fail(CommandContext<CommandSourceStack> ctx, Exception exception) {
-        ctx.getSource().sendFailure(Component.literal(
-                "[ABS] " + exception.getMessage()));
+        String detail = exception.getMessage() == null
+                ? exception.getClass().getSimpleName() : exception.getMessage();
+        Component message = Component.literal("[ABS] 操作が拒否されました: " + detail);
+        ctx.getSource().sendFailure(message);
+        ServerPlayer player = ctx.getSource().getPlayer();
+        if (player != null) player.displayClientMessage(message, true);
         return 0;
+    }
+
+    private static OrganizationRole parseRole(CommandContext<CommandSourceStack> ctx) {
+        try {
+            return OrganizationRole.valueOf(
+                    StringArgumentType.getString(ctx, "role").toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalArgumentException(
+                    "role は VIEWER/EDITOR/REVIEWER/OPERATOR/BUILDER/MANAGER のいずれかです");
+        }
+    }
+
+    private static String roleSummary(OrganizationRole role) {
+        return switch (role) {
+            case VIEWER -> "設定の閲覧と承認済み音声の利用";
+            case EDITOR -> "発音辞書の編集と準備ジョブの管理";
+            case REVIEWER -> "発音・音源カタログのレビュー";
+            case OPERATOR -> "音声合成、機器の設定・手動再生・リンク";
+            case BUILDER -> "機器の設置・設定・撤去";
+            case MANAGER -> "メンバー管理と所有権移転を含む組織内の全権限";
+        };
     }
 
     private static int executeForPlayer(CommandContext<CommandSourceStack> ctx,

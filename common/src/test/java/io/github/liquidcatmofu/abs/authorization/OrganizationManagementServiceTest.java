@@ -77,6 +77,11 @@ class OrganizationManagementServiceTest {
         assertThrows(SecurityException.class, () -> organizations.setMembership(
                 SpeechActorRef.player(builderId), false, ORGANIZATION_ID,
                 UUID.randomUUID(), Set.of(OrganizationRole.VIEWER), NOW));
+
+        assertEquals(2, organizations.listMemberships(
+                SpeechActorRef.player(managerId), false, ORGANIZATION_ID, NOW).size());
+        assertThrows(SecurityException.class, () -> organizations.listMemberships(
+                SpeechActorRef.player(builderId), false, ORGANIZATION_ID, NOW));
     }
 
     @Test

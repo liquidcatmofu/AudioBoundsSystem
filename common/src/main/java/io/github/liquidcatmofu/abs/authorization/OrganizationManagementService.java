@@ -99,6 +99,18 @@ public final class OrganizationManagementService {
                 content -> removeMembership(content, organizationId, playerId));
     }
 
+    public List<OrganizationMembership> listMemberships(
+            SpeechActorRef actor, boolean operator,
+            OrganizationId organizationId, Instant now) {
+        Organization organization = find(organizationId);
+        requirePermission(actor, operator, organizationId,
+                SpeechPermission.MEMBERSHIP_MANAGE, now);
+        return stateSupplier.get().content().memberships().stream()
+                .filter(value -> value.organizationId().equals(organization.id()))
+                .sorted(java.util.Comparator.comparing(value -> value.playerId().toString()))
+                .toList();
+    }
+
     private void requirePermission(SpeechActorRef actor, boolean operator,
                                    OrganizationId organizationId,
                                    SpeechPermission permission, Instant now) {

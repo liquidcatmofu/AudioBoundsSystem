@@ -2,6 +2,7 @@ package io.github.liquidcatmofu.abs.client;
 
 import io.github.liquidcatmofu.abs.client.audio.SpeakerAudioManager;
 import io.github.liquidcatmofu.abs.client.gui.LibraryBrowserScreen;
+import io.github.liquidcatmofu.abs.client.gui.WorldObjectOperationScreen;
 import io.github.liquidcatmofu.abs.client.subtitle.SubtitleOverlayManager;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -42,6 +43,22 @@ public final class ClientPacketHandler {
                                                 List<LibraryEntryInfo> tts, List<LibraryEntryInfo> seqs) {
         if (Minecraft.getInstance().screen instanceof LibraryBrowserScreen browser) {
             browser.onContentsReceived(folderId, audio, tts, seqs);
+        }
+    }
+
+    public static void onWorldObjectAccess(WorldObjectAccessInfo access) {
+        if (Minecraft.getInstance().screen instanceof WorldObjectOperationScreen screen
+                && screen.worldObjectPos().equals(access.pos())) {
+            screen.onWorldObjectAccess(access);
+        }
+    }
+
+    public static void onWorldObjectOperationResult(
+            BlockPos pos, String operation, boolean success,
+            String message, String copyValue) {
+        if (Minecraft.getInstance().screen instanceof WorldObjectOperationScreen screen
+                && screen.worldObjectPos().equals(pos)) {
+            screen.onWorldObjectOperationResult(operation, success, message, copyValue);
         }
     }
 }

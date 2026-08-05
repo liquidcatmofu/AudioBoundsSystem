@@ -2,6 +2,7 @@ package io.github.liquidcatmofu.abs.client.gui;
 
 import dev.architectury.networking.NetworkManager;
 import io.github.liquidcatmofu.abs.blockentity.AudioControllerBlockEntity;
+import io.github.liquidcatmofu.abs.client.WorldObjectAccessInfo;
 import io.github.liquidcatmofu.abs.data.ControllerRetriggerMode;
 import io.github.liquidcatmofu.abs.data.RedstoneMode;
 import io.github.liquidcatmofu.abs.network.ABSNetwork;
@@ -26,7 +27,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 @Environment(EnvType.CLIENT)
-public final class AudioControllerConfigScreen extends Screen {
+public final class AudioControllerConfigScreen extends Screen implements WorldObjectOperationScreen {
     private static final int PANEL_WIDTH  = 340;
     private static final int MAX_QUEUE    = 8;
     private static final int VISIBLE_ROWS = 3;
@@ -54,6 +55,7 @@ public final class AudioControllerConfigScreen extends Screen {
     private EditBox controllerId;
     private EditBox targetPositions;
     private Component error;
+    private WorldObjectAccessInfo access;
 
     // rebuildWidgets 後もテキスト入力を保持するための draft フィールド
     private String controllerIdDraft    = null;
@@ -171,16 +173,27 @@ public final class AudioControllerConfigScreen extends Screen {
 
         // アクションボタン
         int actionY = top + Y_ACTION;
-        addRenderableWidget(Button.builder(Component.literal("Play Test"), btn -> testSelectedSignal())
-                .bounds(left, actionY, 80, 20).build());
-        addRenderableWidget(Button.builder(Component.translatable("button.abs.controller.stop"), btn -> stopPlayback())
-                .bounds(left + 86, actionY, 60, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Save"), btn -> save())
-                .bounds(left + 152, actionY, 80, 20).build());
+        Button playButton = Button.builder(Component.literal("Play"), btn -> testSelectedSignal())
+                .bounds(left, actionY, 54, 20).build();
+        playButton.active = access != null && access.canTrigger();
+        addRenderableWidget(playButton);
+        Button stopButton = Button.builder(Component.translatable("button.abs.controller.stop"), btn -> stopPlayback())
+                .bounds(left + 58, actionY, 50, 20).build();
+        stopButton.active = access != null && access.canTrigger();
+        addRenderableWidget(stopButton);
+        addRenderableWidget(Button.builder(Component.literal("Transfer"), btn ->
+                        Minecraft.getInstance().setScreen(new OwnershipTransferScreen(
+                                pos, this, ownerDisplay())))
+                .bounds(left + 112, actionY, 68, 20).build());
+        Button saveButton = Button.builder(Component.literal("Save"), btn -> save())
+                .bounds(left + 184, actionY, 64, 20).build();
+        saveButton.active = access != null && access.canConfigure();
+        addRenderableWidget(saveButton);
         addRenderableWidget(Button.builder(Component.literal("Cancel"), btn -> onClose())
-                .bounds(left + 238, actionY, 102, 20).build());
+                .bounds(left + 252, actionY, 88, 20).build());
 
         setInitialFocus(controllerId);
+        if (access == null) requestAccess();
     }
 
     @Override
@@ -205,7 +218,8 @@ public final class AudioControllerConfigScreen extends Screen {
         int left = (width - PANEL_WIDTH) / 2;
         int top  = 16;
 
-        g.drawCenteredString(font, title, width / 2, 6, 0xFFFFFF);
+        g.drawCenteredString(font, Component.literal(
+                title.getString() + " — Owner: " + ownerDisplay()), width / 2, 6, 0xFFFFFF);
 
         // シグナルラベル（シグナル選択ボタンと同行に中央描画）
         g.drawCenteredString(font, Component.literal("Signal " + selectedSignal + " Queue"),
@@ -239,6 +253,13 @@ public final class AudioControllerConfigScreen extends Screen {
 
         if (error != null) {
             g.drawCenteredString(font, error, width / 2, top + Y_ACTION + 24, 0xFF8080);
+        } else if (access == null) {
+            g.drawCenteredString(font, Component.literal("権限をサーバーへ確認しています…"),
+                    width / 2, top + Y_ACTION + 24, 0xFFFF80);
+        } else if (!access.canConfigure()) {
+            g.drawCenteredString(font, Component.literal(
+                            "設定権限がありません。変更内容は保存されません。"),
+                    width / 2, top + Y_ACTION + 24, 0xFF8080);
         }
     }
 
@@ -297,6 +318,10 @@ public final class AudioControllerConfigScreen extends Screen {
     }
 
     private void save() {
+        if (access == null || !access.canConfigure()) {
+            error = Component.literal("このControllerを設定する権限がありません。");
+            return;
+        }
         List<BlockPos> parsedOffsets = parseTargetOffsets(targetPositions.getValue());
         if (parsedOffsets == null) {
             error = Component.literal("Speaker positions must be world x,y,z; x,y,z");
@@ -331,7 +356,7 @@ public final class AudioControllerConfigScreen extends Screen {
         }
 
         NetworkManager.sendToServer(ABSNetwork.SAVE_AUDIO_CONTROLLER_CONFIG, buf);
-        onClose();
+        error = Component.literal("サーバーの保存結果を待っています…");
     }
 
     // ── ヘルパ ──────────────────────────────────────────────────
@@ -373,5 +398,38 @@ public final class AudioControllerConfigScreen extends Screen {
         if (mc.level == null) return null;
         BlockEntity be = mc.level.getBlockEntity(pos);
         return be instanceof AudioControllerBlockEntity c ? c : null;
+    }
+
+    private void requestAccess() {
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        buffer.writeBlockPos(pos);
+        NetworkManager.sendToServer(ABSNetwork.REQUEST_WORLD_OBJECT_ACCESS, buffer);
+    }
+
+    private String ownerDisplay() {
+        return access == null ? "確認中" : access.ownerDisplay();
+    }
+
+    @Override
+    public BlockPos worldObjectPos() {
+        return pos;
+    }
+
+    @Override
+    public void onWorldObjectAccess(WorldObjectAccessInfo replacement) {
+        access = replacement;
+        rebuildWidgets();
+    }
+
+    @Override
+    public void onWorldObjectOperationResult(
+            String operation, boolean success, String message, String copyValue) {
+        if ("ACCESS".equals(operation) && !success) {
+            error = Component.literal(message);
+            return;
+        }
+        if (!"SAVE".equals(operation)) return;
+        if (success) onClose();
+        else error = Component.literal(message);
     }
 }
