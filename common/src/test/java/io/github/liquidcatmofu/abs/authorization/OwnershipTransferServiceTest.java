@@ -137,6 +137,21 @@ class OwnershipTransferServiceTest {
     }
 
     @Test
+    void expiredPendingRequestDoesNotBlockAReplacementRequestOrAppearActive() throws IOException {
+        transfers.request(SpeechActorRef.player(sourcePlayerId), false, identity,
+                WorldObjectOwner.organization(ORGANIZATION_ID), NOW, Duration.ofMinutes(1));
+        Instant later = NOW.plusSeconds(60);
+
+        assertTrue(transfers.visibleActive(
+                SpeechActorRef.player(sourcePlayerId), false, later).isEmpty());
+        OwnershipTransferRequest replacement = transfers.request(
+                SpeechActorRef.player(sourcePlayerId), false, identity,
+                WorldObjectOwner.publicOwnership(), later, Duration.ofHours(1));
+
+        assertEquals(WorldObjectOwner.Kind.PUBLIC, replacement.target().kind());
+    }
+
+    @Test
     void operatorOverrideRequiresAuthorityAndNonblankReason() throws IOException {
         OwnershipTransferRequest request = transfers.request(
                 SpeechActorRef.player(sourcePlayerId), false, identity,
@@ -164,6 +179,22 @@ class OwnershipTransferServiceTest {
         assertThrows(IllegalStateException.class, () -> transfers.request(
                 SpeechActorRef.player(sourcePlayerId), false, identity,
                 WorldObjectOwner.publicOwnership(), NOW, Duration.ofHours(1)));
+    }
+
+    @Test
+    void activeRequestListIsVisibleOnlyToSourceTargetOrOperator() throws IOException {
+        OwnershipTransferRequest request = transfers.request(
+                SpeechActorRef.player(sourcePlayerId), false, identity,
+                WorldObjectOwner.organization(ORGANIZATION_ID), NOW, Duration.ofHours(1));
+
+        assertEquals(List.of(request), transfers.visibleActive(
+                SpeechActorRef.player(sourcePlayerId), false, NOW));
+        assertEquals(List.of(request), transfers.visibleActive(
+                SpeechActorRef.player(managerPlayerId), false, NOW));
+        assertTrue(transfers.visibleActive(
+                SpeechActorRef.player(UUID.randomUUID()), false, NOW).isEmpty());
+        assertEquals(List.of(request), transfers.visibleActive(
+                SpeechActorRef.player(UUID.randomUUID()), true, NOW));
     }
 
     private OwnershipTransferRequest transfer(UUID requestId) {

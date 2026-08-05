@@ -372,10 +372,22 @@ public final class ABSNetwork {
     public static void registerClientHandlers() {
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, WORLD_OBJECT_ACCESS_RESPONSE,
                 (buf, ctx) -> {
+                    BlockPos pos = buf.readBlockPos();
+                    String ownerDisplay = buf.readUtf(256);
+                    String objectId = buf.readUtf(64);
+                    long revision = buf.readLong();
+                    boolean canConfigure = buf.readBoolean();
+                    boolean canTrigger = buf.readBoolean();
+                    boolean canLink = buf.readBoolean();
+                    boolean canTransfer = buf.readBoolean();
+                    int requestCount = buf.readVarInt();
+                    List<String> activeRequestIds = new ArrayList<>(requestCount);
+                    for (int i = 0; i < requestCount; i++) {
+                        activeRequestIds.add(buf.readUtf(36));
+                    }
                     WorldObjectAccessInfo access = new WorldObjectAccessInfo(
-                            buf.readBlockPos(), buf.readUtf(256), buf.readUtf(64),
-                            buf.readLong(), buf.readBoolean(), buf.readBoolean(),
-                            buf.readBoolean(), buf.readBoolean());
+                            pos, ownerDisplay, objectId, revision, canConfigure,
+                            canTrigger, canLink, canTransfer, activeRequestIds);
                     ctx.queue(() -> ClientPacketHandler.onWorldObjectAccess(access));
                 });
 
@@ -494,6 +506,14 @@ public final class ABSNetwork {
         response.writeBoolean(can(player, identity, SpeechPermission.WORLD_OBJECT_TRIGGER));
         response.writeBoolean(can(player, identity, SpeechPermission.WORLD_OBJECT_LINK));
         response.writeBoolean(can(player, identity, SpeechPermission.WORLD_OBJECT_TRANSFER));
+        List<String> activeRequestIds = identity == null ? List.of()
+                : new OwnershipTransferService(SpeechAuthorizationServiceRegistry.delegating())
+                .visibleActive(SpeechActorRef.player(player.getUUID()),
+                        player.getServer().getPlayerList().isOp(player.getGameProfile()), Instant.now())
+                .stream().filter(value -> value.objectId().equals(identity.objectId()))
+                .map(value -> value.requestId().toString()).toList();
+        response.writeVarInt(activeRequestIds.size());
+        for (String requestId : activeRequestIds) response.writeUtf(requestId, 36);
         NetworkManager.sendToPlayer(player, WORLD_OBJECT_ACCESS_RESPONSE, response);
     }
 
@@ -521,6 +541,7 @@ public final class ABSNetwork {
                     sendOperationResult(player, pos, "TRANSFER", true,
                             "所有権移転を申請しました。requestIdを相手へ渡してください。",
                             request.requestId().toString());
+                    sendWorldObjectAccess(player, pos);
                 }
                 case "ACCEPT" -> {
                     UUID requestId = UUID.fromString(value1.strip());
@@ -537,11 +558,13 @@ public final class ABSNetwork {
                             Instant.now(), value2);
                     sendOperationResult(player, pos, "TRANSFER", true,
                             "所有権移転を拒否しました。", "");
+                    sendWorldObjectAccess(player, pos);
                 }
                 case "CANCEL" -> {
                     service.cancel(UUID.fromString(value1.strip()), actor, operator, Instant.now());
                     sendOperationResult(player, pos, "TRANSFER", true,
                             "所有権移転を取り消しました。", "");
+                    sendWorldObjectAccess(player, pos);
                 }
                 default -> throw new IllegalArgumentException("未対応の移転操作です");
             }

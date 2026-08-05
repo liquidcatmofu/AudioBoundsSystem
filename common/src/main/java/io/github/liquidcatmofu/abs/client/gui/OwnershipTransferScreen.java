@@ -16,6 +16,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 
+import java.util.List;
+
 @Environment(EnvType.CLIENT)
 public final class OwnershipTransferScreen extends Screen implements WorldObjectOperationScreen {
     private enum TargetKind { PERSONAL, ORGANIZATION, PUBLIC }
@@ -23,6 +25,7 @@ public final class OwnershipTransferScreen extends Screen implements WorldObject
     private final BlockPos pos;
     private final Screen parent;
     private final String ownerDisplay;
+    private final List<String> activeRequestIds;
     private TargetKind targetKind = TargetKind.PERSONAL;
     private EditBox target;
     private EditBox requestId;
@@ -31,11 +34,13 @@ public final class OwnershipTransferScreen extends Screen implements WorldObject
     private String copyValue = "";
     private boolean lastSuccess;
 
-    public OwnershipTransferScreen(BlockPos pos, Screen parent, String ownerDisplay) {
+    public OwnershipTransferScreen(
+            BlockPos pos, Screen parent, String ownerDisplay, List<String> activeRequestIds) {
         super(Component.literal("ABS Ownership Transfer"));
         this.pos = pos;
         this.parent = parent;
         this.ownerDisplay = ownerDisplay;
+        this.activeRequestIds = List.copyOf(activeRequestIds);
     }
 
     @Override
@@ -57,6 +62,10 @@ public final class OwnershipTransferScreen extends Screen implements WorldObject
         requestId = new EditBox(font, left, top + 106, 210, 20, Component.literal("Request ID"));
         requestId.setMaxLength(36);
         requestId.setHint(Component.literal("requestId UUID"));
+        if (!activeRequestIds.isEmpty()) {
+            requestId.setValue(activeRequestIds.get(0));
+            status = Component.literal("この機器には未完了の移転リクエストがあります。承認・拒否・取消を選べます。");
+        }
         addRenderableWidget(requestId);
         addRenderableWidget(Button.builder(Component.literal("Copy"), button -> {
                     if (!copyValue.isBlank()) Minecraft.getInstance().keyboardHandler.setClipboard(copyValue);

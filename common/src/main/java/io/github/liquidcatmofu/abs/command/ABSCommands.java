@@ -24,13 +24,14 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.EntityArgument;
-import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 
 import java.time.Instant;
 import java.util.Locale;
@@ -81,8 +82,10 @@ public final class ABSCommands {
                         .then(Commands.literal("remove")
                                 .then(Commands.argument("id", StringArgumentType.word())
                                         .then(Commands.argument("player", EntityArgument.player())
+                                                .executes(ctx -> executeMembershipRemove(ctx, ""))
                                                 .then(Commands.argument("reason", StringArgumentType.greedyString())
-                                                        .executes(ABSCommands::executeMembershipRemove)))))
+                                                        .executes(ctx -> executeMembershipRemove(
+                                                                ctx, StringArgumentType.getString(ctx, "reason")))))))
                 .then(Commands.literal("role")
                         .then(Commands.literal("list")
                                 .executes(ABSCommands::executeRoleList))
@@ -107,32 +110,39 @@ public final class ABSCommands {
                         .then(Commands.literal("public")
                                 .executes(ABSCommands::executePlacePublic)))
                 .then(Commands.literal("transfer")
+                        .then(Commands.literal("help")
+                                .executes(ABSCommands::executeTransferHelp))
+                        .then(Commands.literal("list")
+                                .executes(ABSCommands::executeTransferList))
                         .then(Commands.literal("request")
-                                .then(Commands.argument("pos", BlockPosArgument.blockPos())
-                                        .then(Commands.literal("personal")
-                                                .then(Commands.argument("player", EntityArgument.player())
-                                                        .executes(ABSCommands::executeTransferRequestPersonal)))
-                                        .then(Commands.literal("organization")
-                                                .then(Commands.argument("id", StringArgumentType.word())
-                                                        .executes(ABSCommands::executeTransferRequestOrganization)))
-                                        .then(Commands.literal("public")
-                                                .executes(ABSCommands::executeTransferRequestPublic))))
+                                .then(Commands.literal("personal")
+                                        .then(Commands.argument("player", EntityArgument.player())
+                                                .executes(ABSCommands::executeTransferRequestPersonal)))
+                                .then(Commands.literal("organization")
+                                        .then(Commands.argument("id", StringArgumentType.word())
+                                                .executes(ABSCommands::executeTransferRequestOrganization)))
+                                .then(Commands.literal("public")
+                                        .executes(ABSCommands::executeTransferRequestPublic)))
                         .then(Commands.literal("accept")
-                                .then(Commands.argument("pos", BlockPosArgument.blockPos())
-                                        .then(Commands.argument("requestId", StringArgumentType.word())
-                                                .executes(ABSCommands::executeTransferAccept))))
+                                .then(Commands.argument("requestId", StringArgumentType.word())
+                                        .suggests(ABSCommands::suggestTransferRequestIds)
+                                        .executes(ABSCommands::executeTransferAccept)))
                         .then(Commands.literal("reject")
                                 .then(Commands.argument("requestId", StringArgumentType.word())
+                                        .suggests(ABSCommands::suggestTransferRequestIds)
+                                        .executes(ctx -> executeTransferReject(ctx, ""))
                                         .then(Commands.argument("reason", StringArgumentType.greedyString())
-                                                .executes(ABSCommands::executeTransferReject))))
+                                                .executes(ctx -> executeTransferReject(
+                                                        ctx, StringArgumentType.getString(ctx, "reason"))))))
                         .then(Commands.literal("cancel")
                                 .then(Commands.argument("requestId", StringArgumentType.word())
+                                        .suggests(ABSCommands::suggestTransferRequestIds)
                                         .executes(ABSCommands::executeTransferCancel)))
                         .then(Commands.literal("override")
-                                .then(Commands.argument("pos", BlockPosArgument.blockPos())
-                                        .then(Commands.argument("requestId", StringArgumentType.word())
-                                                .then(Commands.argument("reason", StringArgumentType.greedyString())
-                                                        .executes(ABSCommands::executeTransferOverride))))));
+                                .then(Commands.argument("requestId", StringArgumentType.word())
+                                        .suggests(ABSCommands::suggestTransferRequestIds)
+                                        .then(Commands.argument("reason", StringArgumentType.greedyString())
+                                                .executes(ABSCommands::executeTransferOverride)))));
     }
 
     private static int executeUi(CommandContext<CommandSourceStack> ctx) {
@@ -152,18 +162,20 @@ public final class ABSCommands {
 
     private static int executeOrganizationCreate(CommandContext<CommandSourceStack> ctx) {
         return execute(ctx, () -> {
+            CommandSourceStack source = ctx.getSource();
             OrganizationId id = organizationId(ctx);
             String name = StringArgumentType.getString(ctx, "displayName");
-            management().create(actor(ctx.getSource()), true, id, name);
+            management().create(actor(source), isOperator(source), id, name);
             return "[ABS] 組織 " + id + "（" + name + "）を作成しました。";
         });
     }
 
     private static int executeOrganizationArchive(CommandContext<CommandSourceStack> ctx) {
         return execute(ctx, () -> {
+            CommandSourceStack source = ctx.getSource();
             OrganizationId id = organizationId(ctx);
             String reason = StringArgumentType.getString(ctx, "reason");
-            management().archive(actor(ctx.getSource()), true, id, reason);
+            management().archive(actor(source), isOperator(source), id, reason);
             return "[ABS] 組織 " + id + " をアーカイブしました。";
         });
     }
@@ -228,12 +240,12 @@ public final class ABSCommands {
         }
     }
 
-    private static int executeMembershipRemove(CommandContext<CommandSourceStack> ctx) {
+    private static int executeMembershipRemove(
+            CommandContext<CommandSourceStack> ctx, String reason) {
         return execute(ctx, () -> {
             CommandSourceStack source = ctx.getSource();
             OrganizationId id = organizationId(ctx);
             ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
-            String reason = StringArgumentType.getString(ctx, "reason");
             management().removeMembership(actor(source), isOperator(source), id,
                     target.getUUID(), Instant.now(), reason);
             return "[ABS] " + target.getGameProfile().getName() + " を " + id
@@ -295,9 +307,9 @@ public final class ABSCommands {
     private static int executeTransferRequest(CommandContext<CommandSourceStack> ctx,
                                               WorldObjectOwner target) throws Exception {
         CommandSourceStack source = ctx.getSource();
-        OwnedWorldObject object = ownedObject(ctx);
+        OwnedTarget selected = lookedAtOwnedObject(ctx);
         OwnershipTransferRequest request = transfers().request(
-                actor(source), isOperator(source), requireIdentity(object), target,
+                actor(source), isOperator(source), requireIdentity(selected.object()), target,
                 Instant.now(), OwnershipTransferService.DEFAULT_EXPIRY);
         String requestId = request.requestId().toString();
         Component copyableId = Component.literal(requestId).setStyle(Style.EMPTY
@@ -314,7 +326,8 @@ public final class ABSCommands {
     private static int executeTransferAccept(CommandContext<CommandSourceStack> ctx) {
         return execute(ctx, () -> {
             CommandSourceStack source = ctx.getSource();
-            OwnedWorldObject object = ownedObject(ctx);
+            OwnedTarget selected = lookedAtOwnedObject(ctx);
+            OwnedWorldObject object = selected.object();
             UUID requestId = requestId(ctx);
             OwnershipTransferService transfers = transfers();
             transfers.accept(requestId, actor(source), isOperator(source), Instant.now());
@@ -325,12 +338,12 @@ public final class ABSCommands {
         });
     }
 
-    private static int executeTransferReject(CommandContext<CommandSourceStack> ctx) {
+    private static int executeTransferReject(
+            CommandContext<CommandSourceStack> ctx, String reason) {
         return execute(ctx, () -> {
             CommandSourceStack source = ctx.getSource();
             UUID requestId = requestId(ctx);
-            transfers().reject(requestId, actor(source), isOperator(source), Instant.now(),
-                    StringArgumentType.getString(ctx, "reason"));
+            transfers().reject(requestId, actor(source), isOperator(source), Instant.now(), reason);
             return "[ABS] 所有権移転を拒否しました。requestId=" + requestId;
         });
     }
@@ -347,7 +360,7 @@ public final class ABSCommands {
     private static int executeTransferOverride(CommandContext<CommandSourceStack> ctx) {
         return execute(ctx, () -> {
             CommandSourceStack source = ctx.getSource();
-            OwnedWorldObject object = ownedObject(ctx);
+            OwnedWorldObject object = lookedAtOwnedObject(ctx).object();
             UUID requestId = requestId(ctx);
             WorldObjectIdentity committed = transfers().completeWithOperatorOverride(
                     requestId, actor(source), isOperator(source), requireIdentity(object),
@@ -355,6 +368,69 @@ public final class ABSCommands {
             object.reconcileCommittedOwnership(committed);
             return "[ABS] OP overrideで所有権移転を完了しました。requestId=" + requestId;
         });
+    }
+
+    private static int executeTransferList(CommandContext<CommandSourceStack> ctx) {
+        try {
+            CommandSourceStack source = ctx.getSource();
+            var active = transfers().visibleActive(
+                    actor(source), isOperator(source), Instant.now());
+            source.sendSuccess(() -> Component.literal(
+                    "[ABS] 関係する所有権移転リクエスト: " + active.size() + "件"), false);
+            for (OwnershipTransferRequest request : active) {
+                String requestId = request.requestId().toString();
+                Component id = Component.literal(requestId).setStyle(Style.EMPTY
+                        .withUnderlined(true).withColor(0x55FFFF)
+                        .withClickEvent(new ClickEvent(
+                                ClickEvent.Action.COPY_TO_CLIPBOARD, requestId)));
+                Component accept = Component.literal(" [Accept]").setStyle(Style.EMPTY
+                        .withColor(0x55FF55).withClickEvent(new ClickEvent(
+                                ClickEvent.Action.SUGGEST_COMMAND,
+                                "/abs ownership transfer accept " + requestId)));
+                Component line = Component.literal(" - ")
+                        .append(id)
+                        .append(Component.literal(" " + request.status() + " "
+                                + ownerDescriptor(request.source()) + " -> "
+                                + ownerDescriptor(request.target()) + " object="
+                                + request.objectId()))
+                        .append(accept);
+                source.sendSuccess(() -> line, false);
+            }
+            if (!active.isEmpty()) {
+                source.sendSuccess(() -> Component.literal(
+                        "[ABS] Acceptは対象のSpeaker/Controllerを見ながら実行します。"), false);
+            }
+            return Command.SINGLE_SUCCESS;
+        } catch (Exception exception) {
+            return fail(ctx, exception);
+        }
+    }
+
+    private static int executeTransferHelp(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        source.sendSuccess(() -> Component.literal(
+                "[ABS] request: 見ている機器から、相手の承認を待つ移転を申請します。"), false);
+        source.sendSuccess(() -> Component.literal(
+                "[ABS] list: 自分が申請・承認・取消できる未完了リクエストを表示します。"), false);
+        source.sendSuccess(() -> Component.literal(
+                "[ABS] accept: 対象機器を見ながら、移転先として承認して完了します。"), false);
+        source.sendSuccess(() -> Component.literal(
+                "[ABS] override: OPが障害復旧時に相手の承認を省略して完了します。理由は監査へ必ず記録されます。"), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions>
+    suggestTransferRequestIds(
+            CommandContext<CommandSourceStack> ctx,
+            com.mojang.brigadier.suggestion.SuggestionsBuilder builder) {
+        try {
+            CommandSourceStack source = ctx.getSource();
+            return SharedSuggestionProvider.suggest(
+                    transfers().visibleActive(actor(source), isOperator(source), Instant.now())
+                            .stream().map(value -> value.requestId().toString()), builder);
+        } catch (RuntimeException exception) {
+            return builder.buildFuture();
+        }
     }
 
     private static OrganizationManagementService management() {
@@ -365,15 +441,33 @@ public final class ABSCommands {
         return new OwnershipTransferService(SpeechAuthorizationServiceRegistry.delegating());
     }
 
-    private static OwnedWorldObject ownedObject(CommandContext<CommandSourceStack> ctx)
+    private static OwnedTarget lookedAtOwnedObject(CommandContext<CommandSourceStack> ctx)
             throws com.mojang.brigadier.exceptions.CommandSyntaxException {
-        BlockPos pos = BlockPosArgument.getLoadedBlockPos(ctx, "pos");
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        HitResult hit = player.pick(8.0D, 1.0F, false);
+        if (!(hit instanceof BlockHitResult blockHit)
+                || hit.getType() != HitResult.Type.BLOCK) {
+            throw new IllegalArgumentException(
+                    "8ブロック以内のSpeakerまたはControllerを見ながら実行してください");
+        }
+        BlockPos pos = blockHit.getBlockPos();
         var blockEntity = ctx.getSource().getLevel().getBlockEntity(pos);
         if (!(blockEntity instanceof OwnedWorldObject owned)) {
-            throw new IllegalArgumentException("指定位置に所有権対応のABS機器がありません");
+            throw new IllegalArgumentException(
+                    "見ているブロックは所有権対応のABS機器ではありません");
         }
-        return owned;
+        return new OwnedTarget(pos, owned);
     }
+
+    private static String ownerDescriptor(WorldObjectOwner owner) {
+        return switch (owner.kind()) {
+            case PERSONAL -> "Personal/" + owner.playerId().orElseThrow();
+            case ORGANIZATION -> "Organization/" + owner.organizationId().orElseThrow();
+            case PUBLIC -> "Public";
+        };
+    }
+
+    private record OwnedTarget(BlockPos pos, OwnedWorldObject object) {}
 
     private static WorldObjectIdentity requireIdentity(OwnedWorldObject object) {
         WorldObjectIdentity identity = object.getWorldObjectIdentity();

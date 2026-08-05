@@ -57,7 +57,8 @@ public final class OwnershipTransferService {
         ManagementStateSnapshot current = stateSupplier.get();
         boolean alreadyPending = current.content().ownershipTransfers().stream()
                 .anyMatch(value -> value.objectId().equals(identity.objectId())
-                        && (value.status() == OwnershipTransferStatus.PENDING
+                        && ((value.status() == OwnershipTransferStatus.PENDING
+                        && now.isBefore(value.expiresAt()))
                         || value.status() == OwnershipTransferStatus.ACCEPTED));
         if (alreadyPending) throw new IllegalStateException("world object already has an active transfer");
 
@@ -191,6 +192,33 @@ public final class OwnershipTransferService {
                 .filter(value -> value.objectId().equals(objectId))
                 .filter(value -> value.status() == OwnershipTransferStatus.COMPLETED)
                 .toList();
+    }
+
+    public List<OwnershipTransferRequest> visibleActive(
+            SpeechActorRef actor, boolean operator, Instant now) {
+        requireTime(now);
+        return stateSupplier.get().content().ownershipTransfers().stream()
+                .filter(value -> (value.status() == OwnershipTransferStatus.PENDING
+                        && now.isBefore(value.expiresAt()))
+                        || value.status() == OwnershipTransferStatus.ACCEPTED)
+                .filter(value -> operator || canTransfer(actor, value.source(), value, now)
+                        || canTransfer(actor, value.target(), value, now))
+                .sorted(java.util.Comparator.comparing(OwnershipTransferRequest::createdAt)
+                        .thenComparing(value -> value.requestId().toString()))
+                .toList();
+    }
+
+    private boolean canTransfer(
+            SpeechActorRef actor, WorldObjectOwner owner,
+            OwnershipTransferRequest request, Instant now) {
+        WorldObjectIdentity identity = new WorldObjectIdentity(
+                request.objectId(), owner, request.expectedOwnershipRevision());
+        try {
+            return WorldObjectAccessPolicy.check(authorization, actor, false, identity,
+                    SpeechPermission.WORLD_OBJECT_TRANSFER, now).allowed();
+        } catch (RuntimeException exception) {
+            return false;
+        }
     }
 
     private void requirePermission(SpeechActorRef actor, boolean operator,
