@@ -434,16 +434,20 @@ The source actor needs transfer permission. A Personal target must be accepted b
 Until the authenticated management WebUI is added, the executable transfer surface is:
 
 ```text
-/abs ownership transfer request <x> <y> <z> personal <player>
-/abs ownership transfer request <x> <y> <z> organization <organization-id>
-/abs ownership transfer request <x> <y> <z> public
-/abs ownership transfer accept <x> <y> <z> <request-id>
-/abs ownership transfer reject <request-id> <reason>
+/abs ownership transfer help
+/abs ownership transfer list
+/abs ownership transfer request personal <player>
+/abs ownership transfer request organization <organization-id>
+/abs ownership transfer request public
+/abs ownership transfer accept <request-id>
+/abs ownership transfer reject <request-id> [reason]
 /abs ownership transfer cancel <request-id>
-/abs ownership transfer override <x> <y> <z> <request-id> <reason>
+/abs ownership transfer override <request-id> <reason>
 ```
 
-The request ID is the UUID returned by the request command and is clickable in chat to copy it to the clipboard. Accept and OP override require the loaded block position so the service verifies the immutable object ID and expected ownership revision before applying NBT. OP override is permission-level 2 and always requires an audit reason.
+Request, accept and OP override use the Speaker or Controller the player is looking at within eight blocks, so coordinates are not command arguments. The request ID is clickable in chat, available through `transfer list`, and Tab-completed only from active requests visible to that actor. The Transfer screen automatically fills the active request for its own object. Accept and OP override still verify the immutable object ID and expected ownership revision before applying NBT.
+
+The request record is required for ordinary transfer because the source and target are separate authorization decisions and both decisions must be durable and auditable. It does not need to be managed as a raw UUID in normal GUI use. `override` is an OP-only recovery action for an existing request when target acceptance cannot be obtained; it skips target acceptance, not source/revision validation, and always records a nonblank reason. It is not a normal unilateral transfer shortcut.
 
 Organization bootstrap and membership commands are:
 
@@ -452,12 +456,12 @@ Organization bootstrap and membership commands are:
 /abs organization archive <organization-id> <reason>
 /abs organization member list <organization-id>
 /abs organization member set <organization-id> <player> <role>
-/abs organization member remove <organization-id> <player> <reason>
+/abs organization member remove <organization-id> <player> [reason]
 /abs organization role list
 /abs organization role describe <role>
 ```
 
-Creation and archive require OP. Membership listing and changes permit OP or an Organization Manager after the organization has been bootstrapped. ROLE arguments provide command completion; `role describe` reports both a human-readable summary and the exact expanded permissions. Setting a membership currently replaces its complete role set with the one supplied role. Authorization failures are reported in chat and the action bar rather than being hidden as unavailable command branches.
+Creation and archive require actual command-source OP authority. Membership listing and changes permit OP or an Organization Manager after the organization has been bootstrapped. ROLE arguments provide command completion; `role describe` reports both a human-readable summary and the exact expanded permissions. Setting a membership currently replaces its complete role set with the one supplied role. Rejection and membership-removal reasons are optional context; organization archive and OP transfer override reasons remain mandatory audit evidence. Authorization failures are reported in chat and the action bar rather than being hidden as unavailable command branches.
 
 Speaker and Audio Controller configuration screens display the server-resolved current owner and permission state. Save remains on screen until the server acknowledges success, while a rejected save shows its reason without discarding the draft. The Transfer screen supports request, request-ID clipboard copy, target acceptance/rejection and source cancellation. These are convenience surfaces only: every action rechecks the loaded object identity, distance, ownership revision and current server authorization.
 

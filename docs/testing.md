@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## Dynamic Speech Milestone 2.5 Organization authority correction — 2026-08-05
+
+This checkpoint corrects a command-layer OP bypass found by manual multiplayer testing and simplifies ownership transfer discovery and targeting.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — Organization authority correction and transfer discovery |
+| Commit | `c4ca1e0` |
+| Date | 2026-08-05 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17 selected explicitly through `JAVA_HOME` |
+| Commands | repeated `rtk test .\\gradlew.bat :common:test`; `rtk test .\\gradlew.bat test build --no-daemon`; `rtk test .\\gradlew.bat :forge:runGameTestServer --no-daemon`; XML result aggregation; `rtk git diff --check` |
+| Passed | 230 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed. New tests verify source/target/OP visibility of active requests, isolation from unrelated actors, and that an expired pending request neither appears active nor blocks a replacement. Existing service tests verify non-OP organization create/archive denial. |
+| Failed | 0 final automated checks |
+| Skipped | Manual retest with a dedicated non-OP client, command Tab-completion, look-target selection and Transfer-screen automatic pending-request selection |
+| Manual checks | User demonstrated that non-OP create/archive was incorrectly allowed before this correction. Code inspection located the bypass at the command adapter passing literal `true` instead of the source OP state; both paths now pass `isOperator(source)` to the already-tested fail-closed service. |
+| Known limitations | Command-adapter permission wiring does not yet have a Brigadier integration harness; service authority is unit tested and this exact wiring requires the listed manual retest. Only one active transfer per object is allowed, so the block GUI auto-selects at most one request. |
+| Evidence / CI URL | User-provided multiplayer result and local command/GameTest output in this Codex task; commit is local and no CI URL is available until pushed |
+
 ## Dynamic Speech Milestone 2.5 Ownership management UX checkpoint — 2026-08-05
 
 This checkpoint removes client-side ownership guessing and makes organization and world-object authorization visible and actionable in commands and block configuration screens.

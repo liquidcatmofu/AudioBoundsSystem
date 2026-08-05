@@ -158,6 +158,10 @@ Speaker and Controller configuration screens now request a server-computed owner
 
 Organization commands now include Manager-authorized `member list`, ROLE completion, ROLE summaries and exact expanded permissions. Permission failures are no longer hidden by Brigadier OP predicates: attempted create/archive/override operations reach the service and return a chat plus action-bar denial to a non-OP caller.
 
+Manual multiplayer testing then exposed that the create/archive command adapter passed literal operator authority even after removing those Brigadier predicates. This was a command-layer bypass, not intended policy: both operations are OP-only and now pass the real command-source OP state to the fail-closed service. Organization archive is not deletion; IDs, records and audit history are retained and never reusable.
+
+Transfer commands no longer require coordinates. Request, accept and OP override act on the Speaker or Controller the player is looking at within eight blocks. `transfer list` returns only active requests for which the actor is source, target or OP; request IDs support Tab completion and the list offers an Accept command suggestion. The block Transfer screen receives the visible active request for that object and pre-fills it. Expired pending requests are omitted and do not prevent a replacement request.
+
 Remaining gaps are explicit scope/reviewer provenance in Catalog and pronunciation entries, Public grant operations, authenticated organization administration WebUI and static Audio Library ownership enforcement. Milestone 2.5 is therefore not yet a complete multiplayer authorization feature.
 
 ## Build and modules
