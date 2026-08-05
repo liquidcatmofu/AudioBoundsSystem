@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## GuideME client command correction — 2026-08-05
+
+Manual client acceptance found an upstream documentation/runtime command-order mismatch. This checkpoint follows the GuideME 20.1.5 command tree and adds an isolated no-GuideME Forge run.
+
+| Field | Result |
+|---|---|
+| Milestone | Cross-cutting in-game documentation client correction |
+| Commit | `90048ed` |
+| Date | 2026-08-05 (Asia/Tokyo) |
+| Environment | User Forge client plus local Windows 11 amd64 verification; Minecraft 1.20.1; Forge 47.4.10; GuideME 20.1.5; Gradle 8.8; Eclipse Temurin 17.0.20 |
+| Commands | `rtk gh api` inspection of GuideME tag `v20.1.5`; `rtk ./gradlew :common:test build -Pguideme_dev_runtime=false --no-daemon`; `rtk ./gradlew :forge:runGameTestServer -Pguideme_dev_runtime=false --no-daemon`; `rtk ./gradlew :forge:tasks --all -Pguideme_dev_runtime=false --no-daemon`; `rtk javap`; `rtk lychee --offline docs/in-game-guide.md`; `rtk git diff --check` |
+| Passed | The guide is registered; Japanese renders correctly; holding `G` opens the guide; ownership and transfer links work; `/abs help` works. GuideME-disabled full build and all six Forge GameTests passed. Gradle exposes `runClientNoGuideMe`, and the compiled click target is `/guidemec abs:guide open`. |
+| Failed | The original manual `/abs guide` click failed because ABS used the documented `/guidemec open abs:guide` order, while GuideME 20.1.5 registers `guidemec <guide> open`. The target is corrected in `90048ed`. |
+| Skipped | User retest of the corrected `/abs guide` click and interactive `runClientNoGuideMe` fallback remains pending. |
+| Manual checks | User supplied the client log showing the original incomplete-command marker and confirmed that permission level did not affect it. The same run confirmed `G`, Japanese rendering, ownership/transfer navigation and `/abs help`. |
+| Known limitations | GuideME has no generic installed-guide listing screen; AE2 provides its own entry point. A reused GameTest world warned about removal of `guideme:guide` when the optional mod was disabled, so the new no-GuideME client task uses the separate `forge/run-client-no-guideme` directory. |
+| Evidence / CI URL | User-provided client log and local build/GameTest output in this Codex task; no CI URL is available until pushed |
+
 ## In-game GuideME manual checkpoint — 2026-08-05
 
 This checkpoint adds an optional Forge GuideME manual, loader-independent help fallback and the accepted `DISABLED` authorization-mode contract.
