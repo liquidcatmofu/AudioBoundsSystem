@@ -170,6 +170,8 @@ Manual client verification found that GuideME 20.1.5's published command example
 
 The same client acceptance showed an empty left navigation column. The start page lacked `navigation` frontmatter, so GuideME omitted it as a root node and rejected every `parent: index.md` child as orphaned. The start page now registers the `Audio Bounds System` root with the Speaker icon, and a resource regression test requires that root plus all eight child relationships.
 
+Initial Fabric acceptance found two loader-specific UX issues. Architectury's placement event also runs during Fabric client prediction; the shared ownership guard treated the client `LocalPlayer` as an invalid non-server placer, cancelling only the predicted interaction before the server block appeared. The guard now runs only for a `ServerLevel`, preserving normal hand animation while retaining authoritative server validation. Fabric `/abs help` and `/abs guide` now state that GuideME has no Minecraft 1.20.1 Fabric build, link to GitHub, and identify Forge plus GuideME as the in-game-manual option.
+
 Remaining gaps are explicit scope/reviewer provenance in Catalog and pronunciation entries, Public grant operations, authenticated organization administration WebUI and static Audio Library ownership enforcement. Milestone 2.5 is therefore not yet a complete multiplayer authorization feature.
 
 ## Build and modules

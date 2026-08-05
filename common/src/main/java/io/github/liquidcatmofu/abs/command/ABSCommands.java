@@ -77,9 +77,14 @@ public final class ABSCommands {
                 "[ABS] 移転: /abs ownership transfer help"), false);
         if (Platform.isModLoaded("guideme")) {
             sendGuideLink(source);
+        } else if (Platform.isFabric()) {
+            source.sendSuccess(() -> Component.literal(
+                            "[ABS] GuideMEにはMinecraft 1.20.1 Fabric版がありません。詳細はForge版でGuideMEを導入するか、")
+                    .append(githubDocumentationLink())
+                    .append(Component.literal(" を参照してください。")), false);
         } else {
             source.sendSuccess(() -> Component.literal(
-                    "[ABS] 詳細なゲーム内説明書は任意Mod GuideMEの導入時に利用できます。"), false);
+                    "[ABS] 詳細なゲーム内説明書はForge版でGuideMEを導入すると利用できます。"), false);
         }
         return Command.SINGLE_SUCCESS;
     }
@@ -87,8 +92,15 @@ public final class ABSCommands {
     private static int executeGuide(CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
         if (!Platform.isModLoaded("guideme")) {
-            source.sendFailure(Component.literal(
-                    "[ABS] GuideMEが導入されていません。簡易説明は /abs help を使用してください。"));
+            if (Platform.isFabric()) {
+                source.sendFailure(Component.literal(
+                                "[ABS] GuideMEにはMinecraft 1.20.1 Fabric版がないため、この環境では説明書を開けません。/abs help または ")
+                        .append(githubDocumentationLink())
+                        .append(Component.literal(" を使用してください。Forge版ではGuideMEを導入すると利用できます。")));
+            } else {
+                source.sendFailure(Component.literal(
+                        "[ABS] GuideMEが導入されていません。Minecraft 1.20.1 Forge版GuideMEをクライアントとサーバーへ導入するか、/abs help を使用してください。"));
+            }
             return 0;
         }
         sendGuideLink(source);
@@ -101,6 +113,13 @@ public final class ABSCommands {
                 .withClickEvent(new ClickEvent(
                         ClickEvent.Action.RUN_COMMAND, "/guidemec abs:guide open")));
         source.sendSuccess(() -> Component.literal("[ABS] ").append(open), false);
+    }
+
+    private static Component githubDocumentationLink() {
+        return Component.literal("[GitHub]").setStyle(Style.EMPTY
+                .withColor(0x55FFFF).withUnderlined(true)
+                .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL,
+                        "https://github.com/liquidcatmofu/AudioBoundsSystem")));
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>

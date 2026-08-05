@@ -28,7 +28,11 @@ public class ABSServerLifecycle {
         BlockEvent.PLACE.register((level, pos, state, placer) -> {
             boolean isOwnedAbsObject = state.is(ABSBlocks.SPEAKER.get())
                     || state.is(ABSBlocks.AUDIO_CONTROLLER.get());
-            if (isOwnedAbsObject) {
+            // Fabric invokes the Architectury placement callback during client prediction as
+            // well as on the authoritative server. Rejecting LocalPlayer here cancels only the
+            // predicted interaction, so the server-placed block later appears without a hand
+            // swing. Ownership authority belongs exclusively to the server-side callback.
+            if (isOwnedAbsObject && level instanceof net.minecraft.server.level.ServerLevel) {
                 if (!(placer instanceof net.minecraft.server.level.ServerPlayer player)) {
                     return EventResult.interruptFalse();
                 }

@@ -9,7 +9,8 @@ For Minecraft 1.20.1 the selected baseline is GuideME 20.1.5 on Forge. The upstr
 - Forge development runs include GuideME 20.1.5 as `modRuntimeOnly` so the guide can be tested;
 - Forge metadata declares GuideME as an optional dependency ordered after ABS;
 - Fabric carries the inert guide resources but has no GuideME dependency;
-- `/abs help` is the supported fallback on every loader;
+- `/abs help` is the supported fallback on every loader. On Fabric it explicitly explains that GuideME has no Minecraft 1.20.1 Fabric build and links to the GitHub documentation;
+- `/abs guide` remains registered on Fabric as an explanatory command rather than disappearing silently. It points to `/abs help`, GitHub and the Forge plus GuideME option;
 - `/abs guide` never grants permissions or changes server state.
 
 ## Resources and access
