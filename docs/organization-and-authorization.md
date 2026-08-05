@@ -365,24 +365,26 @@ Each BlockEntity also stores an immutable `WorldObjectId` and monotonically incr
 
 ### Placement selection
 
-The Block Item exposes an ownership selector before placement. It lists:
+An ABS management item exposes an ownership selector before placement. It lists:
 
 - Personal;
 - organizations in which the player has `WORLD_OBJECT_PLACE`;
 - Public only when the player has a Public placement grant;
 - all choices for OP.
 
-The selected placement context is stored server-side for the player and mirrored in the item tooltip for clarity. Any item NBT or client packet is only a requested scope. The server revalidates membership and permission at placement time. With no selection, Personal is the safe default. An invalid or expired organization selection rejects placement and preserves the item rather than silently assigning another owner.
+The selected placement context is stored server-side for the player and mirrored in the management item UI or tooltip for clarity. Any item NBT or client packet is only a requested scope. The server revalidates membership and permission at placement time. With no selection, Personal is the safe default. An invalid or expired organization selection rejects placement and preserves the block item rather than silently assigning another owner.
 
-The selection remains active for repeated construction until changed, making bulk installation practical. Sneak-use of the unplaced item or an ABS placement screen changes the active selection.
+The command selection is time-bounded. The default is 30 minutes, an explicit duration uses the server's wall clock rather than game ticks, and the confirmation reports the exact expiration time with an offset. The future management-item selection remains active until changed or logout. Ordinary use opens the management screen; a modified use may provide a safe ownership-selection shortcut. The same screen may later expose organization membership and role inspection, but authorization remains server-side and the item itself never carries authority.
 
-The current implementation exposes this server-side selection as a five-minute command context while the item selector and WebUI are pending:
+The current implementation exposes this server-side selection as a 30-minute command context while the management item and WebUI are pending:
 
 ```text
 /abs ownership place personal
 /abs ownership place organization <organization-id>
 /abs ownership place public
 ```
+
+Each command accepts an optional final duration in minutes from 1 through 1440. Successful selection reports the exact wall-clock expiration, and successful ABS block placement reports the owner in the action bar.
 
 Personal and Organization selection is available to an authorized player; Public selection is temporarily OP-only. The explicit selection remains active for repeated placement until changed or expired. If organization status, membership, role or OP status no longer permits it, the placement event is cancelled and the player must select again.
 

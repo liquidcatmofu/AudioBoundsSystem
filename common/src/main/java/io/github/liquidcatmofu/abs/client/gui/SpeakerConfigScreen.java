@@ -147,8 +147,8 @@ public final class SpeakerConfigScreen extends Screen implements WorldObjectOper
         addPositionedWidget(saveButton, ROW_HEIGHT * 13 + 4);
         Button transferButton = Button.builder(Component.literal("Transfer..."), button ->
                         Minecraft.getInstance().setScreen(new OwnershipTransferScreen(
-                                pos, this, ownerDisplay(), access == null
-                                ? List.of() : access.activeTransferRequestIds())))
+                                pos, this, ownerDisplay(), access == null || !access.canTransfer(),
+                                access == null ? List.of() : access.activeTransfers())))
                 .bounds(x, y + ROW_HEIGHT * 13 + 4, 100, 20).build();
         addPositionedWidget(transferButton, ROW_HEIGHT * 13 + 4);
         addPositionedWidget(Button.builder(Component.literal("Cancel"), button -> onClose())

@@ -17,6 +17,7 @@ import io.github.liquidcatmofu.abs.client.ClientPacketHandler;
 import io.github.liquidcatmofu.abs.client.LibraryEntryInfo;
 import io.github.liquidcatmofu.abs.client.LibraryFolderInfo;
 import io.github.liquidcatmofu.abs.client.WorldObjectAccessInfo;
+import io.github.liquidcatmofu.abs.client.WorldObjectTransferInfo;
 import io.github.liquidcatmofu.abs.client.audio.SpeakerAudioManager;
 import io.github.liquidcatmofu.abs.client.web.WebRpcClient;
 import io.github.liquidcatmofu.abs.client.web.ClientWebServer;
@@ -58,8 +59,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 
 public final class ABSNetwork {
+    private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter
+            .ofPattern("yyyy-MM-dd HH:mm:ss XXX")
+            .withZone(ZoneId.systemDefault());
     private static final int MAX_CONTROLLER_TARGETS = 256;
     private static final int MAX_CONTROLLER_QUEUES = 15;
     private static final int MAX_QUEUE_ENTRIES = 256;
@@ -381,13 +387,16 @@ public final class ABSNetwork {
                     boolean canLink = buf.readBoolean();
                     boolean canTransfer = buf.readBoolean();
                     int requestCount = buf.readVarInt();
-                    List<String> activeRequestIds = new ArrayList<>(requestCount);
+                    List<WorldObjectTransferInfo> activeTransfers = new ArrayList<>(requestCount);
                     for (int i = 0; i < requestCount; i++) {
-                        activeRequestIds.add(buf.readUtf(36));
+                        activeTransfers.add(new WorldObjectTransferInfo(
+                                buf.readUtf(36), buf.readUtf(256), buf.readUtf(256),
+                                buf.readUtf(64), buf.readBoolean(), buf.readBoolean(),
+                                buf.readBoolean()));
                     }
                     WorldObjectAccessInfo access = new WorldObjectAccessInfo(
                             pos, ownerDisplay, objectId, revision, canConfigure,
-                            canTrigger, canLink, canTransfer, activeRequestIds);
+                            canTrigger, canLink, canTransfer, activeTransfers);
                     ctx.queue(() -> ClientPacketHandler.onWorldObjectAccess(access));
                 });
 
@@ -506,14 +515,25 @@ public final class ABSNetwork {
         response.writeBoolean(can(player, identity, SpeechPermission.WORLD_OBJECT_TRIGGER));
         response.writeBoolean(can(player, identity, SpeechPermission.WORLD_OBJECT_LINK));
         response.writeBoolean(can(player, identity, SpeechPermission.WORLD_OBJECT_TRANSFER));
-        List<String> activeRequestIds = identity == null ? List.of()
+        List<io.github.liquidcatmofu.abs.authorization.OwnershipTransferRequest> activeTransfers =
+                identity == null ? List.of()
                 : new OwnershipTransferService(SpeechAuthorizationServiceRegistry.delegating())
                 .visibleActive(SpeechActorRef.player(player.getUUID()),
                         player.getServer().getPlayerList().isOp(player.getGameProfile()), Instant.now())
-                .stream().filter(value -> value.objectId().equals(identity.objectId()))
-                .map(value -> value.requestId().toString()).toList();
-        response.writeVarInt(activeRequestIds.size());
-        for (String requestId : activeRequestIds) response.writeUtf(requestId, 36);
+                .stream().filter(value -> value.objectId().equals(identity.objectId())).toList();
+        response.writeVarInt(activeTransfers.size());
+        for (var transfer : activeTransfers) {
+            boolean canAccept = canTransferForOwner(player, transfer.target(), transfer);
+            boolean canCancel = canTransferForOwner(player, transfer.source(), transfer);
+            response.writeUtf(transfer.requestId().toString(), 36);
+            response.writeUtf(ownerDisplay(player, transfer.source()), 256);
+            response.writeUtf(ownerDisplay(player, transfer.target()), 256);
+            response.writeUtf(DISPLAY_TIME.format(transfer.expiresAt()), 64);
+            response.writeBoolean(canAccept);
+            response.writeBoolean(canAccept
+                    && transfer.status() == io.github.liquidcatmofu.abs.authorization.OwnershipTransferStatus.PENDING);
+            response.writeBoolean(canCancel);
+        }
         NetworkManager.sendToPlayer(player, WORLD_OBJECT_ACCESS_RESPONSE, response);
     }
 
@@ -616,13 +636,19 @@ public final class ABSNetwork {
 
     private static String ownerDisplay(ServerPlayer player, WorldObjectIdentity identity) {
         if (identity == null) return "Uninitialized";
-        WorldObjectOwner owner = identity.owner();
+        return ownerDisplay(player, identity.owner());
+    }
+
+    private static String ownerDisplay(ServerPlayer player, WorldObjectOwner owner) {
         return switch (owner.kind()) {
             case PERSONAL -> {
                 UUID playerId = owner.playerId().orElseThrow();
                 ServerPlayer online = player.getServer().getPlayerList().getPlayer(playerId);
-                yield online == null ? "Personal: " + playerId
-                        : "Personal: " + online.getGameProfile().getName() + " (" + playerId + ")";
+                String name = online == null
+                        ? player.getServer().getProfileCache().get(playerId)
+                        .map(profile -> profile.getName()).orElse("名前不明")
+                        : online.getGameProfile().getName();
+                yield "Personal: " + name;
             }
             case ORGANIZATION -> {
                 OrganizationId organizationId = owner.organizationId().orElseThrow();
@@ -633,6 +659,14 @@ public final class ABSNetwork {
             }
             case PUBLIC -> "Public";
         };
+    }
+
+    private static boolean canTransferForOwner(
+            ServerPlayer player, WorldObjectOwner owner,
+            io.github.liquidcatmofu.abs.authorization.OwnershipTransferRequest transfer) {
+        return WorldObjectAccess.can(player, new WorldObjectIdentity(
+                transfer.objectId(), owner, transfer.expectedOwnershipRevision()),
+                SpeechPermission.WORLD_OBJECT_TRANSFER);
     }
 
     private static boolean canModifySpeaker(Player player, SpeakerBlockEntity speaker) {

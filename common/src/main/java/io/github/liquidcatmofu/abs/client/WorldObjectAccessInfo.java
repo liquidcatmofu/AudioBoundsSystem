@@ -16,9 +16,9 @@ public record WorldObjectAccessInfo(
         boolean canTrigger,
         boolean canLink,
         boolean canTransfer,
-        List<String> activeTransferRequestIds
+        List<WorldObjectTransferInfo> activeTransfers
 ) {
     public WorldObjectAccessInfo {
-        activeTransferRequestIds = List.copyOf(activeTransferRequestIds);
+        activeTransfers = List.copyOf(activeTransfers);
     }
 }

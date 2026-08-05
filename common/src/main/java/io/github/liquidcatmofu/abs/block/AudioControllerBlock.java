@@ -48,8 +48,10 @@ public class AudioControllerBlock extends BaseEntityBlock {
                 && level.getBlockEntity(pos) instanceof AudioControllerBlockEntity controller) {
             boolean operator = player.getServer().getPlayerList().isOp(player.getGameProfile());
             WorldObjectPlacementSelections.ownerForPlacement(
-                    player, operator, java.time.Instant.now())
-                    .ifPresent(controller::initializeOwnership);
+                    player, operator, java.time.Instant.now()).ifPresent(owner -> {
+                        controller.initializeOwnership(owner);
+                        WorldObjectPlacementSelections.notifyPlacedAs(player, owner);
+                    });
         }
     }
 

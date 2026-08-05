@@ -11,6 +11,7 @@ import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
 import io.github.liquidcatmofu.abs.authorization.ManagementState;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.network.chat.Component;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -20,7 +21,8 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class WorldObjectPlacementSelections {
-    public static final Duration SELECTION_LIFETIME = Duration.ofMinutes(5);
+    public static final Duration DEFAULT_SELECTION_LIFETIME = Duration.ofMinutes(30);
+    public static final Duration MAXIMUM_SELECTION_LIFETIME = Duration.ofHours(24);
 
     private static final Map<UUID, Selection> selections = new ConcurrentHashMap<>();
     private static SpeechAuthorizationService authorization;
@@ -38,14 +40,25 @@ public final class WorldObjectPlacementSelections {
         selections.clear();
     }
 
-    public static void selectPersonal(ServerPlayer player, Instant now) {
-        requireStarted();
-        selections.put(player.getUUID(), new Selection(
-                WorldObjectOwner.personal(player.getUUID()), now.plus(SELECTION_LIFETIME)));
+    public static PlacementSelection selectPersonal(ServerPlayer player, Instant now) {
+        return selectPersonal(player, now, DEFAULT_SELECTION_LIFETIME);
     }
 
-    public static void selectOrganization(ServerPlayer player, OrganizationId organizationId,
-                                          boolean operator, Instant now) {
+    public static PlacementSelection selectPersonal(
+            ServerPlayer player, Instant now, Duration lifetime) {
+        requireStarted();
+        return select(player, WorldObjectOwner.personal(player.getUUID()), now, lifetime);
+    }
+
+    public static PlacementSelection selectOrganization(
+            ServerPlayer player, OrganizationId organizationId, boolean operator, Instant now) {
+        return selectOrganization(player, organizationId, operator, now,
+                DEFAULT_SELECTION_LIFETIME);
+    }
+
+    public static PlacementSelection selectOrganization(
+            ServerPlayer player, OrganizationId organizationId,
+            boolean operator, Instant now, Duration lifetime) {
         requireStarted();
         if (organizationId == null) throw new IllegalArgumentException("organization id is required");
         var organization = ManagementState.snapshot().content().organizations().stream()
@@ -56,15 +69,19 @@ public final class WorldObjectPlacementSelections {
             throw new IllegalStateException("organization is not active");
         }
         requireOrganizationPlacement(player, organizationId, operator, now);
-        selections.put(player.getUUID(), new Selection(
-                WorldObjectOwner.organization(organizationId), now.plus(SELECTION_LIFETIME)));
+        return select(player, WorldObjectOwner.organization(organizationId), now, lifetime);
     }
 
-    public static void selectPublic(ServerPlayer player, boolean operator, Instant now) {
+    public static PlacementSelection selectPublic(
+            ServerPlayer player, boolean operator, Instant now) {
+        return selectPublic(player, operator, now, DEFAULT_SELECTION_LIFETIME);
+    }
+
+    public static PlacementSelection selectPublic(
+            ServerPlayer player, boolean operator, Instant now, Duration lifetime) {
         requireStarted();
         if (!operator) throw new SecurityException("Public placement currently requires OP");
-        selections.put(player.getUUID(), new Selection(
-                WorldObjectOwner.publicOwnership(), now.plus(SELECTION_LIFETIME)));
+        return select(player, WorldObjectOwner.publicOwnership(), now, lifetime);
     }
 
     /**
@@ -101,6 +118,16 @@ public final class WorldObjectPlacementSelections {
         if (playerId != null) selections.remove(playerId);
     }
 
+    public static void notifyPlacedAs(ServerPlayer player, WorldObjectOwner owner) {
+        String display = switch (owner.kind()) {
+            case PERSONAL -> "Personal/" + player.getGameProfile().getName();
+            case ORGANIZATION -> "Organization/" + owner.organizationId().orElseThrow();
+            case PUBLIC -> "Public";
+        };
+        player.displayClientMessage(Component.literal(
+                "[ABS] " + display + " として設置しました。"), true);
+    }
+
     private static void requireOrganizationPlacement(ServerPlayer player,
                                                      OrganizationId organizationId,
                                                      boolean operator,
@@ -122,6 +149,22 @@ public final class WorldObjectPlacementSelections {
             throw new IllegalStateException("world object placement service is not started");
         }
     }
+
+    private static PlacementSelection select(
+            ServerPlayer player, WorldObjectOwner owner, Instant now, Duration lifetime) {
+        if (player == null || owner == null || now == null) {
+            throw new IllegalArgumentException("placement selection is incomplete");
+        }
+        if (lifetime == null || lifetime.isZero() || lifetime.isNegative()
+                || lifetime.compareTo(MAXIMUM_SELECTION_LIFETIME) > 0) {
+            throw new IllegalArgumentException("設置帰属の有効時間は1分以上24時間以内で指定してください");
+        }
+        PlacementSelection selection = new PlacementSelection(owner, now.plus(lifetime));
+        selections.put(player.getUUID(), new Selection(owner, selection.expiresAt()));
+        return selection;
+    }
+
+    public record PlacementSelection(WorldObjectOwner owner, Instant expiresAt) {}
 
     private record Selection(WorldObjectOwner owner, Instant expiresAt) {
         private Selection {

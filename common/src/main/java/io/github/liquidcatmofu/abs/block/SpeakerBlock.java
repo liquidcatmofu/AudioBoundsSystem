@@ -53,8 +53,10 @@ public class SpeakerBlock extends BaseEntityBlock {
                 && level.getBlockEntity(pos) instanceof SpeakerBlockEntity speaker) {
             boolean operator = player.getServer().getPlayerList().isOp(player.getGameProfile());
             WorldObjectPlacementSelections.ownerForPlacement(
-                    player, operator, java.time.Instant.now())
-                    .ifPresent(speaker::initializeOwnership);
+                    player, operator, java.time.Instant.now()).ifPresent(owner -> {
+                        speaker.initializeOwnership(owner);
+                        WorldObjectPlacementSelections.notifyPlacedAs(player, owner);
+                    });
             SpeakerTomlConfig.save(level, speaker);
         }
     }

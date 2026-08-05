@@ -2,6 +2,7 @@ package io.github.liquidcatmofu.abs.command;
 
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import dev.architectury.event.events.common.CommandRegistrationEvent;
 import dev.architectury.networking.NetworkManager;
@@ -37,6 +38,9 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 
 import java.time.Instant;
+import java.time.Duration;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -44,6 +48,9 @@ import java.util.Arrays;
 import java.util.stream.Collectors;
 
 public final class ABSCommands {
+    private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter
+            .ofPattern("yyyy-MM-dd HH:mm:ss XXX")
+            .withZone(ZoneId.systemDefault());
     private static final OrganizationArchiveConfirmations ARCHIVE_CONFIRMATIONS =
             new OrganizationArchiveConfirmations();
 
@@ -72,7 +79,7 @@ public final class ABSCommands {
         source.sendSuccess(() -> Component.literal(
                 "[ABS] WebUI: /abs ui  組織: /abs organization role list"), false);
         source.sendSuccess(() -> Component.literal(
-                "[ABS] 設置帰属: /abs ownership place personal|organization|public"), false);
+                "[ABS] 設置帰属: /abs ownership place personal|organization|public [minutes]"), false);
         source.sendSuccess(() -> Component.literal(
                 "[ABS] 移転: /abs ownership transfer help"), false);
         if (Platform.isModLoaded("guideme")) {
@@ -174,12 +181,21 @@ public final class ABSCommands {
         return Commands.literal("ownership")
                 .then(Commands.literal("place")
                         .then(Commands.literal("personal")
-                                .executes(ABSCommands::executePlacePersonal))
+                                .executes(ctx -> executePlacePersonal(ctx, 30))
+                                .then(Commands.argument("minutes", IntegerArgumentType.integer(1, 1440))
+                                        .executes(ctx -> executePlacePersonal(ctx,
+                                                IntegerArgumentType.getInteger(ctx, "minutes")))))
                         .then(Commands.literal("organization")
                                 .then(Commands.argument("id", StringArgumentType.word())
-                                        .executes(ABSCommands::executePlaceOrganization)))
+                                        .executes(ctx -> executePlaceOrganization(ctx, 30))
+                                        .then(Commands.argument("minutes", IntegerArgumentType.integer(1, 1440))
+                                                .executes(ctx -> executePlaceOrganization(ctx,
+                                                        IntegerArgumentType.getInteger(ctx, "minutes"))))))
                         .then(Commands.literal("public")
-                                .executes(ABSCommands::executePlacePublic)))
+                                .executes(ctx -> executePlacePublic(ctx, 30))
+                                .then(Commands.argument("minutes", IntegerArgumentType.integer(1, 1440))
+                                        .executes(ctx -> executePlacePublic(ctx,
+                                                IntegerArgumentType.getInteger(ctx, "minutes"))))))
                 .then(Commands.literal("transfer")
                         .then(Commands.literal("help")
                                 .executes(ABSCommands::executeTransferHelp))
@@ -359,29 +375,42 @@ public final class ABSCommands {
         });
     }
 
-    private static int executePlacePersonal(CommandContext<CommandSourceStack> ctx) {
+    private static int executePlacePersonal(
+            CommandContext<CommandSourceStack> ctx, int minutes) {
         return executeForPlayer(ctx, player -> {
-            WorldObjectPlacementSelections.selectPersonal(player, Instant.now());
-            return "[ABS] ABS機器の設置帰属: Personal（5分間、変更まで継続）";
+            var selection = WorldObjectPlacementSelections.selectPersonal(
+                    player, Instant.now(), Duration.ofMinutes(minutes));
+            return placementSelectionMessage("Personal/" + player.getGameProfile().getName(),
+                    minutes, selection.expiresAt());
         });
     }
 
-    private static int executePlaceOrganization(CommandContext<CommandSourceStack> ctx) {
+    private static int executePlaceOrganization(
+            CommandContext<CommandSourceStack> ctx, int minutes) {
         return executeForPlayer(ctx, player -> {
             OrganizationId id = organizationId(ctx);
-            WorldObjectPlacementSelections.selectOrganization(
-                    player, id, isOperator(ctx.getSource()), Instant.now());
-            return "[ABS] ABS機器の設置帰属: Organization/" + id
-                    + "（5分間、変更まで継続）";
+            var selection = WorldObjectPlacementSelections.selectOrganization(
+                    player, id, isOperator(ctx.getSource()), Instant.now(),
+                    Duration.ofMinutes(minutes));
+            return placementSelectionMessage("Organization/" + id, minutes,
+                    selection.expiresAt());
         });
     }
 
-    private static int executePlacePublic(CommandContext<CommandSourceStack> ctx) {
+    private static int executePlacePublic(
+            CommandContext<CommandSourceStack> ctx, int minutes) {
         return executeForPlayer(ctx, player -> {
-            WorldObjectPlacementSelections.selectPublic(
-                    player, isOperator(ctx.getSource()), Instant.now());
-            return "[ABS] ABS機器の設置帰属: Public（5分間、変更まで継続）";
+            var selection = WorldObjectPlacementSelections.selectPublic(
+                    player, isOperator(ctx.getSource()), Instant.now(),
+                    Duration.ofMinutes(minutes));
+            return placementSelectionMessage("Public", minutes, selection.expiresAt());
         });
+    }
+
+    private static String placementSelectionMessage(
+            String owner, int minutes, Instant expiresAt) {
+        return "[ABS] ABS機器の設置帰属: " + owner + "（" + minutes
+                + "分間、終了: " + DISPLAY_TIME.format(expiresAt) + "）";
     }
 
     private static int executeTransferRequestPersonal(CommandContext<CommandSourceStack> ctx) {
