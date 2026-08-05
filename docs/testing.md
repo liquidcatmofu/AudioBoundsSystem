@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## Ownership-transfer screen separation — 2026-08-05
+
+This checkpoint makes transfer creation and pending-request processing visually distinct without changing authorization or transfer semantics.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — Ownership-transfer UI clarification |
+| Commit | `7fe4fd0` |
+| Date | 2026-08-05 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Fabric Loader 0.19.3; Gradle 8.8; Eclipse Temurin 17.0.20 |
+| Commands | `./gradlew :common:test build --no-daemon`; `git diff --check` |
+| Passed | 233 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built. The client screen compiles for both loader artifacts with distinct request and pending-request headings, dividers and grouped actions. |
+| Failed | 0 final automated checks |
+| Skipped | Interactive visual inspection at common GUI scales, request creation, request-ID copy, accept, cancel and reject remain manual client checks. |
+| Manual checks | User identified that the previous screen mixed request creation and approval actions without a visible boundary. |
+| Known limitations | The target-kind values and current-owner label remain English. Placement-scope lifetime and a selector item are explicitly undecided and unchanged. |
+| Evidence / CI URL | User feedback and local build/test output in this Codex task; no CI URL is available until pushed |
+
 ## Fabric placement prediction and guide messaging correction — 2026-08-05
 
 Initial Fabric acceptance found that ABS block placement skipped the predicted hand animation and that GuideME messaging implied an unavailable Fabric installation path.
