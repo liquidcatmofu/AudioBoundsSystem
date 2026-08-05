@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## Fabric placement prediction and guide messaging correction — 2026-08-05
+
+Initial Fabric acceptance found that ABS block placement skipped the predicted hand animation and that GuideME messaging implied an unavailable Fabric installation path.
+
+| Field | Result |
+|---|---|
+| Milestone | Cross-cutting Fabric client compatibility correction |
+| Commit | `508fe01` |
+| Date | 2026-08-05 (Asia/Tokyo) |
+| Environment | User Fabric client plus local Windows 11 amd64 verification; Minecraft 1.20.1; Fabric Loader 0.19.3; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17.0.20 |
+| Commands | `./gradlew :common:test build --no-daemon`; `./gradlew :forge:runGameTestServer --no-daemon`; `lychee --offline docs/in-game-guide.md`; `git diff --check` |
+| Passed | 233 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed; documentation link validation passed. Fabric is compiled with the client placement callback passing before server-only ownership validation, and loader-specific `/abs help` and `/abs guide` branches compile. |
+| Failed | The prior Fabric client build cancelled ABS placement during client prediction because the shared event rejected `LocalPlayer` as a non-`ServerPlayer`; the server placement then appeared later without a hand swing. The prior help text also suggested GuideME without stating that no Minecraft 1.20.1 Fabric build exists. Corrected in `508fe01`. |
+| Skipped | Interactive Fabric retest of Speaker and Controller hand animation, server rejection of an invalid placement selection, both command messages and the GitHub click target remains pending. |
+| Manual checks | User confirmed `/abs help` worked and reported that only ABS blocks visibly bypassed the normal placement animation on Fabric. |
+| Known limitations | Headless GameTest cannot observe Fabric client prediction or arm animation. Server-side placement authorization remains covered indirectly by the unchanged ownership/GameTest paths and requires the listed Fabric client retest for final acceptance. |
+| Evidence / CI URL | User-provided Fabric observation and local build/GameTest output in this Codex task; no CI URL is available until pushed |
+
 ## GuideME navigation tree correction — 2026-08-05
 
 Manual client acceptance showed that the guide content rendered while the left navigation column remained empty. This checkpoint registers the missing root node and protects the full tree structure.
