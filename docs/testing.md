@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## Dynamic Speech Milestone 2.5 Organization ownership operations checkpoint — 2026-08-05
+
+This checkpoint makes organization membership, placement ownership and two-sided ownership transfer executable from the dedicated server command surface while retaining server-authoritative validation.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — Organization and world ownership operations |
+| Commit | Core operations `360c6f2`; placement-contract alignment `f9f17be` |
+| Date | 2026-08-05 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17 selected explicitly through `JAVA_HOME` |
+| Commands | `rtk test .\\gradlew.bat :common:test`; `rtk test .\\gradlew.bat test --no-daemon`; `rtk test .\\gradlew.bat build --no-daemon`; final combined `rtk test .\\gradlew.bat test build --no-daemon`; `rtk test .\\gradlew.bat :forge:runGameTestServer --no-daemon`; XML result aggregation; `rtk git diff --check` |
+| Passed | 228 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed. New coverage verifies audited organization creation/archive/membership authority, non-reusable organization IDs, transfer source/target authorization, expiry, stale-revision rejection, idempotent acceptance recovery, audited OP override and deterministic completed-transfer reconciliation. |
+| Failed | 0 final automated checks |
+| Skipped | Manual multiplayer command checks for organization membership, persistent placement selection, expired selection rejection, target acceptance and OP recovery; a headless GameTest does not model two authenticated players |
+| Manual checks | Reviewed every new operation to confirm current server-side authorization is checked at execution time. Confirmed transfer completion commits `management-state.json` before applying BlockEntity NBT and first server tick reconciles a committed-but-unapplied completion. Confirmed invalid explicit placement selection cancels placement rather than silently changing ownership to Personal. |
+| Known limitations | Organization and ownership operations currently use commands; authenticated WebUI screens are pending. Public placement/transfer acceptance is OP-only until Public management grants have an operation surface. Static Audio Library ownership and explicit Catalog/reviewer provenance remain pending. |
+| Evidence / CI URL | Local command and Forge GameTest output in this Codex task; commits are local and no CI URL is available until pushed |
+
 ## Dynamic Speech Milestone 2.5 World Object ownership checkpoint — 2026-08-04
 
 This checkpoint replaces Speaker and Audio Controller owner UUIDs with the accepted scoped world-object identity and applies server-authoritative operation checks.

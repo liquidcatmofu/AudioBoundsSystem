@@ -376,6 +376,16 @@ The selected placement context is stored server-side for the player and mirrored
 
 The selection remains active for repeated construction until changed, making bulk installation practical. Sneak-use of the unplaced item or an ABS placement screen changes the active selection.
 
+The current implementation exposes this server-side selection as a five-minute command context while the item selector and WebUI are pending:
+
+```text
+/abs ownership place personal
+/abs ownership place organization <organization-id>
+/abs ownership place public
+```
+
+Personal and Organization selection is available to an authorized player; Public selection is temporarily OP-only. The explicit selection remains active for repeated placement until changed or expired. If organization status, membership, role or OP status no longer permits it, the placement event is cancelled and the player must select again.
+
 ### World-object operations
 
 | Operation | Personal | Organization | Public |
@@ -420,6 +430,31 @@ public record OwnershipTransferRequest(
 ```
 
 The source actor needs transfer permission. A Personal target must be accepted by that player; an Organization target by a Manager or a dedicated target-acceptance permission; a Public target by a Public manager. Acceptance compares `expectedOwnershipRevision` with the current BlockEntity revision to reject stale or replayed requests. Completion increments the revision and writes an audit event.
+
+Until the authenticated management WebUI is added, the executable transfer surface is:
+
+```text
+/abs ownership transfer request <x> <y> <z> personal <player>
+/abs ownership transfer request <x> <y> <z> organization <organization-id>
+/abs ownership transfer request <x> <y> <z> public
+/abs ownership transfer accept <x> <y> <z> <request-id>
+/abs ownership transfer reject <request-id> <reason>
+/abs ownership transfer cancel <request-id>
+/abs ownership transfer override <x> <y> <z> <request-id> <reason>
+```
+
+The request ID is the UUID returned by the request command. Accept and OP override require the loaded block position so the service verifies the immutable object ID and expected ownership revision before applying NBT. OP override is permission-level 2 and always requires an audit reason.
+
+Organization bootstrap and membership commands are:
+
+```text
+/abs organization create <organization-id> <display-name>
+/abs organization archive <organization-id> <reason>
+/abs organization member set <organization-id> <player> <role>
+/abs organization member remove <organization-id> <player> <reason>
+```
+
+Creation and archive require OP. Membership changes permit OP or an Organization Manager after the organization has been bootstrapped. Setting a membership currently replaces its complete role set with the one supplied role.
 
 OP may bypass target acceptance only with a nonblank reason. The override is audited. A committed completion event is authoritative: it is written before the server-thread NBT update, and startup reconciliation reapplies it if a crash occurred between those steps. If the event transaction cannot be written, ownership is not changed.
 
