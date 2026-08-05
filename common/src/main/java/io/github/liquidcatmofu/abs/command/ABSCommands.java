@@ -5,6 +5,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import dev.architectury.event.events.common.CommandRegistrationEvent;
 import dev.architectury.networking.NetworkManager;
+import dev.architectury.platform.Platform;
 import io.github.liquidcatmofu.abs.authorization.OrganizationId;
 import io.github.liquidcatmofu.abs.authorization.OrganizationArchiveConfirmations;
 import io.github.liquidcatmofu.abs.authorization.OrganizationManagementService;
@@ -52,12 +53,54 @@ public final class ABSCommands {
         CommandRegistrationEvent.EVENT.register((dispatcher, registryAccess, selection) ->
             dispatcher.register(
                 Commands.literal("abs")
+                    .then(Commands.literal("help")
+                        .executes(ABSCommands::executeHelp))
+                    .then(Commands.literal("guide")
+                        .executes(ABSCommands::executeGuide))
                     .then(Commands.literal("ui")
                         .executes(ABSCommands::executeUi))
                     .then(organizationCommands())
                     .then(ownershipCommands())
             )
         );
+    }
+
+    private static int executeHelp(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        source.sendSuccess(() -> Component.literal(
+                "[ABS] 基本: Speakerへ音源を設定し、Controllerのキューから再生します。"), false);
+        source.sendSuccess(() -> Component.literal(
+                "[ABS] WebUI: /abs ui  組織: /abs organization role list"), false);
+        source.sendSuccess(() -> Component.literal(
+                "[ABS] 設置帰属: /abs ownership place personal|organization|public"), false);
+        source.sendSuccess(() -> Component.literal(
+                "[ABS] 移転: /abs ownership transfer help"), false);
+        if (Platform.isModLoaded("guideme")) {
+            sendGuideLink(source);
+        } else {
+            source.sendSuccess(() -> Component.literal(
+                    "[ABS] 詳細なゲーム内説明書は任意Mod GuideMEの導入時に利用できます。"), false);
+        }
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int executeGuide(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        if (!Platform.isModLoaded("guideme")) {
+            source.sendFailure(Component.literal(
+                    "[ABS] GuideMEが導入されていません。簡易説明は /abs help を使用してください。"));
+            return 0;
+        }
+        sendGuideLink(source);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static void sendGuideLink(CommandSourceStack source) {
+        Component open = Component.literal("[ABS説明書を開く]").setStyle(Style.EMPTY
+                .withColor(0x55FFFF).withUnderlined(true)
+                .withClickEvent(new ClickEvent(
+                        ClickEvent.Action.RUN_COMMAND, "/guidemec open abs:guide")));
+        source.sendSuccess(() -> Component.literal("[ABS] ").append(open), false);
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>

@@ -82,7 +82,9 @@ Status: Implementation in progress. Core organization/actor/scope/permission/own
 
 Exit: two organizations can safely maintain different readings for identical display text, place and operate separately owned world objects, and expose approved Public speech to an unmodified integration without granting mutation or synthesis authority.
 
-Post-Milestone 2.5 compatibility work may add the proposed optional LuckPerms permission provider and restart-bound `TRUSTED_SERVER` / `OWNER_OR_OP` modes documented in [organization-and-authorization.md](organization-and-authorization.md). These do not weaken archive confirmation, OP recovery auditing or ownership persistence invariants.
+Post-Milestone 2.5 compatibility work may add the proposed optional LuckPerms permission provider and restart-bound `TRUSTED_SERVER`, `OWNER_OR_OP` and `DISABLED` modes documented in [organization-and-authorization.md](organization-and-authorization.md). `DISABLED` bypasses routine ABS scope authorization, but none of these modes weaken archive confirmation, OP recovery auditing, object identity or ownership persistence invariants.
+
+The cross-cutting in-game documentation checkpoint ships a data-driven GuideME guide and `/abs guide`, with `/abs help` as the loader-independent fallback. GuideME remains an optional Forge-only integration for Minecraft 1.20.1 and must not become a Core or Fabric runtime requirement. See [in-game-guide.md](in-game-guide.md).
 
 ## Milestone 3 — Inventory, preparation and coverage foundation
 

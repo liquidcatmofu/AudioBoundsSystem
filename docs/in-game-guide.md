@@ -1,0 +1,48 @@
+# In-game guide
+
+## Decision
+
+ABS publishes a data-driven GuideME guide with ID `abs:guide`. GuideME is optional. It is not bundled into ABS, is not a Core dependency and is not required to join or run an ABS server.
+
+For Minecraft 1.20.1 the selected baseline is GuideME 20.1.5 on Forge. The upstream 1.20.1 artifact is Forge-only, while ABS also supports Fabric. Consequently:
+
+- Forge development runs include GuideME 20.1.5 as `modRuntimeOnly` so the guide can be tested;
+- Forge metadata declares GuideME as an optional dependency ordered after ABS;
+- Fabric carries the inert guide resources but has no GuideME dependency;
+- `/abs help` is the supported fallback on every loader;
+- `/abs guide` never grants permissions or changes server state.
+
+## Resources and access
+
+The guide definition is `assets/abs/guideme_guides/guide.json`. Pages are Markdown under `assets/abs/guides/abs/guide/`. Japanese is the default language. Future translations use GuideME's `_<language-code>` subdirectories without changing page IDs.
+
+When GuideME is loaded, `/abs guide` sends a clickable client command for `/guidemec open abs:guide`. The client-side command opens the guide for the invoking player and does not require the server-side OP-only command that can target other players. With GuideME absent, `/abs guide` explains the optional dependency and points to `/abs help`.
+
+## Content rules
+
+The guide is a player-facing explanation, not the normative authorization specification. Security-sensitive statements must remain consistent with [organization-and-authorization.md](organization-and-authorization.md). Commands shown in the guide must remain subject to their normal server-side permission checks; GuideME command links do not bypass those checks.
+
+Each stable ABS block or item should declare its guide page through `item_ids`, enabling GuideME's item-to-page navigation. Pages should explain the visible success/denial state and avoid implying that closing a GUI commits a rejected change.
+
+Current chapters cover:
+
+- first playback and placement ownership;
+- Speaker and Audio Controller configuration;
+- WebUI and audio library access;
+- organizations, roles and archive safety;
+- ownership transfer and operator recovery;
+- current and proposed authorization modes;
+- Semantic IDs, review state and runtime prepare/cancel behavior.
+
+## Verification
+
+Automated build verification must confirm that guide resources are packaged in the Forge and Fabric JARs and that ABS has no compile-time GuideME API reference. Manual Forge acceptance should verify:
+
+1. launch with GuideME installed and run `/abs guide` as a non-OP player;
+2. open every navigation entry and use full-text search;
+3. use `G` from Speaker and Controller tooltips to reach their pages;
+4. verify `/abs ui` links still receive normal server authorization;
+5. launch without GuideME and confirm `/abs help` works and `/abs guide` fails clearly;
+6. launch Fabric without GuideME and confirm there is no missing-mod failure.
+
+English content and illustrated 3D scenes are follow-up documentation work. They must preserve the stable page paths so existing cross-links and item indices remain valid.

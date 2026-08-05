@@ -146,6 +146,7 @@ dependencies {
     forge "net.minecraftforge:forge:$rootProject.forge_version"
 
     modImplementation "dev.architectury:architectury-forge:$rootProject.architectury_api_version"
+    modRuntimeOnly "org.appliedenergistics:guideme:$rootProject.guideme_version"
     implementation "com.electronwill.night-config:toml:3.6.7"
     shadowBundle "com.electronwill.night-config:toml:3.6.7"
 

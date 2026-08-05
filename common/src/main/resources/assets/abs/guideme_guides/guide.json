@@ -1,0 +1,15 @@
+{
+  "default_language": "ja_jp",
+  "item_settings": {
+    "display_name": {
+      "type": "translatable",
+      "translate": "guide.abs.name"
+    },
+    "tooltip_lines": [
+      {
+        "text": "Speaker、Controller、組織と音声の使い方",
+        "color": "dark_gray"
+      }
+    ]
+  }
+}

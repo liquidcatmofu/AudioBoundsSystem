@@ -587,6 +587,7 @@ A future server configuration may offer:
 
 - `SCOPED` — current organization, owner and grant enforcement; default for multiplayer;
 - `TRUSTED_SERVER` — all authenticated players may perform routine playback/configuration actions, while archive, override, audit and other destructive administration remain OP-only;
-- `OWNER_OR_OP` — Personal ownership and OP recovery without organization role expansion; existing Organization-owned objects fail closed to OP rather than becoming public.
+- `OWNER_OR_OP` — Personal ownership and OP recovery without organization role expansion; existing Organization-owned objects fail closed to OP rather than becoming public;
+- `DISABLED` — bypass ABS scope/role/owner authorization for authenticated Minecraft players performing routine gameplay operations. It does not turn external integrations into administrators and does not bypass object identity, revision, distance, audit or confirmation checks. Organization archive, operator transfer override, audit administration and other destructive global operations remain OP-only.
 
-There will be no mode that disables validation, audit invariants or destructive-operation confirmation entirely. Mode changes require a server restart, emit a prominent startup warning outside `SCOPED`, and never rewrite stored ownership automatically.
+`DISABLED` means that ABS-specific authorization is disabled, not that all safety invariants are disabled. Mode changes require a server restart, emit a prominent startup warning outside `SCOPED`, and never rewrite stored ownership automatically. An integration actor such as CC:Tweaked still receives only the authority explicitly assigned by its adapter; it does not inherit the gameplay-player bypass automatically.
