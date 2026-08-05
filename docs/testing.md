@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## Transfer authority and placement ownership UX — 2026-08-05
+
+This checkpoint makes pending transfer authority explicit, removes player UUIDs from ordinary ownership UI, and changes command placement selection to a visible wall-clock lifetime.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — Transfer authority and placement ownership UX |
+| Commit | `cd58bf2` |
+| Date | 2026-08-05 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Fabric Loader 0.19.3; Gradle 8.8; Eclipse Temurin 17.0.20 |
+| Commands | `./gradlew :common:compileJava :common:compileTestJava`; `./gradlew :common:test build --no-daemon`; `./gradlew :forge:runGameTestServer --no-daemon`; XML result aggregation; `git diff --check` |
+| Passed | 233 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed. The shared client/server packet contract compiles with transfer source/target display labels, per-action capability flags and expiry. |
+| Failed | 0 final automated checks |
+| Skipped | Two-player visual verification that the target alone can accept/reject, the source alone can cancel, offline cached player names contain no UUID, optional duration commands report the intended local-offset expiry, and both ABS blocks show the selected owner after placement remain manual. |
+| Manual checks | User accepted the preceding separated transfer screen and confirmed that the former five-minute placement selection was rejected after expiry. The new authority labels, disabled actions, 30-minute default and placement action-bar label have not yet been checked interactively. |
+| Known limitations | The management item is a documented follow-up. Its proposed server-side selection lasts until change or logout and its ordinary-use screen may also expose organization inspection and management. Commands remain the implemented selector in this checkpoint. |
+| Evidence / CI URL | User feedback, local build/test XML and Forge GameTest log in this Codex task; no CI URL is available until pushed |
+
 ## Ownership-transfer screen separation — 2026-08-05
 
 This checkpoint makes transfer creation and pending-request processing visually distinct without changing authorization or transfer semantics.
