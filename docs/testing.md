@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## In-game GuideME manual checkpoint — 2026-08-05
+
+This checkpoint adds an optional Forge GuideME manual, loader-independent help fallback and the accepted `DISABLED` authorization-mode contract.
+
+| Field | Result |
+|---|---|
+| Milestone | Cross-cutting in-game documentation checkpoint before Dynamic Speech Milestone 3 |
+| Commit | `7a7da27` |
+| Date | 2026-08-05 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Fabric Loader 0.19.3; GuideME 20.1.5; Gradle 8.8; Eclipse Temurin 17.0.20 selected explicitly through `JAVA_HOME` |
+| Commands | `rtk ./gradlew build --no-daemon`; `rtk ./gradlew :common:test :tts-addon:test --rerun-tasks --no-daemon`; XML result aggregation; `rtk ./gradlew :forge:runGameTestServer --no-daemon`; `rtk lychee --offline docs/in-game-guide.md common/src/main/resources/assets/abs/guides/abs/guide/*.md`; `rtk jar tf` for the Forge and Fabric production JARs; `rtk git diff --check` |
+| Passed | 232 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed with `guideme-20.1.5.jar` loaded; 10 Markdown links passed; `abs:guide` plus all nine pages are present in both Forge and Fabric JARs; compiled commands contain `/abs help`, `/abs guide` and the `abs:guide` client-open target. |
+| Failed | 0 final automated checks |
+| Skipped | Interactive Forge client rendering, navigation/search click-through, Speaker/Controller tooltip `G` lookup, and the without-GuideME client fallback remain manual because the headless GameTest has no client UI. |
+| Manual checks | Inspected both production JAR entry lists and the compiled command class. Confirmed GuideME is `modRuntimeOnly` for Forge development and `mandatory = false` in Forge metadata, with no Fabric dependency or Java API reference. |
+| Known limitations | GuideME 20.1.5 is Forge-only on Minecraft 1.20.1, so Fabric uses `/abs help`. The initial guide content is Japanese; English translation pages and illustrated 3D scenes remain follow-up work. Simplified authorization modes, including `DISABLED`, are documented contracts and are not implemented yet. |
+| Evidence / CI URL | Local build, test, JAR inspection and Forge GameTest output in this Codex task; no CI URL is available until pushed |
+
 ## Dynamic Speech Milestone 2.5 Destructive confirmation checkpoint — 2026-08-05
 
 This checkpoint makes organization archive a confirmed destructive operation and removes the final block-target input from transfer acceptance.
