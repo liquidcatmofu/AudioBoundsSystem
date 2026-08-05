@@ -10,7 +10,7 @@ Manual client acceptance showed that the guide content rendered while the left n
 | Commit | `ec08af1` |
 | Date | 2026-08-05 (Asia/Tokyo) |
 | Environment | User Forge client plus local Windows 11 amd64 verification; Minecraft 1.20.1; Forge 47.4.10; GuideME 20.1.5; Gradle 8.8; Eclipse Temurin 17.0.20 |
-| Commands | GuideME `v20.1.5` source inspection through `rtk gh api`; `rtk ./gradlew :common:test --no-daemon`; XML result aggregation; `rtk ./gradlew build --no-daemon`; `rtk lychee --offline docs/in-game-guide.md common/src/main/resources/assets/abs/guides/abs/guide/*.md`; `rtk git diff --check` |
+| Commands | GuideME `v20.1.5` source inspection through `gh api`; `./gradlew :common:test --no-daemon`; XML result aggregation; `./gradlew build --no-daemon`; `lychee --offline docs/in-game-guide.md common/src/main/resources/assets/abs/guides/abs/guide/*.md`; `git diff --check` |
 | Passed | 233 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; 10 guide/document links passed. `GuideNavigationResourcesTest` requires one parentless `index.md` navigation root and all eight `parent: index.md` child pages. |
 | Failed | The prior manual client build displayed no navigation entries because `index.md` lacked navigation frontmatter; GuideME omitted the root and treated all children as having an unknown parent. Corrected in `ec08af1`. |
 | Skipped | User retest of the rendered left navigation tree remains pending. |
@@ -28,7 +28,7 @@ Manual client acceptance found an upstream documentation/runtime command-order m
 | Commit | `90048ed` |
 | Date | 2026-08-05 (Asia/Tokyo) |
 | Environment | User Forge client plus local Windows 11 amd64 verification; Minecraft 1.20.1; Forge 47.4.10; GuideME 20.1.5; Gradle 8.8; Eclipse Temurin 17.0.20 |
-| Commands | `rtk gh api` inspection of GuideME tag `v20.1.5`; `rtk ./gradlew :common:test build -Pguideme_dev_runtime=false --no-daemon`; `rtk ./gradlew :forge:runGameTestServer -Pguideme_dev_runtime=false --no-daemon`; `rtk ./gradlew :forge:tasks --all -Pguideme_dev_runtime=false --no-daemon`; `rtk javap`; `rtk lychee --offline docs/in-game-guide.md`; `rtk git diff --check` |
+| Commands | `gh api` inspection of GuideME tag `v20.1.5`; `./gradlew :common:test build -Pguideme_dev_runtime=false --no-daemon`; `./gradlew :forge:runGameTestServer -Pguideme_dev_runtime=false --no-daemon`; `./gradlew :forge:tasks --all -Pguideme_dev_runtime=false --no-daemon`; `javap`; `lychee --offline docs/in-game-guide.md`; `git diff --check` |
 | Passed | The guide is registered; Japanese renders correctly; holding `G` opens the guide; ownership and transfer links work; `/abs help` works. GuideME-disabled full build and all six Forge GameTests passed. Gradle exposes `runClientNoGuideMe`, and the compiled click target is `/guidemec abs:guide open`. |
 | Failed | The original manual `/abs guide` click failed because ABS used the documented `/guidemec open abs:guide` order, while GuideME 20.1.5 registers `guidemec <guide> open`. The target is corrected in `90048ed`. |
 | Skipped | User retest of the corrected `/abs guide` click and interactive `runClientNoGuideMe` fallback remains pending. |
@@ -46,7 +46,7 @@ This checkpoint adds an optional Forge GuideME manual, loader-independent help f
 | Commit | `7a7da27` |
 | Date | 2026-08-05 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Fabric Loader 0.19.3; GuideME 20.1.5; Gradle 8.8; Eclipse Temurin 17.0.20 selected explicitly through `JAVA_HOME` |
-| Commands | `rtk ./gradlew build --no-daemon`; `rtk ./gradlew :common:test :tts-addon:test --rerun-tasks --no-daemon`; XML result aggregation; `rtk ./gradlew :forge:runGameTestServer --no-daemon`; `rtk lychee --offline docs/in-game-guide.md common/src/main/resources/assets/abs/guides/abs/guide/*.md`; `rtk jar tf` for the Forge and Fabric production JARs; `rtk git diff --check` |
+| Commands | `./gradlew build --no-daemon`; `./gradlew :common:test :tts-addon:test --rerun-tasks --no-daemon`; XML result aggregation; `./gradlew :forge:runGameTestServer --no-daemon`; `lychee --offline docs/in-game-guide.md common/src/main/resources/assets/abs/guides/abs/guide/*.md`; `jar tf` for the Forge and Fabric production JARs; `git diff --check` |
 | Passed | 232 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed with `guideme-20.1.5.jar` loaded; 10 Markdown links passed; `abs:guide` plus all nine pages are present in both Forge and Fabric JARs; compiled commands contain `/abs help`, `/abs guide` and the `abs:guide` client-open target. |
 | Failed | 0 final automated checks |
 | Skipped | Interactive Forge client rendering, navigation/search click-through, Speaker/Controller tooltip `G` lookup, and the without-GuideME client fallback remain manual because the headless GameTest has no client UI. |
@@ -64,7 +64,7 @@ This checkpoint makes organization archive a confirmed destructive operation and
 | Commit | `b8d7c10` |
 | Date | 2026-08-05 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17 selected explicitly through `JAVA_HOME` |
-| Commands | `rtk test .\\gradlew.bat :common:test`; `rtk test .\\gradlew.bat test build --no-daemon`; `rtk test .\\gradlew.bat :forge:runGameTestServer --no-daemon`; XML result aggregation; `rtk git diff --check` |
+| Commands | `.\\gradlew.bat :common:test`; `.\\gradlew.bat test build --no-daemon`; `.\\gradlew.bat :forge:runGameTestServer --no-daemon`; XML result aggregation; `git diff --check` |
 | Passed | 232 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed. New tests verify archive confirmations are actor/organization bound, single-use, reason preserving and expired at the exact 60-second boundary. |
 | Failed | 0 final automated checks |
 | Skipped | Manual click-through of the archive confirmation component; requestId-only acceptance with the target chunk loaded and unloaded; GameTest does not execute interactive Brigadier chat components |
@@ -82,7 +82,7 @@ This checkpoint corrects a command-layer OP bypass found by manual multiplayer t
 | Commit | `c4ca1e0` |
 | Date | 2026-08-05 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17 selected explicitly through `JAVA_HOME` |
-| Commands | repeated `rtk test .\\gradlew.bat :common:test`; `rtk test .\\gradlew.bat test build --no-daemon`; `rtk test .\\gradlew.bat :forge:runGameTestServer --no-daemon`; XML result aggregation; `rtk git diff --check` |
+| Commands | repeated `.\\gradlew.bat :common:test`; `.\\gradlew.bat test build --no-daemon`; `.\\gradlew.bat :forge:runGameTestServer --no-daemon`; XML result aggregation; `git diff --check` |
 | Passed | 230 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed. New tests verify source/target/OP visibility of active requests, isolation from unrelated actors, and that an expired pending request neither appears active nor blocks a replacement. Existing service tests verify non-OP organization create/archive denial. |
 | Failed | 0 final automated checks |
 | Skipped | Manual retest with a dedicated non-OP client, command Tab-completion, look-target selection and Transfer-screen automatic pending-request selection |
@@ -100,7 +100,7 @@ This checkpoint removes client-side ownership guessing and makes organization an
 | Commit | `909687b` |
 | Date | 2026-08-05 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17 selected explicitly through `JAVA_HOME` |
-| Commands | repeated `rtk test .\\gradlew.bat :common:test`; `rtk test .\\gradlew.bat test build --no-daemon`; `rtk test .\\gradlew.bat :forge:runGameTestServer --no-daemon`; `rtk git diff --check` |
+| Commands | repeated `.\\gradlew.bat :common:test`; `.\\gradlew.bat test build --no-daemon`; `.\\gradlew.bat :forge:runGameTestServer --no-daemon`; `git diff --check` |
 | Passed | 228 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed. Organization-management coverage now includes Manager-only member listing and denial for a Builder. Compilation covers the new bounded access/result packets and client screens. |
 | Failed | 0 final automated checks |
 | Skipped | Manual dedicated-server GUI checks with two authenticated non-OP players: live owner-name display, permission revocation while a screen is open, save denial retention, requestId clipboard copy and target-side transfer acceptance |
@@ -118,7 +118,7 @@ This checkpoint makes organization membership, placement ownership and two-sided
 | Commit | Core operations `360c6f2`; placement-contract alignment `f9f17be`; copyable request ID `c12bd18` |
 | Date | 2026-08-05 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17 selected explicitly through `JAVA_HOME` |
-| Commands | `rtk test .\\gradlew.bat :common:test`; `rtk test .\\gradlew.bat test --no-daemon`; `rtk test .\\gradlew.bat build --no-daemon`; final combined `rtk test .\\gradlew.bat test build --no-daemon`; `rtk test .\\gradlew.bat :forge:runGameTestServer --no-daemon`; XML result aggregation; `rtk git diff --check` |
+| Commands | `.\\gradlew.bat :common:test`; `.\\gradlew.bat test --no-daemon`; `.\\gradlew.bat build --no-daemon`; final combined `.\\gradlew.bat test build --no-daemon`; `.\\gradlew.bat :forge:runGameTestServer --no-daemon`; XML result aggregation; `git diff --check` |
 | Passed | 228 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed. New coverage verifies audited organization creation/archive/membership authority, non-reusable organization IDs, transfer source/target authorization, expiry, stale-revision rejection, idempotent acceptance recovery, audited OP override and deterministic completed-transfer reconciliation. |
 | Failed | 0 final automated checks |
 | Skipped | Manual multiplayer command checks for organization membership, persistent placement selection, expired selection rejection, target acceptance and OP recovery; a headless GameTest does not model two authenticated players |
@@ -136,7 +136,7 @@ This checkpoint replaces Speaker and Audio Controller owner UUIDs with the accep
 | Commit | `3bcea0c` |
 | Date | 2026-08-04 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17 selected explicitly through `JAVA_HOME` |
-| Commands | `rtk test .\\gradlew.bat test --no-daemon`; `rtk test .\\gradlew.bat build --no-daemon`; `rtk test .\\gradlew.bat :forge:runGameTestServer --no-daemon`; XML result aggregation; `rtk git diff --check` |
+| Commands | `.\\gradlew.bat test --no-daemon`; `.\\gradlew.bat build --no-daemon`; `.\\gradlew.bat :forge:runGameTestServer --no-daemon`; XML result aggregation; `git diff --check` |
 | Passed | 214 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed. Coverage includes unique placement identity, revision-checked transfer value semantics, all owner-kind NBT round trips, malformed ownership fail-closed behavior, Builder configure/trigger separation, same-owner/Public link compatibility and cross-organization rejection. GameTest verifies Speaker and Controller object ID/owner/revision NBT restoration and same-owner Controller playback. |
 | Failed | 0 final automated checks |
 | Skipped | Manual two-player configure/trigger/break checks, placement-scope selection and completed ownership transfer; the latter two are not implemented in this checkpoint |
@@ -154,7 +154,7 @@ This checkpoint makes the previously unauthenticated Runtime Speech contract ina
 | Commit | `425792a` |
 | Date | 2026-08-04 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Gradle 8.8; Eclipse Temurin 17 selected explicitly through `JAVA_HOME` |
-| Commands | `rtk test .\\gradlew.bat :common:test --no-daemon`; `rtk test .\\gradlew.bat test --no-daemon`; `rtk test .\\gradlew.bat build --no-daemon`; XML result aggregation; `rtk lychee docs/*.md`; `rtk git diff --check` |
+| Commands | `.\\gradlew.bat :common:test --no-daemon`; `.\\gradlew.bat test --no-daemon`; `.\\gradlew.bat build --no-daemon`; XML result aggregation; `lychee docs/*.md`; `git diff --check` |
 | Passed | 208 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; four Markdown links passed. Coverage includes Public anonymous resolution-only behavior, membership removal taking effect on an existing handle, Archived synthesis/mutation denial, unknown/Tombstoned issuance denial, narrow automation grants, foreign/expired handle rejection, submitter/manager/OP cancellation, dynamic-cache synthesis permission and Runtime fail-closed behavior. |
 | Failed | 0 final automated checks |
 | Skipped | Forge GameTest, active in-flight cancellation and manual multiplayer authorization; the completed-request cancellation below verifies only the idempotent no-op path |
@@ -172,7 +172,7 @@ This is an implementation checkpoint, not the Milestone 2.5 exit record. It cove
 | Commit | Core contracts `a20cc9b`; unified persistence `a763af6` |
 | Date | 2026-08-04 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Gradle 8.8; Eclipse Temurin 17 selected explicitly through `JAVA_HOME` |
-| Commands | `rtk test .\\gradlew.bat :common:test --no-daemon`; `rtk test .\\gradlew.bat test --no-daemon`; `rtk test .\\gradlew.bat build --no-daemon`; XML result aggregation; `rtk lychee docs/*.md`; `rtk git diff --check` |
+| Commands | `.\\gradlew.bat :common:test --no-daemon`; `.\\gradlew.bat test --no-daemon`; `.\\gradlew.bat build --no-daemon`; XML result aggregation; `lychee docs/*.md`; `git diff --check` |
 | Passed | Organization/scope/owner invariants; role expansion; company-specific scoped Semantic ID persistence identity; short-lived opaque handle behavior; grant time bounds; ownership-transfer invariants; state/audit atomic commit; previous-generation retention; reload; corrupt-state fail-closed behavior; organization deletion and tombstone reuse rejection; all authorization scope shapes; Catalog/pronunciation unified persistence and atomic revision invalidation. Full project result: 199 tests, 0 failed, 0 errors, 0 skipped; all six modules built; four Markdown links passed. |
 | Failed | 0 final automated tests |
 | Skipped | Forge GameTest and manual multiplayer checks; no world BlockEntity or UI behavior changes are claimed by this checkpoint |
@@ -199,7 +199,7 @@ This record covers normative design acceptance only. Milestone 2.5 implementatio
 | Commit | Initial proposal `9f95444`; externally reviewed normative revision `0883f05` |
 | Date | 2026-08-04 (Asia/Tokyo) |
 | Environment | Documentation review in the Windows 11 development workspace; no runtime environment was required |
-| Commands | `rtk lychee docs/*.md`; `rtk git diff --check` |
+| Commands | `lychee docs/*.md`; `git diff --check` |
 | Passed | External architectural review accepted the central model and identified eight contract corrections; all eight were resolved; four local Markdown links passed; whitespace validation passed |
 | Failed | 0 final documentation checks |
 | Skipped | Gradle tests, build, GameTest and manual Minecraft checks because this record changes normative documentation only and claims no Milestone 2.5 implementation |
@@ -228,7 +228,7 @@ This is the canonical final result for canonical keys, Catalog snapshots, pronun
 | Commit | Core persistence `0b5cf83`; operator API/WebUI `566ceaf`; based on Milestone 0/1 commit `cc642d0` |
 | Date | 2026-08-04 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17.0.20 selected explicitly through `JAVA_HOME` |
-| Commands | `rtk proxy node --check common/src/main/resources/webui/app.js`; `rtk ./gradlew :common:test`; `rtk ./gradlew test build`; `rtk ./gradlew :forge:runGameTestServer` |
+| Commands | `node --check common/src/main/resources/webui/app.js`; `./gradlew :common:test`; `./gradlew test build`; `./gradlew :forge:runGameTestServer` |
 | Passed | JavaScript syntax check; 185 ordinary Gradle tests; all six modules built; all six required Forge GameTests |
 | Failed | 0 final verification commands |
 | Skipped | Manual browser layout/interaction, multiplayer OP rejection and real Catalog Ogg listening; these require the user's running Minecraft/WebUI environment |
@@ -257,7 +257,7 @@ This is the canonical Milestone 1 result for the neutral Runtime Speech API, add
 | Commit | `cc642d0` (`Add runtime speech preparation API`); includes the completed Milestone 0 documentation |
 | Date | 2026-08-04 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17.0.20 selected explicitly through `JAVA_HOME` |
-| Commands | `rtk ./gradlew test --no-daemon`; `rtk ./gradlew build --no-daemon`; `rtk ./gradlew :forge:runGameTestServer --no-daemon`; `rtk lychee docs/*.md`; `rtk git diff --check` |
+| Commands | `./gradlew test --no-daemon`; `./gradlew build --no-daemon`; `./gradlew :forge:runGameTestServer --no-daemon`; `lychee docs/*.md`; `git diff --check` |
 | Passed | 169 ordinary Gradle tests; all six required Forge GameTests; all six modules built; Markdown links and whitespace checks passed |
 | Failed | 0 final verification commands |
 | Skipped | External-addon invocation, live server stop/cancellation and prepared asset playback; these remain manual/runtime checks |
@@ -308,7 +308,7 @@ This is the canonical Milestone 0 result. The milestone changed documentation on
 | Commit | Working tree based on `d682b05`; stable comparison baseline `90ddd5d` |
 | Date | 2026-08-04 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17.0.20 selected through `JAVA_HOME` |
-| Commands | `rtk ./gradlew test --no-daemon`; `rtk ./gradlew build --no-daemon`; `rtk ./gradlew :forge:runGameTestServer --no-daemon`; `rtk lychee docs/*.md` |
+| Commands | `./gradlew test --no-daemon`; `./gradlew build --no-daemon`; `./gradlew :forge:runGameTestServer --no-daemon`; `lychee docs/*.md` |
 | Passed | 4 commands; 151 ordinary Gradle tests; all six required Forge GameTests; all six modules built; Markdown link scan reported zero errors |
 | Failed | 0 final verification commands |
 | Skipped | Browser/manual Provider synthesis, production-pack round trip and Dynamic Speech runtime checks; no corresponding feature code exists in Milestone 0 |
@@ -338,7 +338,7 @@ Resolution: set JAVA_HOME to C:\Users\user\scoop\apps\temurin17-jdk\current
 Command:
 
 ```text
-rtk ./gradlew build
+./gradlew build
 ```
 
 Result: `BUILD SUCCESSFUL in 41s`, 49 actionable tasks executed.
@@ -357,7 +357,7 @@ Test result: all six module test tasks reported `NO-SOURCE`. The build therefore
 Command:
 
 ```text
-rtk ./gradlew test
+./gradlew test
 ```
 
 Result: `BUILD SUCCESSFUL in 7s` after correcting one initially mistyped legacy-key expectation in the new test.
@@ -380,10 +380,10 @@ Covered behavior:
 Milestone 2 test run:
 
 ```text
-rtk ./gradlew test
+./gradlew test
 BUILD SUCCESSFUL in 12s
 
-rtk ./gradlew :common:test
+./gradlew :common:test
 BUILD SUCCESSFUL in 9s
 ```
 
@@ -392,7 +392,7 @@ The second run includes the three endpoint tests added after the full test run.
 Final verification after all lifecycle/timeout changes:
 
 ```text
-rtk ./gradlew build
+./gradlew build
 BUILD SUCCESSFUL in 1m 10s
 53 actionable tasks: 17 executed, 36 up-to-date
 ```
@@ -400,7 +400,7 @@ BUILD SUCCESSFUL in 1m 10s
 Final verification after the test and cache-key changes:
 
 ```text
-rtk ./gradlew build
+./gradlew build
 BUILD SUCCESSFUL in 27s
 53 actionable tasks: 18 executed, 35 up-to-date
 ```
@@ -460,10 +460,10 @@ These tests may require a dedicated test source set or GameTest and must not mak
 The TTS-side `FfmpegTranscoder` is now a compatibility adapter over the Core generic transcoder. Compilation and the full multi-module build verify the dependency and packaged class linkage; an actual ffmpeg upload/TTS conversion remains a manual integration test.
 
 ```text
-rtk ./gradlew test
+./gradlew test
 BUILD SUCCESSFUL in 20s
 
-rtk ./gradlew build
+./gradlew build
 BUILD SUCCESSFUL in 1m 7s
 53 actionable tasks: 22 executed, 31 up-to-date
 ```
@@ -475,14 +475,14 @@ Manual result: the user confirmed successful operation after the Core/TTS transc
 ## Input and authorization hardening
 
 ```text
-rtk ./gradlew test
+./gradlew test
 BUILD SUCCESSFUL in 13s
 ```
 
 19 tests now pass: 12 in `common` and 7 in `tts-addon`. New coverage verifies declared and chunked body limits, mutation-header policy, and rejection of unknown, non-finite and out-of-range provider parameters. Minecraft-side owner/OP/distance packet checks and the two-request synthesis semaphore still require integration or manual tests.
 
 ```text
-rtk ./gradlew build
+./gradlew build
 BUILD SUCCESSFUL in 43s
 53 actionable tasks: 26 executed, 27 up-to-date
 ```
@@ -498,14 +498,14 @@ Behavioral limits added in this phase:
 ## Cache and registration integrity
 
 ```text
-rtk ./gradlew test
+./gradlew test
 BUILD SUCCESSFUL in 6s
 ```
 
 22 tests now pass: 15 in `common` and 7 in `tts-addon`. New tests cover atomic replacement without leftover temporary files, Ogg magic rejection and deterministic content hashing. Library-level interrupted-write and duplicate-registration tests still require a controllable cache-root seam or Minecraft integration fixture.
 
 ```text
-rtk ./gradlew build
+./gradlew build
 BUILD SUCCESSFUL in 39s
 53 actionable tasks: 22 executed, 31 up-to-date
 ```
@@ -515,14 +515,14 @@ New registrations store a SHA-256 content hash and use hash-suffixed Ogg filenam
 ## Client content cache
 
 ```text
-rtk ./gradlew test
+./gradlew test
 BUILD SUCCESSFUL in 16s
 ```
 
 25 tests now pass: 18 in `common` and 7 in `tts-addon`. Client-cache tests cover verified store/reload, corrupted-file deletion and least-recently-accessed eviction. The production maximum is 128 MiB and individual audio files remain limited to 64 MiB.
 
 ```text
-rtk ./gradlew build
+./gradlew build
 BUILD SUCCESSFUL in 28s
 53 actionable tasks: 13 executed, 40 up-to-date
 ```
@@ -538,7 +538,7 @@ Manual tests still required:
 ## Server cache maintenance
 
 ```text
-rtk ./gradlew test
+./gradlew test
 BUILD SUCCESSFUL in 17s
 ```
 
@@ -549,10 +549,10 @@ Runtime verification is still required for maintenance shutdown and orphan clean
 ## Pre-synthesis TTS cache
 
 ```text
-rtk ./gradlew :tts-addon:test
+./gradlew :tts-addon:test
 BUILD SUCCESSFUL in 18s
 
-rtk ./gradlew build
+./gradlew build
 BUILD SUCCESSFUL in 1m 3s
 ```
 
@@ -565,10 +565,10 @@ Manual verification is still required with a real Provider to confirm that repea
 Two independently generated Ogg files for the same VOICEVOX request had different whole-file hashes but identical size, stream properties, duration and decoded PCM SHA-256. Byte differences were limited to Ogg stream serial fields and their page CRCs. Re-encoding twice with `-fflags +bitexact` produced byte-identical Ogg files. A command-construction regression test now requires that flag in the shared Core transcoder.
 
 ```text
-rtk ./gradlew test
+./gradlew test
 BUILD SUCCESSFUL in 31s
 
-rtk ./gradlew build
+./gradlew build
 BUILD SUCCESSFUL in 54s
 ```
 
@@ -577,10 +577,10 @@ BUILD SUCCESSFUL in 54s
 The TTS pre-synthesis cache now shares the Core oldest-accessed-file eviction utility with the client cache. Its production limit is 128 MiB. The new addon test uses a small temporary capacity and verifies that saving a newer result removes the older entry while retaining the new one.
 
 ```text
-rtk ./gradlew test
+./gradlew test
 BUILD SUCCESSFUL in 21s
 
-rtk ./gradlew build
+./gradlew build
 BUILD SUCCESSFUL in 36s
 ```
 
@@ -591,10 +591,10 @@ The addon now creates `config/abs-tts.toml`. `cache.maxSizeMiB` defaults to 128,
 ```text
 Java: Microsoft OpenJDK 17.0.19
 
-rtk ./gradlew test
+./gradlew test
 BUILD SUCCESSFUL in 3s
 
-rtk ./gradlew build
+./gradlew build
 BUILD SUCCESSFUL in 15s
 ```
 
@@ -605,7 +605,7 @@ Forge development launch verification generated `forge/run/config/abs-tts.toml` 
 VOICEVOX-compatible Provider reads now enforce 4 MiB JSON and 64 MiB WAV limits, and retain at most 16 KiB from an error response. Unit tests cover an exact-limit response, an oversized declared `Content-Length`, and an oversized stream without a usable declared length.
 
 ```text
-rtk ./gradlew :tts-addon:test
+./gradlew :tts-addon:test
 BUILD SUCCESSFUL in 3s
 ```
 
@@ -616,7 +616,7 @@ BUILD SUCCESSFUL in 3s
 The addon bridge now reuses Provider availability and engine/speaker discovery results for five seconds. A fake-clock regression test verifies that repeated availability-plus-engine queries perform one Provider probe and one speaker-list request, then refresh both after expiry.
 
 ```text
-rtk ./gradlew :tts-addon:test
+./gradlew :tts-addon:test
 BUILD SUCCESSFUL in 3s
 ```
 
@@ -627,7 +627,7 @@ BUILD SUCCESSFUL in 3s
 The generated `config/abs-tts.toml` now includes validated base URLs under `[engines]` for VOICEVOX, COEIROINK, AivisSpeech, Sharevox and LMROID. Tests cover a custom HTTP URL with a base path, trailing-slash normalization, default generation, and fallback from malformed or unsafe URL forms.
 
 ```text
-rtk ./gradlew :tts-addon:test
+./gradlew :tts-addon:test
 BUILD SUCCESSFUL in 8s
 ```
 
@@ -640,10 +640,10 @@ CC:Tweaked's 1.20.x upload protocol was reviewed as a design reference. ABS uses
 The public `/audio` HTTP route has been removed. A cache miss now redeems its per-player one-time token over a C2S packet, and the server returns bounded Ogg chunks from an owned scheduled executor. Transfers are limited to two globally and paced in eight-chunk batches. Four pure-Java assembler tests cover exact-limit completion plus rejection of oversized, out-of-order, overflowing and length-changing transfers.
 
 ```text
-rtk ./gradlew test
+./gradlew test
 BUILD SUCCESSFUL in 5s
 
-rtk ./gradlew build
+./gradlew build
 BUILD SUCCESSFUL in 13s
 ```
 
@@ -654,10 +654,10 @@ BUILD SUCCESSFUL in 13s
 The existing Me, TTS, Library and Blocks handlers now sit behind one `WebApiRouter`. A bounded Minecraft RPC request can be represented as a `MemoryHttpExchange`, preserving the same request headers, response status, content type, body limits and authorization paths as the temporary HTTP transport. A unit test covers request metadata and captured JSON responses.
 
 ```text
-rtk ./gradlew :common:test
+./gradlew :common:test
 BUILD SUCCESSFUL in 5s
 
-rtk ./gradlew build
+./gradlew build
 BUILD SUCCESSFUL in 13s
 ```
 
@@ -670,7 +670,7 @@ BUILD SUCCESSFUL in 13s
 One new pure-Java test verifies Web RPC chunk sizing and digest rejection. Existing assembler, input-limit, authorization and in-memory exchange tests cover the reused lower layers.
 
 ```text
-rtk ./gradlew :common:test
+./gradlew :common:test
 BUILD SUCCESSFUL in 3s
 ```
 
@@ -683,10 +683,10 @@ Web RPC request bodies above 64 KiB are assembled sequentially in an OS-managed 
 Two request-assembly tests cover the file-backed path, digest verification, ordering and cleanup. Two atomic-file tests cover bounded stream writes and non-replacement on overflow. 45 tests now pass across the project: 29 in `common` and 16 in `tts-addon`.
 
 ```text
-rtk ./gradlew test
+./gradlew test
 BUILD SUCCESSFUL in 5s
 
-rtk ./gradlew build
+./gradlew build
 BUILD SUCCESSFUL in 14s
 ```
 
@@ -695,7 +695,7 @@ BUILD SUCCESSFUL in 14s
 Core and the TTS addon now share typed synthesis failures for unavailable engines, timeouts, Provider HTTP errors and malformed responses. WebUI responses map these to 503, 504 or 502 without exposing the Provider response body. A loopback HTTP fixture verifies HTTP status preservation and malformed `audio_query` classification without requiring a real TTS engine or FFmpeg.
 
 ```text
-rtk ./gradlew :tts-addon:test
+./gradlew :tts-addon:test
 BUILD SUCCESSFUL in 12s
 ```
 
@@ -708,10 +708,10 @@ Web RPC request dispatch now uses a separate four-thread worker pool, while resp
 The supported `ttsbridge` types and post-release additive compatibility rules are documented in `tts-bridge-api-v1.md`. A reflection test protects the three synchronous `TTSBridge` v1 method signatures. The project now contains a GitHub Actions workflow that runs `./gradlew build --no-daemon` on Temurin Java 17; its first hosted run remains unverified until the commit is pushed.
 
 ```text
-rtk ./gradlew test
+./gradlew test
 BUILD SUCCESSFUL in 4s
 
-rtk ./gradlew build
+./gradlew build
 BUILD SUCCESSFUL in 20s
 ```
 
@@ -724,7 +724,7 @@ Forge has a separate `gameTest` source set, so test classes and SNBT structures 
 Architectury Loom 1.7 requires two scoped launch workarounds: preserving the case-sensitive `gameTestServer` DLI environment and providing a non-duplicated Java module path. These apply only to the GameTest task and should be removed when a future Loom version handles the Forge template correctly.
 
 ```text
-rtk ./gradlew :forge:runGameTestServer
+./gradlew :forge:runGameTestServer
 3 required tests passed
 BUILD SUCCESSFUL in 20s
 ```
