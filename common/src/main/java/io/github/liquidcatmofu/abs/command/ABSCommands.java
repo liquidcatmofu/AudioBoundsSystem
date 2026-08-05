@@ -185,7 +185,7 @@ public final class ABSCommands {
     private static int executePlacePersonal(CommandContext<CommandSourceStack> ctx) {
         return executeForPlayer(ctx, player -> {
             WorldObjectPlacementSelections.selectPersonal(player, Instant.now());
-            return "[ABS] 次に設置するABS機器の帰属: Personal（5分間・1回限り）";
+            return "[ABS] ABS機器の設置帰属: Personal（5分間、変更まで継続）";
         });
     }
 
@@ -194,8 +194,8 @@ public final class ABSCommands {
             OrganizationId id = organizationId(ctx);
             WorldObjectPlacementSelections.selectOrganization(
                     player, id, isOperator(ctx.getSource()), Instant.now());
-            return "[ABS] 次に設置するABS機器の帰属: Organization/" + id
-                    + "（5分間・1回限り）";
+            return "[ABS] ABS機器の設置帰属: Organization/" + id
+                    + "（5分間、変更まで継続）";
         });
     }
 
@@ -203,7 +203,7 @@ public final class ABSCommands {
         return executeForPlayer(ctx, player -> {
             WorldObjectPlacementSelections.selectPublic(
                     player, isOperator(ctx.getSource()), Instant.now());
-            return "[ABS] 次に設置するABS機器の帰属: Public（5分間・1回限り）";
+            return "[ABS] ABS機器の設置帰属: Public（5分間、変更まで継続）";
         });
     }
 

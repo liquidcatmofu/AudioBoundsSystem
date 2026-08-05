@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerPlayer;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -66,13 +67,16 @@ public final class WorldObjectPlacementSelections {
                 WorldObjectOwner.publicOwnership(), now.plus(SELECTION_LIFETIME)));
     }
 
-    /** Consumes one valid selection; absent or expired selection safely defaults to Personal. */
-    public static WorldObjectOwner consume(ServerPlayer player, boolean operator, Instant now) {
+    /**
+     * Returns the current server-validated placement owner. No selection means Personal.
+     * An explicitly selected scope that is now invalid returns empty and must cancel placement.
+     */
+    public static Optional<WorldObjectOwner> ownerForPlacement(
+            ServerPlayer player, boolean operator, Instant now) {
         requireStarted();
-        Selection selection = selections.remove(player.getUUID());
-        if (selection == null || !now.isBefore(selection.expiresAt())) {
-            return WorldObjectOwner.personal(player.getUUID());
-        }
+        Selection selection = selections.get(player.getUUID());
+        if (selection == null) return Optional.of(WorldObjectOwner.personal(player.getUUID()));
+        if (!now.isBefore(selection.expiresAt())) return Optional.empty();
         WorldObjectOwner owner = selection.owner();
         if (owner.kind() == WorldObjectOwner.Kind.ORGANIZATION) {
             OrganizationId organizationId = owner.organizationId().orElseThrow();
@@ -80,13 +84,17 @@ public final class WorldObjectPlacementSelections {
                     .filter(value -> value.id().equals(organizationId))
                     .findFirst().orElse(null);
             if (organization == null || organization.status() != OrganizationStatus.ACTIVE) {
-                return WorldObjectOwner.personal(player.getUUID());
+                return Optional.empty();
             }
-            requireOrganizationPlacement(player, organizationId, operator, now);
+            try {
+                requireOrganizationPlacement(player, organizationId, operator, now);
+            } catch (SecurityException exception) {
+                return Optional.empty();
+            }
         } else if (owner.kind() == WorldObjectOwner.Kind.PUBLIC && !operator) {
-            return WorldObjectOwner.personal(player.getUUID());
+            return Optional.empty();
         }
-        return owner;
+        return Optional.of(owner);
     }
 
     public static void playerDisconnected(UUID playerId) {

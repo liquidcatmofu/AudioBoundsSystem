@@ -27,8 +27,18 @@ public class ABSServerLifecycle {
         BlockEvent.PLACE.register((level, pos, state, placer) -> {
             boolean isOwnedAbsObject = state.is(ABSBlocks.SPEAKER.get())
                     || state.is(ABSBlocks.AUDIO_CONTROLLER.get());
-            if (isOwnedAbsObject && !(placer instanceof net.minecraft.server.level.ServerPlayer)) {
-                return EventResult.interruptFalse();
+            if (isOwnedAbsObject) {
+                if (!(placer instanceof net.minecraft.server.level.ServerPlayer player)) {
+                    return EventResult.interruptFalse();
+                }
+                boolean operator = player.getServer().getPlayerList()
+                        .isOp(player.getGameProfile());
+                if (WorldObjectPlacementSelections.ownerForPlacement(
+                        player, operator, java.time.Instant.now()).isEmpty()) {
+                    player.displayClientMessage(net.minecraft.network.chat.Component.literal(
+                            "[ABS] 選択した設置帰属は期限切れ、または現在の権限では使用できません。帰属を選び直してください。"), false);
+                    return EventResult.interruptFalse();
+                }
             }
             return EventResult.pass();
         });

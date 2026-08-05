@@ -47,8 +47,9 @@ public class AudioControllerBlock extends BaseEntityBlock {
         if (!level.isClientSide && placer instanceof net.minecraft.server.level.ServerPlayer player
                 && level.getBlockEntity(pos) instanceof AudioControllerBlockEntity controller) {
             boolean operator = player.getServer().getPlayerList().isOp(player.getGameProfile());
-            controller.initializeOwnership(WorldObjectPlacementSelections.consume(
-                    player, operator, java.time.Instant.now()));
+            WorldObjectPlacementSelections.ownerForPlacement(
+                    player, operator, java.time.Instant.now())
+                    .ifPresent(controller::initializeOwnership);
         }
     }
 
