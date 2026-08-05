@@ -1,3 +1,10 @@
+---
+navigation:
+  title: Audio Bounds System
+  icon: speaker
+  position: 0
+---
+
 # Audio Bounds System
 
 Audio Bounds System（ABS）は、ワールドに設置したSpeakerから範囲付き音声を再生し、Controllerで再生順序を制御するModです。

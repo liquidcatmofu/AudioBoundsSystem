@@ -34,6 +34,8 @@ The guide is a player-facing explanation, not the normative authorization specif
 
 Each stable ABS block or item should declare its guide page through `item_ids`, enabling GuideME's item-to-page navigation. Pages should explain the visible success/denial state and avoid implying that closing a GUI commits a rejected change.
 
+Every page shown in the left navigation tree needs a `navigation` frontmatter block. The start page is the root node and must declare a title with no parent; child pages reference `index.md`. GuideME drops pages without navigation metadata from the tree, and children of such a page become unresolved orphans. `GuideNavigationResourcesTest` protects this structure.
+
 Current chapters cover:
 
 - first playback and placement ownership;

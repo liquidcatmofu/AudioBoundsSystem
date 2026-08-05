@@ -168,6 +168,8 @@ An initial Japanese in-game manual is now packaged as the data-driven `abs:guide
 
 Manual client verification found that GuideME 20.1.5's published command example and registered client command tree use different argument orders. ABS follows the runtime form `/guidemec abs:guide open`. The guide itself, Japanese rendering, item-tooltip `G` lookup and internal ownership/transfer links were confirmed working. Forge development can disable its GuideME runtime with `:forge:runClientNoGuideMe -Pguideme_dev_runtime=false`; this task uses a separate run directory so toggling the optional mod does not remove its registered guide item from an existing development world.
 
+The same client acceptance showed an empty left navigation column. The start page lacked `navigation` frontmatter, so GuideME omitted it as a root node and rejected every `parent: index.md` child as orphaned. The start page now registers the `Audio Bounds System` root with the Speaker icon, and a resource regression test requires that root plus all eight child relationships.
+
 Remaining gaps are explicit scope/reviewer provenance in Catalog and pronunciation entries, Public grant operations, authenticated organization administration WebUI and static Audio Library ownership enforcement. Milestone 2.5 is therefore not yet a complete multiplayer authorization feature.
 
 ## Build and modules
