@@ -7,7 +7,7 @@ This checkpoint makes organization membership, placement ownership and two-sided
 | Field | Result |
 |---|---|
 | Milestone | Dynamic Speech Milestone 2.5 — Organization and world ownership operations |
-| Commit | Core operations `360c6f2`; placement-contract alignment `f9f17be` |
+| Commit | Core operations `360c6f2`; placement-contract alignment `f9f17be`; copyable request ID `c12bd18` |
 | Date | 2026-08-05 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17 selected explicitly through `JAVA_HOME` |
 | Commands | `rtk test .\\gradlew.bat :common:test`; `rtk test .\\gradlew.bat test --no-daemon`; `rtk test .\\gradlew.bat build --no-daemon`; final combined `rtk test .\\gradlew.bat test build --no-daemon`; `rtk test .\\gradlew.bat :forge:runGameTestServer --no-daemon`; XML result aggregation; `rtk git diff --check` |
