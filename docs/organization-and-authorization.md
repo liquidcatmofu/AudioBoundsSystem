@@ -450,11 +450,16 @@ Organization bootstrap and membership commands are:
 ```text
 /abs organization create <organization-id> <display-name>
 /abs organization archive <organization-id> <reason>
+/abs organization member list <organization-id>
 /abs organization member set <organization-id> <player> <role>
 /abs organization member remove <organization-id> <player> <reason>
+/abs organization role list
+/abs organization role describe <role>
 ```
 
-Creation and archive require OP. Membership changes permit OP or an Organization Manager after the organization has been bootstrapped. Setting a membership currently replaces its complete role set with the one supplied role.
+Creation and archive require OP. Membership listing and changes permit OP or an Organization Manager after the organization has been bootstrapped. ROLE arguments provide command completion; `role describe` reports both a human-readable summary and the exact expanded permissions. Setting a membership currently replaces its complete role set with the one supplied role. Authorization failures are reported in chat and the action bar rather than being hidden as unavailable command branches.
+
+Speaker and Audio Controller configuration screens display the server-resolved current owner and permission state. Save remains on screen until the server acknowledges success, while a rejected save shows its reason without discarding the draft. The Transfer screen supports request, request-ID clipboard copy, target acceptance/rejection and source cancellation. These are convenience surfaces only: every action rechecks the loaded object identity, distance, ownership revision and current server authorization.
 
 OP may bypass target acceptance only with a nonblank reason. The override is audited. A committed completion event is authoritative: it is written before the server-thread NBT update, and startup reconciliation reapplies it if a crash occurred between those steps. If the event transaction cannot be written, ownership is not changed.
 

@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## Dynamic Speech Milestone 2.5 Ownership management UX checkpoint — 2026-08-05
+
+This checkpoint removes client-side ownership guessing and makes organization and world-object authorization visible and actionable in commands and block configuration screens.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — Ownership management UX and save acknowledgement |
+| Commit | `909687b` |
+| Date | 2026-08-05 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17 selected explicitly through `JAVA_HOME` |
+| Commands | repeated `rtk test .\\gradlew.bat :common:test`; `rtk test .\\gradlew.bat test build --no-daemon`; `rtk test .\\gradlew.bat :forge:runGameTestServer --no-daemon`; `rtk git diff --check` |
+| Passed | 228 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed. Organization-management coverage now includes Manager-only member listing and denial for a Builder. Compilation covers the new bounded access/result packets and client screens. |
+| Failed | 0 final automated checks |
+| Skipped | Manual dedicated-server GUI checks with two authenticated non-OP players: live owner-name display, permission revocation while a screen is open, save denial retention, requestId clipboard copy and target-side transfer acceptance |
+| Manual checks | Inspected the C2S handlers to confirm distance, current BlockEntity identity and current authorization are rechecked for access, save and every transfer action. Confirmed Save screens close only after an explicit successful S2C result; denial is retained in the screen and also sent to the action bar. |
+| Known limitations | The block GUI manages ownership transfer but organization creation/membership remains command-based. Personal GUI targets accept an online player name or UUID. Public ownership management remains OP-only until Public grants receive a management surface. |
+| Evidence / CI URL | Local command and Forge GameTest output in this Codex task; commit is local and no CI URL is available until pushed |
+
 ## Dynamic Speech Milestone 2.5 Organization ownership operations checkpoint — 2026-08-05
 
 This checkpoint makes organization membership, placement ownership and two-sided ownership transfer executable from the dedicated server command surface while retaining server-authoritative validation.

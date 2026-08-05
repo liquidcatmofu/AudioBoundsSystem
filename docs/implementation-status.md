@@ -154,7 +154,11 @@ Organization and world ownership operations are now executable through server co
 
 Ownership transfer now supports an expiring request, target-side acceptance/rejection, source cancellation and reason-required OP override. Completion atomically records the `COMPLETED` management snapshot before applying the incremented BlockEntity ownership revision. Acceptance is safely retryable after an interruption, and the first server tick reconciles committed transfer chains when NBT application was missed. Commands require the live block position for completion, preventing a request ID from being applied to a different object.
 
-Remaining gaps are explicit scope/reviewer provenance in Catalog and pronunciation entries, Public grant operations, authenticated organization/ownership WebUI and static Audio Library ownership enforcement. Client configuration screens do not yet receive a server-computed permission snapshot, so an unauthorized Organization/Public editor may see editable controls even though the server rejects the mutation. Milestone 2.5 is therefore not yet a complete multiplayer authorization feature.
+Speaker and Controller configuration screens now request a server-computed owner label and configure/trigger/link/transfer permission snapshot. Controller Play/Stop/Save and Speaker Save reflect that snapshot, both screens state when configuration is forbidden, and a save no longer closes the screen until the server explicitly acknowledges success. A denial remains visible in the screen and is also sent to the action bar. The embedded ownership screen can request a Personal/Organization/Public transfer, copy its request ID, and accept, reject or cancel it while the server rechecks distance, object ID, revision and current authority.
+
+Organization commands now include Manager-authorized `member list`, ROLE completion, ROLE summaries and exact expanded permissions. Permission failures are no longer hidden by Brigadier OP predicates: attempted create/archive/override operations reach the service and return a chat plus action-bar denial to a non-OP caller.
+
+Remaining gaps are explicit scope/reviewer provenance in Catalog and pronunciation entries, Public grant operations, authenticated organization administration WebUI and static Audio Library ownership enforcement. Milestone 2.5 is therefore not yet a complete multiplayer authorization feature.
 
 ## Build and modules
 
