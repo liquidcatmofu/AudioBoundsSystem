@@ -25,7 +25,9 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.BlockPos;
 
@@ -208,28 +210,48 @@ public final class ABSCommands {
     }
 
     private static int executeTransferRequestPersonal(CommandContext<CommandSourceStack> ctx) {
-        return execute(ctx, () -> requestTransfer(ctx,
-                WorldObjectOwner.personal(EntityArgument.getPlayer(ctx, "player").getUUID())));
+        try {
+            return executeTransferRequest(ctx,
+                    WorldObjectOwner.personal(EntityArgument.getPlayer(ctx, "player").getUUID()));
+        } catch (Exception exception) {
+            return fail(ctx, exception);
+        }
     }
 
     private static int executeTransferRequestOrganization(CommandContext<CommandSourceStack> ctx) {
-        return execute(ctx, () -> requestTransfer(ctx,
-                WorldObjectOwner.organization(organizationId(ctx))));
+        try {
+            return executeTransferRequest(ctx,
+                    WorldObjectOwner.organization(organizationId(ctx)));
+        } catch (Exception exception) {
+            return fail(ctx, exception);
+        }
     }
 
     private static int executeTransferRequestPublic(CommandContext<CommandSourceStack> ctx) {
-        return execute(ctx, () -> requestTransfer(ctx, WorldObjectOwner.publicOwnership()));
+        try {
+            return executeTransferRequest(ctx, WorldObjectOwner.publicOwnership());
+        } catch (Exception exception) {
+            return fail(ctx, exception);
+        }
     }
 
-    private static String requestTransfer(CommandContext<CommandSourceStack> ctx,
-                                          WorldObjectOwner target) throws Exception {
+    private static int executeTransferRequest(CommandContext<CommandSourceStack> ctx,
+                                              WorldObjectOwner target) throws Exception {
         CommandSourceStack source = ctx.getSource();
         OwnedWorldObject object = ownedObject(ctx);
         OwnershipTransferRequest request = transfers().request(
                 actor(source), isOperator(source), requireIdentity(object), target,
                 Instant.now(), OwnershipTransferService.DEFAULT_EXPIRY);
-        return "[ABS] 所有権移転を申請しました。requestId=" + request.requestId()
-                + "（24時間有効）";
+        String requestId = request.requestId().toString();
+        Component copyableId = Component.literal(requestId).setStyle(Style.EMPTY
+                .withUnderlined(true).withColor(0x55FFFF)
+                .withClickEvent(new ClickEvent(
+                        ClickEvent.Action.COPY_TO_CLIPBOARD, requestId)));
+        source.sendSuccess(() -> Component.literal(
+                        "[ABS] 所有権移転を申請しました。requestId=")
+                .append(copyableId)
+                .append(Component.literal("（クリックでコピー・24時間有効）")), false);
+        return Command.SINGLE_SUCCESS;
     }
 
     private static int executeTransferAccept(CommandContext<CommandSourceStack> ctx) {
@@ -332,10 +354,14 @@ public final class ABSCommands {
             ctx.getSource().sendSuccess(() -> Component.literal(message), false);
             return Command.SINGLE_SUCCESS;
         } catch (Exception exception) {
-            ctx.getSource().sendFailure(Component.literal(
-                    "[ABS] " + exception.getMessage()));
-            return 0;
+            return fail(ctx, exception);
         }
+    }
+
+    private static int fail(CommandContext<CommandSourceStack> ctx, Exception exception) {
+        ctx.getSource().sendFailure(Component.literal(
+                "[ABS] " + exception.getMessage()));
+        return 0;
     }
 
     private static int executeForPlayer(CommandContext<CommandSourceStack> ctx,

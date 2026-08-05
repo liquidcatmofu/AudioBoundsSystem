@@ -443,7 +443,7 @@ Until the authenticated management WebUI is added, the executable transfer surfa
 /abs ownership transfer override <x> <y> <z> <request-id> <reason>
 ```
 
-The request ID is the UUID returned by the request command. Accept and OP override require the loaded block position so the service verifies the immutable object ID and expected ownership revision before applying NBT. OP override is permission-level 2 and always requires an audit reason.
+The request ID is the UUID returned by the request command and is clickable in chat to copy it to the clipboard. Accept and OP override require the loaded block position so the service verifies the immutable object ID and expected ownership revision before applying NBT. OP override is permission-level 2 and always requires an audit reason.
 
 Organization bootstrap and membership commands are:
 
