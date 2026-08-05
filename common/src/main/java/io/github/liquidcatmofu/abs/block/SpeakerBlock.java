@@ -6,6 +6,7 @@ import io.github.liquidcatmofu.abs.client.AudioBoundsSystemClient;
 import io.github.liquidcatmofu.abs.config.SpeakerTomlConfig;
 import io.github.liquidcatmofu.abs.init.ABSBlockEntities;
 import io.github.liquidcatmofu.abs.server.WorldObjectAccess;
+import io.github.liquidcatmofu.abs.server.WorldObjectPlacementSelections;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.core.BlockPos;
@@ -50,7 +51,9 @@ public class SpeakerBlock extends BaseEntityBlock {
         super.setPlacedBy(level, pos, state, placer, stack);
         if (placer instanceof ServerPlayer player
                 && level.getBlockEntity(pos) instanceof SpeakerBlockEntity speaker) {
-            speaker.initializePersonalOwnership(player.getUUID());
+            boolean operator = player.getServer().getPlayerList().isOp(player.getGameProfile());
+            speaker.initializeOwnership(WorldObjectPlacementSelections.consume(
+                    player, operator, java.time.Instant.now()));
             SpeakerTomlConfig.save(level, speaker);
         }
     }

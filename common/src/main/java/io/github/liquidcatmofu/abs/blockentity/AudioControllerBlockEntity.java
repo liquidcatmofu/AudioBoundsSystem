@@ -31,7 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-public class AudioControllerBlockEntity extends BlockEntity {
+public class AudioControllerBlockEntity extends BlockEntity implements OwnedWorldObject {
     private static final String KEY_CONTROLLER_ID       = "ControllerId";
     private static final String KEY_TARGET_SPEAKERS      = "TargetSpeakers";
     private static final String KEY_REDSTONE_QUEUES      = "RedstoneQueues";
@@ -48,6 +48,7 @@ public class AudioControllerBlockEntity extends BlockEntity {
     private WorldObjectIdentity worldObjectIdentity;
     private int lastRedstoneSignal;
     private boolean needsInitialRedstoneSync = true;
+    private boolean needsOwnershipReconciliation = true;
 
     private List<ControllerQueuePlan.Step> activeQueue = List.of();
     private int activeQueueIndex;
@@ -88,10 +89,14 @@ public class AudioControllerBlockEntity extends BlockEntity {
     }
 
     public void initializePersonalOwnership(UUID playerId) {
+        initializeOwnership(WorldObjectOwner.personal(playerId));
+    }
+
+    public void initializeOwnership(WorldObjectOwner owner) {
         if (worldObjectIdentity != null) {
             throw new IllegalStateException("controller ownership is already initialized");
         }
-        worldObjectIdentity = WorldObjectIdentity.placedBy(playerId);
+        worldObjectIdentity = WorldObjectIdentity.placed(owner);
         setChanged();
     }
 
@@ -100,6 +105,20 @@ public class AudioControllerBlockEntity extends BlockEntity {
             throw new IllegalStateException("controller ownership is not initialized");
         }
         worldObjectIdentity = worldObjectIdentity.transfer(target, expectedRevision);
+        setChanged();
+        syncToClients();
+    }
+
+    @Override
+    public void reconcileCommittedOwnership(WorldObjectIdentity identity) {
+        if (identity == null || worldObjectIdentity == null
+                || !identity.objectId().equals(worldObjectIdentity.objectId())
+                || identity.ownershipRevision() < worldObjectIdentity.ownershipRevision()
+                || (identity.ownershipRevision() == worldObjectIdentity.ownershipRevision()
+                && !identity.equals(worldObjectIdentity))) {
+            throw new IllegalArgumentException("invalid reconciled controller ownership");
+        }
+        worldObjectIdentity = identity;
         setChanged();
         syncToClients();
     }
@@ -320,6 +339,11 @@ public class AudioControllerBlockEntity extends BlockEntity {
     public static void serverTick(Level level, BlockPos pos, BlockState state, AudioControllerBlockEntity controller) {
         if (!(level instanceof ServerLevel serverLevel)) {
             return;
+        }
+
+        if (controller.needsOwnershipReconciliation) {
+            controller.needsOwnershipReconciliation = false;
+            io.github.liquidcatmofu.abs.server.WorldObjectOwnershipReconciliation.reconcile(controller);
         }
 
         if (controller.needsInitialRedstoneSync) {

@@ -49,6 +49,7 @@ public class ABSServerLifecycle {
         PlayerEvent.PLAYER_JOIN.register(SpeakerPlaybackTracker::syncPlayer);
         PlayerEvent.PLAYER_QUIT.register(player -> {
             AudioTransferService.playerDisconnected(player.getUUID());
+            WorldObjectPlacementSelections.playerDisconnected(player.getUUID());
             WebRpcService.playerDisconnected(player);
         });
 
@@ -62,6 +63,7 @@ public class ABSServerLifecycle {
                 PronunciationDictionary.init(worldRoot);
                 authorizationService = new DefaultSpeechAuthorizationService();
                 SpeechAuthorizationServiceRegistry.set(authorizationService);
+                WorldObjectPlacementSelections.start(authorizationService);
             } catch (java.io.IOException e) {
                 throw new IllegalStateException("Failed to initialize ABS audio stores", e);
             }
@@ -79,6 +81,7 @@ public class ABSServerLifecycle {
             WebSessionStore.clear();
             SpeakerPlaybackTracker.clear();
             SpeechAuthorizationServiceRegistry.clear(authorizationService);
+            WorldObjectPlacementSelections.stop();
             authorizationService = null;
         });
     }

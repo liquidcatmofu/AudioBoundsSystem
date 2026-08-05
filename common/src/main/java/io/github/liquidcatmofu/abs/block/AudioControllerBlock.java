@@ -3,6 +3,7 @@ package io.github.liquidcatmofu.abs.block;
 import io.github.liquidcatmofu.abs.blockentity.AudioControllerBlockEntity;
 import io.github.liquidcatmofu.abs.client.AudioBoundsSystemClient;
 import io.github.liquidcatmofu.abs.init.ABSBlockEntities;
+import io.github.liquidcatmofu.abs.server.WorldObjectPlacementSelections;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.core.BlockPos;
@@ -43,9 +44,11 @@ public class AudioControllerBlock extends BaseEntityBlock {
     public void setPlacedBy(Level level, BlockPos pos, BlockState state,
                             @Nullable LivingEntity placer, ItemStack stack) {
         super.setPlacedBy(level, pos, state, placer, stack);
-        if (!level.isClientSide && placer instanceof Player player
+        if (!level.isClientSide && placer instanceof net.minecraft.server.level.ServerPlayer player
                 && level.getBlockEntity(pos) instanceof AudioControllerBlockEntity controller) {
-            controller.initializePersonalOwnership(player.getUUID());
+            boolean operator = player.getServer().getPlayerList().isOp(player.getGameProfile());
+            controller.initializeOwnership(WorldObjectPlacementSelections.consume(
+                    player, operator, java.time.Instant.now()));
         }
     }
 

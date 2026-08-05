@@ -16,8 +16,11 @@ public record WorldObjectIdentity(
     }
 
     public static WorldObjectIdentity placedBy(UUID playerId) {
-        return new WorldObjectIdentity(
-                WorldObjectId.create(), WorldObjectOwner.personal(playerId), 0);
+        return placed(WorldObjectOwner.personal(playerId));
+    }
+
+    public static WorldObjectIdentity placed(WorldObjectOwner owner) {
+        return new WorldObjectIdentity(WorldObjectId.create(), owner, 0);
     }
 
     public WorldObjectIdentity transfer(WorldObjectOwner target, long expectedRevision) {
