@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## Dynamic Speech Milestone 2.5 Destructive confirmation checkpoint — 2026-08-05
+
+This checkpoint makes organization archive a confirmed destructive operation and removes the final block-target input from transfer acceptance.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — Archive confirmation and object-ID location |
+| Commit | `b8d7c10` |
+| Date | 2026-08-05 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Gradle 8.8; Eclipse Temurin 17 selected explicitly through `JAVA_HOME` |
+| Commands | `rtk test .\\gradlew.bat :common:test`; `rtk test .\\gradlew.bat test build --no-daemon`; `rtk test .\\gradlew.bat :forge:runGameTestServer --no-daemon`; XML result aggregation; `rtk git diff --check` |
+| Passed | 232 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed. New tests verify archive confirmations are actor/organization bound, single-use, reason preserving and expired at the exact 60-second boundary. |
+| Failed | 0 final automated checks |
+| Skipped | Manual click-through of the archive confirmation component; requestId-only acceptance with the target chunk loaded and unloaded; GameTest does not execute interactive Brigadier chat components |
+| Manual checks | Confirmed the first archive command performs no management-state mutation, confirm rechecks current OP authority, tokens clear at server lifecycle boundaries, and transfer lookup validates that the registered loaded BlockEntity still has the request's immutable object ID. |
+| Known limitations | Object-ID location is deliberately limited to loaded chunks. A request remains valid when its object is unloaded, but accept/override reports that the target chunk must be loaded before completion. LuckPerms and simplified authorization modes are proposed contracts only, not implemented in this checkpoint. |
+| Evidence / CI URL | Local command and Forge GameTest output in this Codex task; commit is local and no CI URL is available until pushed |
+
 ## Dynamic Speech Milestone 2.5 Organization authority correction — 2026-08-05
 
 This checkpoint corrects a command-layer OP bypass found by manual multiplayer testing and simplifies ownership transfer discovery and targeting.

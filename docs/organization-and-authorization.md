@@ -445,7 +445,7 @@ Until the authenticated management WebUI is added, the executable transfer surfa
 /abs ownership transfer override <request-id> <reason>
 ```
 
-Request, accept and OP override use the Speaker or Controller the player is looking at within eight blocks, so coordinates are not command arguments. The request ID is clickable in chat, available through `transfer list`, and Tab-completed only from active requests visible to that actor. The Transfer screen automatically fills the active request for its own object. Accept and OP override still verify the immutable object ID and expected ownership revision before applying NBT.
+Request uses the Speaker or Controller the player is looking at within eight blocks, so coordinates are not command arguments. Accept and OP override need only the request ID: it is already bound to an immutable object ID, source, target and ownership revision. The server resolves only a loaded BlockEntity with that object ID and asks the operator to load the target chunk if it cannot be found. Request IDs are clickable in chat, available through `transfer list`, and Tab-completed only from active requests visible to that actor. The Transfer screen automatically fills the active request for its own object.
 
 The request record is required for ordinary transfer because the source and target are separate authorization decisions and both decisions must be durable and auditable. It does not need to be managed as a raw UUID in normal GUI use. `override` is an OP-only recovery action for an existing request when target acceptance cannot be obtained; it skips target acceptance, not source/revision validation, and always records a nonblank reason. It is not a normal unilateral transfer shortcut.
 
@@ -462,6 +462,8 @@ Organization bootstrap and membership commands are:
 ```
 
 Creation and archive require actual command-source OP authority. Membership listing and changes permit OP or an Organization Manager after the organization has been bootstrapped. ROLE arguments provide command completion; `role describe` reports both a human-readable summary and the exact expanded permissions. Setting a membership currently replaces its complete role set with the one supplied role. Rejection and membership-removal reasons are optional context; organization archive and OP transfer override reasons remain mandatory audit evidence. Authorization failures are reported in chat and the action bar rather than being hidden as unavailable command branches.
+
+Archive is a confirmed destructive operation. The first command performs no mutation and returns a red confirmation action valid for 60 seconds. Its token is bound to the requesting actor, organization and reason, is single-use, is cleared on server restart and cannot be confirmed after the actor loses OP authority.
 
 Speaker and Audio Controller configuration screens display the server-resolved current owner and permission state. Save remains on screen until the server acknowledges success, while a rejected save shows its reason without discarding the draft. The Transfer screen supports request, request-ID clipboard copy, target acceptance/rejection and source cancellation. These are convenience surfaces only: every action rechecks the loaded object identity, distance, ownership revision and current server authorization.
 
@@ -572,3 +574,19 @@ World-object NBT remains the runtime owner mirror. Ownership-transfer completion
 ## Deferred integrations
 
 Vanilla `/team`, FTB Teams and CC:Tweaked-specific bindings are not required for Milestone 2.5. Core exposes adapter-neutral actor and grant seams. Optional integration modules may be added later without changing organization persistence or permission semantics.
+
+### Proposed LuckPerms adapter
+
+LuckPerms support should be an optional adapter, not a hard Core dependency. Core will query an `ExternalPermissionProvider` returning `ALLOW`, `DENY` or `UNDEFINED`; the default implementation always returns `UNDEFINED`. A future adapter may map nodes such as `abs.organization.<organization-id>.<permission>`, `abs.public.<permission>` and a narrowly documented administrative node. Organization membership, ownership and audit provenance remain in ABS rather than being inferred from LuckPerms groups.
+
+The merge rule must be explicit before implementation. The proposed safe default is: explicit external `DENY` overrides an internal role grant, external `ALLOW` adds authority, `UNDEFINED` leaves the ABS decision unchanged, and vanilla OP remains the final recovery authority. Archive and OP transfer override still require their ABS confirmation/reason safeguards even when authority originates externally.
+
+### Proposed authorization modes
+
+A future server configuration may offer:
+
+- `SCOPED` — current organization, owner and grant enforcement; default for multiplayer;
+- `TRUSTED_SERVER` — all authenticated players may perform routine playback/configuration actions, while archive, override, audit and other destructive administration remain OP-only;
+- `OWNER_OR_OP` — Personal ownership and OP recovery without organization role expansion; existing Organization-owned objects fail closed to OP rather than becoming public.
+
+There will be no mode that disables validation, audit invariants or destructive-operation confirmation entirely. Mode changes require a server restart, emit a prominent startup warning outside `SCOPED`, and never rewrite stored ownership automatically.

@@ -67,7 +67,7 @@ Exit: prepared assets are addressable independently of display paths and revisio
 
 ## Milestone 2.5 — Organizations, authorization and world ownership
 
-Status: Implementation in progress. Core organization/actor/scope/permission/ownership contracts, scoped Semantic ID factories, transfer/audit records, unified atomic management state, Runtime Speech access enforcement, world-object ownership enforcement, command-based organization membership, server-validated placement-scope selection, committed two-sided transfer/reconciliation and server-authoritative Speaker/Controller ownership UX are implemented through `c4ca1e0`. The non-OP organization command bypass found during manual multiplayer testing is corrected. Explicit review provenance, Public grant operations, authenticated organization administration WebUI and static Audio Library ownership remain. The normative contract is [organization-and-authorization.md](organization-and-authorization.md) and ADR-029. Milestone 3 begins only after this authorization milestone is complete.
+Status: Implementation in progress. Core organization/actor/scope/permission/ownership contracts, scoped Semantic ID factories, transfer/audit records, unified atomic management state, Runtime Speech access enforcement, world-object ownership enforcement, command-based organization membership, server-validated placement-scope selection, committed two-sided transfer/reconciliation and server-authoritative Speaker/Controller ownership UX are implemented through `b8d7c10`. The non-OP organization command bypass found during manual multiplayer testing is corrected, archive requires a second actor-bound confirmation, and transfer acceptance resolves its object from request ID alone. Explicit review provenance, Public grant operations, authenticated organization administration WebUI and static Audio Library ownership remain. The normative contract is [organization-and-authorization.md](organization-and-authorization.md) and ADR-029. Milestone 3 begins only after this authorization milestone is complete.
 
 1. Add Public and Organization Dynamic Speech scopes plus distinct Personal/Organization/Public static-audio ownership, immutable organization IDs, tombstones, membership, multi-role permission expansion and OP override.
 2. Add Player, Automation, Integration, System and Anonymous actors, the sealed authorization-scope hierarchy and non-persistable server-issued access handles.
@@ -81,6 +81,8 @@ Status: Implementation in progress. Core organization/actor/scope/permission/own
 10. Verify cross-organization isolation, company-specific pronunciation, Public read-only compatibility, Archived/Tombstoned rules, non-persisted handle issuance, audit atomicity, narrow automation grants, transfer acceptance, OP recovery and world-object ownership through unit/component/GameTest/manual multiplayer checks.
 
 Exit: two organizations can safely maintain different readings for identical display text, place and operate separately owned world objects, and expose approved Public speech to an unmodified integration without granting mutation or synthesis authority.
+
+Post-Milestone 2.5 compatibility work may add the proposed optional LuckPerms permission provider and restart-bound `TRUSTED_SERVER` / `OWNER_OR_OP` modes documented in [organization-and-authorization.md](organization-and-authorization.md). These do not weaken archive confirmation, OP recovery auditing or ownership persistence invariants.
 
 ## Milestone 3 — Inventory, preparation and coverage foundation
 
