@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## Ownership management terminal — 2026-08-06
+
+This checkpoint adds the in-game management item for session-scoped placement ownership and read-only organization/ROLE inspection.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — Ownership management terminal |
+| Commit | `0caba2a` |
+| Date | 2026-08-06 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Fabric Loader 0.19.3; Gradle 8.8; Eclipse Temurin 17.0.20 |
+| Commands | JSON resource inspection; `./gradlew :common:compileJava :common:compileTestJava`; `./gradlew :common:test build --no-daemon`; `./gradlew :forge:runGameTestServer --no-daemon`; XML result aggregation; production JAR entry inspection; `git diff --check` |
+| Passed | 234 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed. Both production loader JARs contain the item model and localized resources. The client/server terminal state, bounded 256-option list, server-revalidated selection and disconnect cleanup compile for both loaders. |
+| Failed | 0 final automated checks |
+| Skipped | Interactive Forge and Fabric checks of Creative-tab registration, tooltip, ordinary-use screen opening, ROLE/disabled-scope rendering, selection application, Sneak-use cycling, block placement, command-to-session conversion and logout reset remain manual. |
+| Manual checks | User requested an item-based selector after accepting the command selection and ownership-transfer UX. No interactive check of this new item has yet been reported. |
+| Known limitations | Organization membership editing remains command-only. The item has no survival recipe and temporarily reuses Minecraft's writable-book texture; a dedicated texture and recipe are deferred until the interaction is accepted. The screen shows at most 254 organizations plus Personal and Public. |
+| Evidence / CI URL | Local build/test XML, production JAR inspection and Forge GameTest log in this Codex task; no CI URL is available until pushed |
+
 ## Ownership-transfer post-operation refresh — 2026-08-06
 
 This correction makes successful and rejected transfer operations visibly settle in the open ownership screen instead of leaving the pre-operation request and controls in place.
