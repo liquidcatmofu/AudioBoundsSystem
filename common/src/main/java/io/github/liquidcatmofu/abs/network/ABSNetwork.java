@@ -14,8 +14,11 @@ import io.github.liquidcatmofu.abs.authorization.WorldObjectIdentity;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectAccessPolicy;
 import io.github.liquidcatmofu.abs.client.ClientPacketHandler;
+import io.github.liquidcatmofu.abs.client.AudioBoundsSystemClient;
 import io.github.liquidcatmofu.abs.client.LibraryEntryInfo;
 import io.github.liquidcatmofu.abs.client.LibraryFolderInfo;
+import io.github.liquidcatmofu.abs.client.PlacementManagementOption;
+import io.github.liquidcatmofu.abs.client.PlacementManagementState;
 import io.github.liquidcatmofu.abs.client.WorldObjectAccessInfo;
 import io.github.liquidcatmofu.abs.client.WorldObjectTransferInfo;
 import io.github.liquidcatmofu.abs.client.audio.SpeakerAudioManager;
@@ -40,6 +43,7 @@ import io.github.liquidcatmofu.abs.library.SequenceEntry;
 import io.github.liquidcatmofu.abs.library.TtsEntry;
 import io.github.liquidcatmofu.abs.server.AudioTransferService;
 import io.github.liquidcatmofu.abs.server.WorldObjectAccess;
+import io.github.liquidcatmofu.abs.server.WorldObjectPlacementSelections;
 import io.github.liquidcatmofu.abs.server.web.WebRpcService;
 import io.netty.buffer.Unpooled;
 import net.fabricmc.api.EnvType;
@@ -96,6 +100,10 @@ public final class ABSNetwork {
             new ResourceLocation("abs", "world_object_operation_result");
     public static final ResourceLocation WORLD_OBJECT_TRANSFER_OPERATION =
             new ResourceLocation("abs", "world_object_transfer_operation");
+    public static final ResourceLocation OWNERSHIP_MANAGEMENT_STATE =
+            new ResourceLocation("abs", "ownership_management_state");
+    public static final ResourceLocation OWNERSHIP_MANAGEMENT_SELECT =
+            new ResourceLocation("abs", "ownership_management_select");
 
     // ライブラリブラウザ用パケット
     public static final ResourceLocation REQUEST_LIBRARY_FOLDERS  = new ResourceLocation("abs", "req_lib_folders");
@@ -125,6 +133,36 @@ public final class ABSNetwork {
                     ctx.queue(() -> {
                         if (ctx.getPlayer() instanceof ServerPlayer player) {
                             handleWorldObjectTransfer(player, pos, action, value1, value2);
+                        }
+                    });
+                });
+
+        NetworkManager.registerReceiver(NetworkManager.Side.C2S, OWNERSHIP_MANAGEMENT_SELECT,
+                (buf, ctx) -> {
+                    String kind = buf.readUtf(16);
+                    String identity = buf.readUtf(128);
+                    ctx.queue(() -> {
+                        if (!(ctx.getPlayer() instanceof ServerPlayer player)) return;
+                        boolean operator = player.getServer().getPlayerList()
+                                .isOp(player.getGameProfile());
+                        try {
+                            switch (kind.toUpperCase(java.util.Locale.ROOT)) {
+                                case "PERSONAL" -> WorldObjectPlacementSelections
+                                        .selectSessionPersonal(player);
+                                case "ORGANIZATION" -> WorldObjectPlacementSelections
+                                        .selectSessionOrganization(player,
+                                                new OrganizationId(identity), operator, Instant.now());
+                                case "PUBLIC" -> WorldObjectPlacementSelections
+                                        .selectSessionPublic(player, operator);
+                                default -> throw new IllegalArgumentException("設置帰属の種類が不正です");
+                            }
+                            openOwnershipManagement(player, true, true,
+                                    "設置帰属を変更しました。");
+                        } catch (RuntimeException exception) {
+                            String detail = exception.getMessage() == null
+                                    ? exception.getClass().getSimpleName() : exception.getMessage();
+                            openOwnershipManagement(player, true, false,
+                                    "設置帰属を変更できません: " + detail);
                         }
                     });
                 });
@@ -411,6 +449,30 @@ public final class ABSNetwork {
                             pos, operation, success, message, copyValue));
                 });
 
+        NetworkManager.registerReceiver(NetworkManager.Side.S2C, OWNERSHIP_MANAGEMENT_STATE,
+                (buf, ctx) -> {
+                    String currentDisplay = buf.readUtf(256);
+                    String lifetimeDisplay = buf.readUtf(128);
+                    boolean sessionSelection = buf.readBoolean();
+                    boolean operationResult = buf.readBoolean();
+                    boolean success = buf.readBoolean();
+                    String message = buf.readUtf(512);
+                    int count = buf.readVarInt();
+                    if (count < 0 || count > WorldObjectPlacementSelections.MAXIMUM_MANAGEMENT_CHOICES) {
+                        throw new IllegalArgumentException("invalid ownership management option count");
+                    }
+                    List<PlacementManagementOption> options = new ArrayList<>(count);
+                    for (int i = 0; i < count; i++) {
+                        options.add(new PlacementManagementOption(
+                                buf.readUtf(16), buf.readUtf(128), buf.readUtf(256),
+                                buf.readUtf(256), buf.readBoolean(), buf.readBoolean()));
+                    }
+                    PlacementManagementState state = new PlacementManagementState(
+                            currentDisplay, lifetimeDisplay, sessionSelection, options,
+                            operationResult, success, message);
+                    ctx.queue(() -> AudioBoundsSystemClient.openOwnershipManagement(state));
+                });
+
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, OPEN_WEB_UI, (buf, ctx) ->
                 ctx.queue(() -> ClientWebServer.INSTANCE.open()));
 
@@ -535,6 +597,37 @@ public final class ABSNetwork {
             response.writeBoolean(canCancel);
         }
         NetworkManager.sendToPlayer(player, WORLD_OBJECT_ACCESS_RESPONSE, response);
+    }
+
+    public static void openOwnershipManagement(
+            ServerPlayer player, boolean operationResult, boolean success, String message) {
+        boolean operator = player.getServer().getPlayerList().isOp(player.getGameProfile());
+        Instant now = Instant.now();
+        var selection = WorldObjectPlacementSelections.currentSelection(player);
+        var choices = WorldObjectPlacementSelections.managementChoices(
+                player, operator, now);
+        FriendlyByteBuf response = new FriendlyByteBuf(Unpooled.buffer());
+        response.writeUtf(placementOwnerDisplay(player, selection.owner()), 256);
+        String lifetime = selection.expiresAt().map(expiresAt -> now.isBefore(expiresAt)
+                        ? "終了: " + DISPLAY_TIME.format(expiresAt)
+                        : "期限切れ（選び直してください）")
+                .orElse("変更またはログアウトまで");
+        response.writeUtf(lifetime, 128);
+        response.writeBoolean(selection.expiresAt().isEmpty());
+        response.writeBoolean(operationResult);
+        response.writeBoolean(success);
+        response.writeUtf(message == null ? "" : message, 512);
+        response.writeVarInt(choices.size());
+        for (var choice : choices) {
+            response.writeUtf(choice.owner().kind().name(), 16);
+            response.writeUtf(choice.owner().organizationId()
+                    .map(OrganizationId::value).orElse(""), 128);
+            response.writeUtf(choice.displayName(), 256);
+            response.writeUtf(choice.detail(), 256);
+            response.writeBoolean(choice.selectable());
+            response.writeBoolean(choice.selected());
+        }
+        NetworkManager.sendToPlayer(player, OWNERSHIP_MANAGEMENT_STATE, response);
     }
 
     private static void handleWorldObjectTransfer(
@@ -667,6 +760,20 @@ public final class ABSNetwork {
         return WorldObjectAccess.can(player, new WorldObjectIdentity(
                 transfer.objectId(), owner, transfer.expectedOwnershipRevision()),
                 SpeechPermission.WORLD_OBJECT_TRANSFER);
+    }
+
+    private static String placementOwnerDisplay(ServerPlayer player, WorldObjectOwner owner) {
+        return switch (owner.kind()) {
+            case PERSONAL -> "Personal/" + player.getGameProfile().getName();
+            case ORGANIZATION -> {
+                OrganizationId organizationId = owner.organizationId().orElseThrow();
+                String displayName = ManagementState.snapshot().content().organizations().stream()
+                        .filter(value -> value.id().equals(organizationId))
+                        .map(value -> value.displayName()).findFirst().orElse(organizationId.value());
+                yield "Organization/" + displayName;
+            }
+            case PUBLIC -> "Public";
+        };
     }
 
     private static boolean canModifySpeaker(Player player, SpeakerBlockEntity speaker) {

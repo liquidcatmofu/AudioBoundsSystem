@@ -5,6 +5,9 @@
 
   "block.abs.speaker": "Speaker",
   "block.abs.audio_controller": "Audio Controller",
+  "item.abs.ownership_management": "ABS Management Terminal",
+  "tooltip.abs.ownership_management.use": "Right-click: Open ownership and organization information",
+  "tooltip.abs.ownership_management.shortcut": "Sneak + Right-click: Cycle placement ownership",
   "button.abs.controller.stop": "Stop",
   "message.abs.controller.stopped": "Controller playback stopped",
   "message.abs.controller.stop_denied": "You cannot stop this controller"

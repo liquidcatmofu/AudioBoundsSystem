@@ -9,11 +9,17 @@ navigation:
 
 SpeakerとControllerは、設置時に `Personal`、`Organization`、`Public` のいずれかへ帰属します。現在の所有者は各設定画面で確認できます。
 
+`ABS管理端末`を右クリックすると、現在の設置帰属、参加組織、ROLE、設置に使用できる帰属を確認・変更できます。端末から選んだ帰属は、変更またはログアウトまで有効です。Sneakしながら右クリックすると、利用可能な帰属を順番に切り替えます。端末はクリエイティブタブ、または `/give @s abs:ownership_management` で入手できます。
+
+画面に表示されても `WORLD_OBJECT_PLACE` を持たない組織は選択できません。Publicは現在OPだけが選択できます。端末やクライアントの表示は権限そのものではなく、設置時にはサーバーが組織状態と権限を再検査します。
+
 設置前の選択:
 
 - `/abs ownership place personal`
 - `/abs ownership place organization <organization>`
 - `/abs ownership place public`
+
+コマンド選択は既定で30分間です。末尾に1〜1440の分数を付けると有効時間を変更できます。
 
 移転は対象機器を8ブロック以内で見ながら申請します。座標入力は不要です。申請後の操作はrequest IDだけで行えます。
 

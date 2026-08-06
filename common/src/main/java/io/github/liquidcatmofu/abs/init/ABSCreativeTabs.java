@@ -22,6 +22,7 @@ public class ABSCreativeTabs {
 
     public static void register() {
         TABS.register();
-        CreativeTabRegistry.append(ABS_TAB, ABSItems.SPEAKER, ABSItems.AUDIO_CONTROLLER);
+        CreativeTabRegistry.append(ABS_TAB, ABSItems.SPEAKER, ABSItems.AUDIO_CONTROLLER,
+                ABSItems.OWNERSHIP_MANAGEMENT);
     }
 }

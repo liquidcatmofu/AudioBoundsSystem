@@ -374,9 +374,9 @@ An ABS management item exposes an ownership selector before placement. It lists:
 
 The selected placement context is stored server-side for the player and mirrored in the management item UI or tooltip for clarity. Any item NBT or client packet is only a requested scope. The server revalidates membership and permission at placement time. With no selection, Personal is the safe default. An invalid or expired organization selection rejects placement and preserves the block item rather than silently assigning another owner.
 
-The command selection is time-bounded. The default is 30 minutes, an explicit duration uses the server's wall clock rather than game ticks, and the confirmation reports the exact expiration time with an offset. The future management-item selection remains active until changed or logout. Ordinary use opens the management screen; a modified use may provide a safe ownership-selection shortcut. The same screen may later expose organization membership and role inspection, but authorization remains server-side and the item itself never carries authority.
+The command selection is time-bounded. The default is 30 minutes, an explicit duration uses the server's wall clock rather than game ticks, and the confirmation reports the exact expiration time with an offset. The management-item selection remains active until changed or logout. Ordinary use opens the management screen; Sneak-use cycles through currently selectable owners. The screen exposes organization membership and roles for inspection, but authorization remains server-side and the item itself never carries authority.
 
-The current implementation exposes this server-side selection as a 30-minute command context while the management item and WebUI are pending:
+The current implementation exposes both the session-scoped management item and a 30-minute command context:
 
 ```text
 /abs ownership place personal
@@ -385,6 +385,8 @@ The current implementation exposes this server-side selection as a 30-minute com
 ```
 
 Each command accepts an optional final duration in minutes from 1 through 1440. Successful selection reports the exact wall-clock expiration, and successful ABS block placement reports the owner in the action bar.
+
+The `abs:ownership_management` item opens the server-authored choice list on ordinary use. It includes Personal, organizations visible through membership or an explicit placement grant, and Public. Organizations without `WORLD_OBJECT_PLACE` and Public for a non-OP actor remain visible for inspection but cannot be selected. The server validates every selection packet again, retains item selection only for the player's current login session, and clears it on disconnect.
 
 Personal and Organization selection is available to an authorized player; Public selection is temporarily OP-only. The explicit selection remains active for repeated placement until changed or expired. If organization status, membership, role or OP status no longer permits it, the placement event is cancelled and the player must select again.
 

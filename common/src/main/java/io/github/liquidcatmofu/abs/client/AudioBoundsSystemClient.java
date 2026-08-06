@@ -6,6 +6,7 @@ import dev.architectury.event.events.client.ClientPlayerEvent;
 import dev.architectury.event.events.client.ClientTickEvent;
 import io.github.liquidcatmofu.abs.client.audio.SpeakerAudioManager;
 import io.github.liquidcatmofu.abs.client.gui.AudioControllerConfigScreen;
+import io.github.liquidcatmofu.abs.client.gui.OwnershipManagementScreen;
 import io.github.liquidcatmofu.abs.client.gui.SpeakerConfigScreen;
 import io.github.liquidcatmofu.abs.client.subtitle.SubtitleHudRenderer;
 import io.github.liquidcatmofu.abs.client.subtitle.SubtitleOverlayManager;
@@ -47,6 +48,15 @@ public final class AudioBoundsSystemClient {
     public static void openAudioControllerConfigScreen(BlockPos pos) {
         Minecraft minecraft = Minecraft.getInstance();
         minecraft.setScreen(new AudioControllerConfigScreen(pos, minecraft.screen));
+    }
+
+    public static void openOwnershipManagement(PlacementManagementState state) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.screen instanceof OwnershipManagementScreen screen) {
+            screen.updateState(state);
+        } else {
+            minecraft.setScreen(new OwnershipManagementScreen(state));
+        }
     }
 
     public static void stopAudioControllerPlayback(BlockPos pos) {
