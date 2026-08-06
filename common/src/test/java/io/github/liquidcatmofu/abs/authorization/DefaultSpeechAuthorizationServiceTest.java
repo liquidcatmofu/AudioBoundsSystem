@@ -1,9 +1,15 @@
 package io.github.liquidcatmofu.abs.authorization;
 
+import io.github.liquidcatmofu.abs.config.WorldOwnershipConfig;
 import io.github.liquidcatmofu.abs.speech.PronunciationDictionarySnapshot;
 import io.github.liquidcatmofu.abs.speech.SpeechCatalogSnapshot;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -24,6 +30,14 @@ class DefaultSpeechAuthorizationServiceTest {
             new SpeechAuthorizationScope(SpeechScope.publicScope());
     private static final SpeechAuthorizationScope ORGANIZATION_SCOPE =
             new SpeechAuthorizationScope(SpeechScope.organization(ORGANIZATION_ID));
+
+    @TempDir
+    Path temporary;
+
+    @AfterEach
+    void resetWorldOwnershipConfig() {
+        WorldOwnershipConfig.reset();
+    }
 
     @Test
     void anonymousPublicHandleCanResolveApprovedSpeechButCannotSynthesize() {
@@ -133,6 +147,46 @@ class DefaultSpeechAuthorizationServiceTest {
         assertTrue(service.canCancel(managerHandle, submitter, ORGANIZATION_SCOPE, NOW));
         assertFalse(service.canCancel(unrelated, submitter, ORGANIZATION_SCOPE, NOW));
         assertTrue(service.canCancel(operator, submitter, ORGANIZATION_SCOPE, NOW));
+    }
+
+    @Test
+    void publicWorldObjectsAreOpenToPlayersByDefault() {
+        UUID playerId = UUID.randomUUID();
+        WorldObjectAuthorizationScope scope = new WorldObjectAuthorizationScope(
+                WorldObjectOwner.publicOwnership(), new WorldObjectId(UUID.randomUUID()));
+        DefaultSpeechAuthorizationService service = service(emptyState());
+        SpeechAccessHandle handle = service.issueHandle(
+                SpeechActorRef.player(playerId), scope, NOW);
+
+        assertTrue(service.check(handle,
+                SpeechPermission.WORLD_OBJECT_CONFIGURE, NOW).allowed());
+        assertTrue(service.check(handle,
+                SpeechPermission.WORLD_OBJECT_BREAK, NOW).allowed());
+    }
+
+    @Test
+    void publicWorldObjectsCanBeRestrictedToOperators() throws IOException {
+        Path config = temporary.resolve("serverconfig")
+                .resolve(WorldOwnershipConfig.FILE_NAME);
+        Files.createDirectories(config.getParent());
+        Files.writeString(config, """
+                [ownership]
+                public_requires_op = true
+                default_placement_owner = "PERSONAL"
+                """);
+        WorldOwnershipConfig.load(temporary);
+
+        SpeechActorRef player = SpeechActorRef.player(UUID.randomUUID());
+        WorldObjectAuthorizationScope scope = new WorldObjectAuthorizationScope(
+                WorldObjectOwner.publicOwnership(), new WorldObjectId(UUID.randomUUID()));
+        DefaultSpeechAuthorizationService service = service(emptyState());
+        SpeechAccessHandle ordinary = service.issueHandle(player, scope, NOW);
+        SpeechAccessHandle operator = service.issueOperatorHandle(player, scope, NOW);
+
+        assertFalse(service.check(ordinary,
+                SpeechPermission.WORLD_OBJECT_CONFIGURE, NOW).allowed());
+        assertTrue(service.check(operator,
+                SpeechPermission.WORLD_OBJECT_CONFIGURE, NOW).allowed());
     }
 
     private static DefaultSpeechAuthorizationService service(ManagementStateSnapshot state) {

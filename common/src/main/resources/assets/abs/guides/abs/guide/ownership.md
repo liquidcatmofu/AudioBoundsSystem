@@ -11,7 +11,15 @@ SpeakerとControllerは、設置時に `Personal`、`Organization`、`Public` �
 
 `ABS管理端末`を右クリックすると、現在の設置帰属、参加組織、ROLE、設置に使用できる帰属を確認・変更できます。端末から選んだ帰属は、変更またはログアウトまで有効です。Sneakしながら右クリックすると、利用可能な帰属を順番に切り替えます。端末はクリエイティブタブ、または `/give @s abs:ownership_management` で入手できます。
 
-画面に表示されても `WORLD_OBJECT_PLACE` を持たない組織は選択できません。Publicは現在OPだけが選択できます。端末やクライアントの表示は権限そのものではなく、設置時にはサーバーが組織状態と権限を再検査します。
+画面に表示されても `WORLD_OBJECT_PLACE` を持たない組織は選択できません。端末やクライアントの表示は権限そのものではなく、設置時にはサーバーが組織状態と権限を再検査します。
+
+既定では全プレイヤーがPublicを選択でき、Public機器を設定・再生・リンク・撤去・移転できます。サーバー管理者はワールドの `serverconfig/abs-authorization.toml` でPublicをOP限定にできます。また、ログイン直後の既定帰属をPersonalまたはPublicから選べます。設定はサーバー再起動時に読み込まれます。
+
+```toml
+[ownership]
+public_requires_op = false
+default_placement_owner = "PERSONAL"
+```
 
 設置前の選択:
 

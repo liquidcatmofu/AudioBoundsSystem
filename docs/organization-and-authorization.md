@@ -369,7 +369,7 @@ An ABS management item exposes an ownership selector before placement. It lists:
 
 - Personal;
 - organizations in which the player has `WORLD_OBJECT_PLACE`;
-- Public only when the player has a Public placement grant;
+- Public for every player by default, or only OP when the world config enables OP-only Public ownership;
 - all choices for OP.
 
 The selected placement context is stored server-side for the player and mirrored in the management item UI or tooltip for clarity. Any item NBT or client packet is only a requested scope. The server revalidates membership and permission at placement time. With no selection, Personal is the safe default. An invalid or expired organization selection rejects placement and preserves the block item rather than silently assigning another owner.
@@ -386,20 +386,30 @@ The current implementation exposes both the session-scoped management item and a
 
 Each command accepts an optional final duration in minutes from 1 through 1440. Successful selection reports the exact wall-clock expiration, and successful ABS block placement reports the owner in the action bar.
 
-The `abs:ownership_management` item opens the server-authored choice list on ordinary use. It includes Personal, organizations visible through membership or an explicit placement grant, and Public. Organizations without `WORLD_OBJECT_PLACE` and Public for a non-OP actor remain visible for inspection but cannot be selected. The server validates every selection packet again, retains item selection only for the player's current login session, and clears it on disconnect.
+The `abs:ownership_management` item opens the server-authored choice list on ordinary use. It includes Personal, organizations visible through membership or an explicit placement grant, and Public. Organizations without `WORLD_OBJECT_PLACE` remain visible for inspection but cannot be selected. Public is selectable by every player in the default open mode and is display-only for non-OP players in OP-only mode. The server validates every selection packet again, retains item selection only for the player's current login session, and clears it on disconnect.
 
-Personal and Organization selection is available to an authorized player; Public selection is temporarily OP-only. The explicit selection remains active for repeated placement until changed or expired. If organization status, membership, role or OP status no longer permits it, the placement event is cancelled and the player must select again.
+Personal and Organization selection is available to an authorized player. Public world objects use one world-level mode: open to all players by default, or OP-only. The same mode governs placement, configuration, trigger, linking, breaking and transfer so the server never creates a Public object that its placer cannot operate. The explicit selection remains active for repeated placement until changed or expired. If organization status, membership, role or OP status no longer permits it, the placement event is cancelled and the player must select again.
+
+The world-scoped configuration is stored at `serverconfig/abs-authorization.toml` and loaded on server start:
+
+```toml
+[ownership]
+public_requires_op = false
+default_placement_owner = "PERSONAL"
+```
+
+`default_placement_owner` accepts `PERSONAL` or `PUBLIC`. When `PUBLIC` is combined with `public_requires_op = true`, OP players default to Public while non-OP players safely default to Personal and a startup warning is logged.
 
 ### World-object operations
 
 | Operation | Personal | Organization | Public |
 |---|---|---|---|
 | view configuration | owner or OP | `WORLD_OBJECT_VIEW` or OP | authenticated viewers by policy |
-| configure | owner or OP | `WORLD_OBJECT_CONFIGURE` or OP | Public configure grant or OP |
-| manual trigger/stop | owner or OP | `WORLD_OBJECT_TRIGGER` or OP | Public trigger grant or OP |
-| link Controller/Speaker | owner or OP on both | `WORLD_OBJECT_LINK` on both scopes | explicit permission on both resources |
-| break | owner or OP | `WORLD_OBJECT_BREAK` or OP | Public break grant or OP |
-| transfer ownership | owner plus target acceptance, or OP | `WORLD_OBJECT_TRANSFER` on source and placement/manage on target | Public transfer grant or OP |
+| configure | owner or OP | `WORLD_OBJECT_CONFIGURE` or OP | every Player in open mode; OP in OP-only mode |
+| manual trigger/stop | owner or OP | `WORLD_OBJECT_TRIGGER` or OP | every Player in open mode; OP in OP-only mode |
+| link Controller/Speaker | owner or OP on both | `WORLD_OBJECT_LINK` on both scopes | every Player in open mode; OP in OP-only mode |
+| break | owner or OP | `WORLD_OBJECT_BREAK` or OP | every Player in open mode; OP in OP-only mode |
+| transfer ownership | owner plus target acceptance, or OP | `WORLD_OBJECT_TRANSFER` on source and placement/manage on target | every Player in open mode; OP in OP-only mode |
 
 Removing a player's organization membership immediately removes their management access; it does not change ownership of already placed objects.
 

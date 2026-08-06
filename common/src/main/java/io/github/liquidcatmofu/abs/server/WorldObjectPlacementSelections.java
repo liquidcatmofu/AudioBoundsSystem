@@ -10,6 +10,7 @@ import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationService;
 import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
 import io.github.liquidcatmofu.abs.authorization.ManagementState;
+import io.github.liquidcatmofu.abs.config.WorldOwnershipConfig;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.chat.Component;
 
@@ -78,7 +79,7 @@ public final class WorldObjectPlacementSelections {
     public static PlacementSelection selectPublic(
             ServerPlayer player, boolean operator, Instant now, Duration lifetime) {
         requireStarted();
-        if (!operator) throw new SecurityException("Public placement currently requires OP");
+        requirePublicPlacement(operator);
         return selectTimed(player, WorldObjectOwner.publicOwnership(), now, lifetime);
     }
 
@@ -96,7 +97,7 @@ public final class WorldObjectPlacementSelections {
 
     public static void selectSessionPublic(ServerPlayer player, boolean operator) {
         requireStarted();
-        if (!operator) throw new SecurityException("Public placement currently requires OP");
+        requirePublicPlacement(operator);
         selectSession(player, WorldObjectOwner.publicOwnership());
     }
 
@@ -108,7 +109,7 @@ public final class WorldObjectPlacementSelections {
             ServerPlayer player, boolean operator, Instant now) {
         requireStarted();
         Selection selection = selections.get(player.getUUID());
-        if (selection == null) return Optional.of(WorldObjectOwner.personal(player.getUUID()));
+        if (selection == null) return Optional.of(defaultOwner(player, operator));
         if (selection.expiresAt().filter(expiresAt -> !now.isBefore(expiresAt)).isPresent()) {
             return Optional.empty();
         }
@@ -126,7 +127,8 @@ public final class WorldObjectPlacementSelections {
             } catch (SecurityException exception) {
                 return Optional.empty();
             }
-        } else if (owner.kind() == WorldObjectOwner.Kind.PUBLIC && !operator) {
+        } else if (owner.kind() == WorldObjectOwner.Kind.PUBLIC
+                && WorldOwnershipConfig.publicOwnershipRequiresOperator() && !operator) {
             return Optional.empty();
         }
         return Optional.of(owner);
@@ -139,7 +141,7 @@ public final class WorldObjectPlacementSelections {
     public static List<PlacementChoice> managementChoices(
             ServerPlayer player, boolean operator, Instant now) {
         requireStarted();
-        WorldObjectOwner selected = currentOwner(player);
+        WorldObjectOwner selected = currentOwner(player, operator);
         List<PlacementChoice> choices = new ArrayList<>();
         WorldObjectOwner personal = WorldObjectOwner.personal(player.getUUID());
         choices.add(new PlacementChoice(personal, "Personal/" + player.getGameProfile().getName(),
@@ -174,9 +176,12 @@ public final class WorldObjectPlacementSelections {
                 });
 
         WorldObjectOwner publicOwner = WorldObjectOwner.publicOwnership();
+        boolean publicSelectable = operator
+                || !WorldOwnershipConfig.publicOwnershipRequiresOperator();
         choices.add(new PlacementChoice(publicOwner, "Public",
-                operator ? "サーバー共有（OP）" : "サーバー共有（現在はOPのみ）",
-                operator, publicOwner.equals(selected)));
+                WorldOwnershipConfig.publicOwnershipRequiresOperator()
+                        ? "サーバー共有（OPのみ）" : "サーバー共有",
+                publicSelectable, publicOwner.equals(selected)));
         return List.copyOf(choices);
     }
 
@@ -185,7 +190,7 @@ public final class WorldObjectPlacementSelections {
         List<PlacementChoice> choices = managementChoices(player, operator, now).stream()
                 .filter(PlacementChoice::selectable).toList();
         if (choices.isEmpty()) throw new IllegalStateException("選択できる設置帰属がありません");
-        WorldObjectOwner current = currentOwner(player);
+        WorldObjectOwner current = currentOwner(player, operator);
         int currentIndex = -1;
         for (int i = 0; i < choices.size(); i++) {
             if (choices.get(i).owner().equals(current)) {
@@ -202,7 +207,8 @@ public final class WorldObjectPlacementSelections {
         Selection selection = selections.get(player.getUUID());
         if (selection == null) {
             return new PlacementSelectionState(
-                    WorldObjectOwner.personal(player.getUUID()), Optional.empty());
+                    defaultOwner(player, player.getServer().getPlayerList()
+                            .isOp(player.getGameProfile())), Optional.empty());
         }
         return new PlacementSelectionState(selection.owner(), selection.expiresAt());
     }
@@ -294,9 +300,23 @@ public final class WorldObjectPlacementSelections {
         }
     }
 
-    private static WorldObjectOwner currentOwner(ServerPlayer player) {
+    private static WorldObjectOwner currentOwner(ServerPlayer player, boolean operator) {
         Selection selection = selections.get(player.getUUID());
-        return selection == null ? WorldObjectOwner.personal(player.getUUID()) : selection.owner();
+        return selection == null ? defaultOwner(player, operator) : selection.owner();
+    }
+
+    private static WorldObjectOwner defaultOwner(ServerPlayer player, boolean operator) {
+        if (WorldOwnershipConfig.effectiveDefaultPlacementOwner(operator)
+                == WorldOwnershipConfig.DefaultPlacementOwner.PUBLIC) {
+            return WorldObjectOwner.publicOwnership();
+        }
+        return WorldObjectOwner.personal(player.getUUID());
+    }
+
+    private static void requirePublicPlacement(boolean operator) {
+        if (WorldOwnershipConfig.publicOwnershipRequiresOperator() && !operator) {
+            throw new SecurityException("Public placement requires OP on this server");
+        }
     }
 
     public record PlacementSelection(WorldObjectOwner owner, Instant expiresAt) {}

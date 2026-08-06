@@ -1,5 +1,7 @@
 package io.github.liquidcatmofu.abs.authorization;
 
+import io.github.liquidcatmofu.abs.config.WorldOwnershipConfig;
+
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -71,7 +73,14 @@ public final class DefaultSpeechAuthorizationService implements SpeechAuthorizat
             }
         }
 
+        if (publicWorldObjectIsOperatorOnly(access.scope(), permission)) {
+            return SpeechAuthorizationDecision.deny(
+                    "PUBLIC_WORLD_OBJECT_OP_ONLY",
+                    "Public world object operations require an operator on this server");
+        }
+
         if (publicSpeechAllows(access.scope(), permission)) return SpeechAuthorizationDecision.allow();
+        if (publicWorldObjectAllows(access, permission)) return SpeechAuthorizationDecision.allow();
         if (personalOwnerAllows(access, permission)) return SpeechAuthorizationDecision.allow();
         if (organizationRoleAllows(state, access, permission)) return SpeechAuthorizationDecision.allow();
         if (directGrantAllows(state, access, permission, now)) return SpeechAuthorizationDecision.allow();
@@ -172,6 +181,23 @@ public final class DefaultSpeechAuthorizationService implements SpeechAuthorizat
                     && permission == SpeechPermission.SPEECH_VIEW;
         }
         return false;
+    }
+
+    private static boolean publicWorldObjectAllows(
+            SpeechAccessHandle access, SpeechPermission permission) {
+        return !WorldOwnershipConfig.publicOwnershipRequiresOperator()
+                && access.actor().type() == SpeechActorType.PLAYER
+                && access.scope() instanceof WorldObjectAuthorizationScope object
+                && object.owner().kind() == WorldObjectOwner.Kind.PUBLIC
+                && permission.name().startsWith("WORLD_OBJECT_");
+    }
+
+    private static boolean publicWorldObjectIsOperatorOnly(
+            AuthorizationScope scope, SpeechPermission permission) {
+        return WorldOwnershipConfig.publicOwnershipRequiresOperator()
+                && scope instanceof WorldObjectAuthorizationScope object
+                && object.owner().kind() == WorldObjectOwner.Kind.PUBLIC
+                && permission.name().startsWith("WORLD_OBJECT_");
     }
 
     private static boolean organizationRoleAllows(ManagementStateSnapshot state,
