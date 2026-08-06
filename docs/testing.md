@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## Ownership-transfer post-operation refresh — 2026-08-06
+
+This correction makes successful and rejected transfer operations visibly settle in the open ownership screen instead of leaving the pre-operation request and controls in place.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — Ownership-transfer UI response correction |
+| Commit | `e76e407` |
+| Date | 2026-08-06 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Fabric Loader 0.19.3; Gradle 8.8; Eclipse Temurin 17.0.20 |
+| Commands | `./gradlew :common:compileJava :common:compileTestJava`; `./gradlew :common:test build --no-daemon`; `git diff --check` |
+| Passed | 233 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built. The transfer screen now compiles with mutable server snapshots, in-flight button disabling, failure restoration and post-operation widget rebuilding for both loader artifacts. |
+| Failed | The prior screen forwarded the server's refreshed access snapshot only to its hidden parent and therefore continued showing the completed request and old buttons. Corrected in `e76e407`. |
+| Skipped | Interactive confirmation of request, accept, reject and cancel transitions in both Speaker and Controller screens remains manual because the automated suite has no client GUI driver. |
+| Manual checks | User confirmed the operations functioned but reported that the unchanged screen made acceptance ambiguous. |
+| Known limitations | A successful operation depends on the following authoritative access snapshot to settle the controls; if that packet is lost, the success response remains visible and controls stay disabled until the screen is reopened. Minecraft's ordered connection normally delivers both packets together. |
+| Evidence / CI URL | User feedback and local build/test output in this Codex task; no CI URL is available until pushed |
+
 ## Transfer authority and placement ownership UX — 2026-08-05
 
 This checkpoint makes pending transfer authority explicit, removes player UUIDs from ordinary ownership UI, and changes command placement selection to a visible wall-clock lifetime.
