@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## Configurable Public ownership and login default — 2026-08-06
+
+This checkpoint makes Public world-object authority and the unselected login placement owner explicit world configuration rather than hard-coded OP-only/Personal behavior.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — Public ownership policy configuration |
+| Commit | `89d2e8b` |
+| Date | 2026-08-06 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Minecraft 1.20.1; Forge 47.4.10; Fabric Loader 0.19.3; Gradle 8.8; Eclipse Temurin 17.0.20 |
+| Commands | `./gradlew :common:test build --no-daemon`; XML result aggregation; `./gradlew :forge:runGameTestServer --no-daemon`; `git diff --check` |
+| Passed | 240 ordinary tests, 0 failed, 0 errors, 0 skipped; all six modules built; all six required Forge GameTests passed while loading the generated default ownership config. Tests cover missing/invalid/configured TOML, open Public Player operations, OP-only Public denial, operator override, open Public default for both actor classes and safe Personal fallback for non-OP under the contradictory Public-default/OP-only combination. |
+| Failed | 0 final automated checks |
+| Skipped | Interactive restart checks for all four `public_requires_op` × `default_placement_owner` combinations, management-terminal choices, command selection, Public configuration/break/transfer and multiplayer isolation remain manual. |
+| Manual checks | User accepted immediate Sneak-use cycling and requested configurable Public OP restriction plus Personal/Public login defaults. |
+| Known limitations | Configuration is world-scoped at `serverconfig/abs-authorization.toml` and reloads only on server restart. Open Public deliberately grants every Player all world-object operations; use OP-only mode on servers where Public objects must be protected. Changing an existing world from open to OP-only immediately removes non-OP access to existing Public objects after restart. |
+| Evidence / CI URL | User design decision, local build/test XML and Forge GameTest log in this Codex task; no CI URL is available until pushed |
+
 ## Ownership management terminal — 2026-08-06
 
 This checkpoint adds the in-game management item for session-scoped placement ownership and read-only organization/ROLE inspection.
