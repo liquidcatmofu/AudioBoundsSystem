@@ -183,7 +183,7 @@ public final class AudioControllerConfigScreen extends Screen implements WorldOb
         addRenderableWidget(stopButton);
         addRenderableWidget(Button.builder(Component.literal("Transfer"), btn ->
                         Minecraft.getInstance().setScreen(new OwnershipTransferScreen(
-                                pos, this, ownerDisplay(), access == null || !access.canTransfer(),
+                                pos, this, ownerDisplay(), access != null && access.canTransfer(),
                                 access == null ? List.of() : access.activeTransfers())))
                 .bounds(left + 112, actionY, 68, 20).build());
         Button saveButton = Button.builder(Component.literal("Save"), btn -> save())

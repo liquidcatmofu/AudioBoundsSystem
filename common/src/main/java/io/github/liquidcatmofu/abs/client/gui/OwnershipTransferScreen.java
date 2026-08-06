@@ -25,13 +25,14 @@ public final class OwnershipTransferScreen extends Screen implements WorldObject
 
     private final BlockPos pos;
     private final Screen parent;
-    private final String ownerDisplay;
-    private final boolean canRequest;
-    private final List<WorldObjectTransferInfo> activeTransfers;
+    private String ownerDisplay;
+    private boolean canRequest;
+    private List<WorldObjectTransferInfo> activeTransfers;
     private TargetKind targetKind = TargetKind.PERSONAL;
     private EditBox target;
     private EditBox requestId;
     private EditBox reason;
+    private Button requestButton;
     private Component status = Component.empty();
     private Button acceptButton;
     private Button rejectButton;
@@ -39,13 +40,13 @@ public final class OwnershipTransferScreen extends Screen implements WorldObject
     private boolean lastSuccess;
 
     public OwnershipTransferScreen(
-            BlockPos pos, Screen parent, String ownerDisplay, boolean accessUnavailable,
+            BlockPos pos, Screen parent, String ownerDisplay, boolean canRequest,
             List<WorldObjectTransferInfo> activeTransfers) {
         super(Component.literal("ABS 所有権移転"));
         this.pos = pos;
         this.parent = parent;
         this.ownerDisplay = ownerDisplay;
-        this.canRequest = !accessUnavailable;
+        this.canRequest = canRequest;
         this.activeTransfers = List.copyOf(activeTransfers);
     }
 
@@ -61,7 +62,7 @@ public final class OwnershipTransferScreen extends Screen implements WorldObject
         target.setMaxLength(128);
         target.setHint(Component.literal("Personal: オンラインのプレイヤー名 / Organization: 組織ID"));
         addRenderableWidget(target);
-        Button requestButton = Button.builder(Component.literal("移転を依頼"), button ->
+        requestButton = Button.builder(Component.literal("移転を依頼"), button ->
                         send("REQUEST", targetKind.name(), target.getValue()))
                 .bounds(left, top + 96, 130, 20).build();
         requestButton.active = canRequest && activeTransfers.isEmpty();
@@ -74,7 +75,9 @@ public final class OwnershipTransferScreen extends Screen implements WorldObject
         WorldObjectTransferInfo active = activeTransfer();
         if (active != null) {
             requestId.setValue(active.requestId());
-            status = Component.literal(actionSummary(active));
+            if (status.getString().isBlank()) {
+                status = Component.literal(actionSummary(active));
+            }
         }
         addRenderableWidget(requestId);
         addRenderableWidget(Button.builder(Component.literal("コピー"), button -> {
@@ -142,6 +145,7 @@ public final class OwnershipTransferScreen extends Screen implements WorldObject
         NetworkManager.sendToServer(ABSNetwork.WORLD_OBJECT_TRANSFER_OPERATION, buffer);
         status = Component.literal("サーバーの応答を待っています…");
         lastSuccess = false;
+        setOperationButtonsActive(false);
     }
 
     @Override
@@ -157,13 +161,18 @@ public final class OwnershipTransferScreen extends Screen implements WorldObject
         if (success && returnedCopyValue != null && !returnedCopyValue.isBlank()) {
             requestId.setValue(returnedCopyValue);
         }
+        if (!success) refreshOperationButtons();
     }
 
     @Override
     public void onWorldObjectAccess(WorldObjectAccessInfo access) {
+        ownerDisplay = access.ownerDisplay();
+        canRequest = access.canTransfer();
+        activeTransfers = List.copyOf(access.activeTransfers());
         if (parent instanceof WorldObjectOperationScreen screen) {
             screen.onWorldObjectAccess(access);
         }
+        rebuildWidgets();
     }
 
     @Override
@@ -187,5 +196,20 @@ public final class OwnershipTransferScreen extends Screen implements WorldObject
         if (transfer.canAccept()) return "あなたの承認を待っています。承認または拒否できます。";
         if (transfer.canCancel()) return "相手の承認待ちです。必要なら申請を取り消せます。";
         return "この移転は確認のみ可能です。操作権限はありません。";
+    }
+
+    private void refreshOperationButtons() {
+        WorldObjectTransferInfo active = activeTransfer();
+        if (requestButton != null) requestButton.active = canRequest && active == null;
+        if (acceptButton != null) acceptButton.active = active != null && active.canAccept();
+        if (rejectButton != null) rejectButton.active = active != null && active.canReject();
+        if (cancelButton != null) cancelButton.active = active != null && active.canCancel();
+    }
+
+    private void setOperationButtonsActive(boolean active) {
+        if (requestButton != null) requestButton.active = active;
+        if (acceptButton != null) acceptButton.active = active;
+        if (rejectButton != null) rejectButton.active = active;
+        if (cancelButton != null) cancelButton.active = active;
     }
 }
