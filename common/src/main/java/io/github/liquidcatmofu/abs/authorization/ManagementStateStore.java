@@ -16,6 +16,7 @@ import io.github.liquidcatmofu.abs.speech.SpeechAssetStatus;
 import io.github.liquidcatmofu.abs.speech.SpeechCatalogEntry;
 import io.github.liquidcatmofu.abs.speech.SpeechCatalogSnapshot;
 import io.github.liquidcatmofu.abs.speech.SpeechGranularity;
+import io.github.liquidcatmofu.abs.speech.SpeechReviewProvenance;
 import io.github.liquidcatmofu.abs.speech.VoiceProfileId;
 
 import java.io.IOException;
@@ -193,6 +194,7 @@ public final class ManagementStateStore {
             item.manualProductionStatus = entry.manualProductionStatus().map(Enum::name).orElse(null);
             item.createdAt = entry.createdAt().toString();
             item.metadata = new LinkedHashMap<>(entry.metadata());
+            item.reviewProvenance = entry.reviewProvenance().map(ManagementStateStore::encode).orElse(null);
             return item;
         }).toList();
         return json;
@@ -211,7 +213,8 @@ public final class ManagementStateStore {
                     : Optional.of(ManualProductionStatus.valueOf(item.manualProductionStatus));
             return new SpeechCatalogEntry(key, item.absAudioAssetId, item.contentHash,
                     SpeechGranularity.valueOf(item.granularity), SpeechAssetStatus.valueOf(item.status),
-                    SpeechAssetOrigin.valueOf(item.origin), manual, Instant.parse(item.createdAt), item.metadata);
+                    SpeechAssetOrigin.valueOf(item.origin), manual, Instant.parse(item.createdAt), item.metadata,
+                    Optional.ofNullable(item.reviewProvenance).map(ManagementStateStore::decodeReviewProvenance));
         }).toList();
         return new SpeechCatalogSnapshot(json.schemaVersion, json.keyFormatVersion,
                 json.revision, Instant.parse(json.updatedAt), entries);
@@ -233,6 +236,7 @@ public final class ManagementStateStore {
             item.providerOverrides = entry.providerOverrides();
             item.revision = entry.revision();
             item.reviewStatus = entry.reviewStatus().name();
+            item.reviewProvenance = entry.reviewProvenance().map(ManagementStateStore::encode).orElse(null);
             return item;
         }).toList();
         return json;
@@ -243,7 +247,8 @@ public final class ManagementStateStore {
         List<PronunciationEntry> entries = json.entries.stream().map(item -> new PronunciationEntry(
                 item.semanticId, Locale.forLanguageTag(item.locale), item.displayText, item.reading,
                 PronunciationStrategy.valueOf(item.strategy), item.providerNotation, item.providerOverrides,
-                item.revision, ReviewStatus.valueOf(item.reviewStatus))).toList();
+                item.revision, ReviewStatus.valueOf(item.reviewStatus),
+                Optional.ofNullable(item.reviewProvenance).map(ManagementStateStore::decodeReviewProvenance))).toList();
         return new PronunciationDictionarySnapshot(json.schemaVersion, json.revision,
                 Instant.parse(json.updatedAt), entries);
     }
@@ -333,6 +338,20 @@ public final class ManagementStateStore {
     private static SpeechAuditEvent decodeAuditEvent(AuditEventJson json) {
         return new SpeechAuditEvent(UUID.fromString(json.eventId), Instant.parse(json.occurredAt),
                 decodeActor(json.actor), decodeScope(json.scope), json.action, json.targetId, json.details);
+    }
+
+    private static ReviewProvenanceJson encode(SpeechReviewProvenance value) {
+        ReviewProvenanceJson json = new ReviewProvenanceJson();
+        json.reviewer = encode(value.reviewer());
+        json.scope = encode(value.scope());
+        json.reviewedAt = value.reviewedAt().toString();
+        json.reason = value.reason().orElse(null);
+        return json;
+    }
+
+    private static SpeechReviewProvenance decodeReviewProvenance(ReviewProvenanceJson json) {
+        return new SpeechReviewProvenance(decodeActor(json.reviewer), decodeScope(json.scope),
+                Instant.parse(json.reviewedAt), Optional.ofNullable(json.reason));
     }
 
     private static ActorJson encode(SpeechActorRef value) {
@@ -440,6 +459,7 @@ public final class ManagementStateStore {
         String manualProductionStatus;
         String createdAt;
         Map<String, String> metadata;
+        ReviewProvenanceJson reviewProvenance;
     }
 
     private static final class PronunciationDictionaryJson {
@@ -459,6 +479,14 @@ public final class ManagementStateStore {
         Map<String, Object> providerOverrides;
         int revision;
         String reviewStatus;
+        ReviewProvenanceJson reviewProvenance;
+    }
+
+    private static final class ReviewProvenanceJson {
+        ActorJson reviewer;
+        ScopeJson scope;
+        String reviewedAt;
+        String reason;
     }
 
     private static final class OrganizationJson {

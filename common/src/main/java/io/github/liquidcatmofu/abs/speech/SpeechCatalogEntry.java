@@ -15,8 +15,24 @@ public record SpeechCatalogEntry(
         SpeechAssetOrigin origin,
         Optional<ManualProductionStatus> manualProductionStatus,
         Instant createdAt,
-        Map<String, String> metadata
+        Map<String, String> metadata,
+        Optional<SpeechReviewProvenance> reviewProvenance
 ) {
+    public SpeechCatalogEntry(
+            SpeechAssetKey key,
+            String absAudioAssetId,
+            String contentHash,
+            SpeechGranularity granularity,
+            SpeechAssetStatus status,
+            SpeechAssetOrigin origin,
+            Optional<ManualProductionStatus> manualProductionStatus,
+            Instant createdAt,
+            Map<String, String> metadata
+    ) {
+        this(key, absAudioAssetId, contentHash, granularity, status, origin,
+                manualProductionStatus, createdAt, metadata, Optional.empty());
+    }
+
     public SpeechCatalogEntry {
         if (key == null || granularity == null || status == null || origin == null || createdAt == null) {
             throw new IllegalArgumentException("catalog entry fields are required");
@@ -31,6 +47,7 @@ public record SpeechCatalogEntry(
             throw new IllegalArgumentException("ABS speech asset id must match its content hash");
         }
         manualProductionStatus = manualProductionStatus == null ? Optional.empty() : manualProductionStatus;
+        reviewProvenance = reviewProvenance == null ? Optional.empty() : reviewProvenance;
         if ((origin == SpeechAssetOrigin.LIVE_SYNTHESIS || origin == SpeechAssetOrigin.BATCH_SYNTHESIS)
                 && manualProductionStatus.isPresent()) {
             throw new IllegalArgumentException("synthesized assets cannot have manual production status");

@@ -61,6 +61,12 @@ public final class SpeechCatalog {
 
     public static synchronized boolean updateStatus(String persistenceId, SpeechAssetStatus status)
             throws IOException {
+        return updateStatus(persistenceId, status, null);
+    }
+
+    public static synchronized boolean updateStatus(String persistenceId, SpeechAssetStatus status,
+                                                    SpeechReviewProvenance reviewProvenance)
+            throws IOException {
         if (persistenceId == null || !persistenceId.matches("[0-9a-f]{64}") || status == null) {
             throw new IllegalArgumentException("invalid Catalog status update");
         }
@@ -71,10 +77,13 @@ public final class SpeechCatalog {
         for (SpeechCatalogEntry entry : current.entries()) {
             if (entry.persistenceId().equals(persistenceId)) {
                 found = true;
-                if (entry.status() != status) {
+                java.util.Optional<SpeechReviewProvenance> provenance = reviewProvenance == null
+                        ? entry.reviewProvenance() : java.util.Optional.of(reviewProvenance);
+                if (entry.status() != status || !entry.reviewProvenance().equals(provenance)) {
                     entry = new SpeechCatalogEntry(entry.key(), entry.absAudioAssetId(), entry.contentHash(),
                             entry.granularity(), status, entry.origin(), entry.manualProductionStatus(),
-                            entry.createdAt(), entry.metadata());
+                            entry.createdAt(), entry.metadata(),
+                            provenance);
                     changed = true;
                 }
             }
@@ -101,7 +110,8 @@ public final class SpeechCatalog {
                     && entry.status() != SpeechAssetStatus.STALE) {
                 entry = new SpeechCatalogEntry(entry.key(), entry.absAudioAssetId(), entry.contentHash(),
                         entry.granularity(), SpeechAssetStatus.STALE, entry.origin(),
-                        entry.manualProductionStatus(), entry.createdAt(), entry.metadata());
+                        entry.manualProductionStatus(), entry.createdAt(), entry.metadata(),
+                        entry.reviewProvenance());
             }
             updated.add(entry);
         }

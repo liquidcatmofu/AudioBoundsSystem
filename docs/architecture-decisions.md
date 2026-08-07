@@ -209,6 +209,8 @@ Catalog entries use `SpeechAssetStatus`: `AVAILABLE`, `NEEDS_REVIEW`, `APPROVED`
 
 Automatic assets never receive a manual-production status. Runtime policy decides whether `AVAILABLE` is usable or whether only `APPROVED` manual assets are eligible. Pronunciation review independently uses `ReviewStatus`: `UNREVIEWED`, `NEEDS_REVIEW`, `APPROVED`, `REJECTED`.
 
+Catalog and pronunciation entries also retain an optional latest-review provenance record containing the reviewer actor, authorization scope, wall-clock review time and optional reason. The record is part of the same atomic management snapshot as the decision and is serialized with the entry; the OP WebUI may show the actor type and scope but does not expose a player's UUID as an ordinary label. The append-only audit event remains the authoritative history for earlier decisions.
+
 ## ADR-023: Dynamic Speech uses immutable assets and atomic Catalog snapshots
 
 Status: Accepted

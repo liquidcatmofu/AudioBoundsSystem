@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## Review provenance persistence — 2026-08-07
+
+This checkpoint records the latest Catalog and pronunciation review decision on the entry itself while retaining the full audit event in the atomic management snapshot.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — Review provenance |
+| Commit | `46aac46` |
+| Date | 2026-08-07 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Gradle 8.8; Eclipse Temurin 17.0.20 |
+| Commands | `./gradlew :common:test --no-daemon`; `git diff --check` |
+| Passed | Common test suite passed, including a reopen test for Catalog and pronunciation provenance (reviewer actor, authorization scope, timestamp and optional reason). OP WebUI responses serialize reviewer type and scope without exposing the player's UUID. |
+| Failed | 0 |
+| Skipped | Interactive browser review of the new provenance fields remains manual. |
+| Manual checks | None yet. |
+| Known limitations | The existing OP-only WebUI remains the mutation boundary; organization-scoped grants and organization administration WebUI are separate remaining Milestone 2.5 work. |
+| Evidence / CI URL | Local Gradle test output in this Codex task; no CI URL is available until pushed |
+
 ## Configurable Public ownership and login default — 2026-08-06
 
 This checkpoint makes Public world-object authority and the unselected login placement owner explicit world configuration rather than hard-coded OP-only/Personal behavior.

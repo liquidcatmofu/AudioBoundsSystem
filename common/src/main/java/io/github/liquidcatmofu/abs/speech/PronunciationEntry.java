@@ -18,14 +18,31 @@ public record PronunciationEntry(
         String providerNotation,
         Map<String, Object> providerOverrides,
         int revision,
-        ReviewStatus reviewStatus
+        ReviewStatus reviewStatus,
+        java.util.Optional<SpeechReviewProvenance> reviewProvenance
 ) {
+    public PronunciationEntry(
+            String semanticId,
+            Locale locale,
+            String displayText,
+            String reading,
+            PronunciationStrategy strategy,
+            String providerNotation,
+            Map<String, Object> providerOverrides,
+            int revision,
+            ReviewStatus reviewStatus
+    ) {
+        this(semanticId, locale, displayText, reading, strategy, providerNotation,
+                providerOverrides, revision, reviewStatus, java.util.Optional.empty());
+    }
+
     public PronunciationEntry {
         if (semanticId == null || semanticId.isBlank() || locale == null
                 || locale.toLanguageTag().equals("und") || displayText == null || displayText.isBlank()
                 || reading == null || strategy == null || reviewStatus == null || revision < 0) {
             throw new IllegalArgumentException("invalid pronunciation entry");
         }
+        reviewProvenance = reviewProvenance == null ? java.util.Optional.empty() : reviewProvenance;
         semanticId = nfc(semanticId.strip());
         displayText = nfc(displayText.strip());
         reading = nfc(reading.strip());

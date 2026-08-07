@@ -18,6 +18,19 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import io.github.liquidcatmofu.abs.speech.PronunciationEntry;
+import io.github.liquidcatmofu.abs.speech.PronunciationStrategy;
+import io.github.liquidcatmofu.abs.speech.ReviewStatus;
+import io.github.liquidcatmofu.abs.speech.SpeechAssetKey;
+import io.github.liquidcatmofu.abs.speech.SpeechAssetOrigin;
+import io.github.liquidcatmofu.abs.speech.SpeechAssetStatus;
+import io.github.liquidcatmofu.abs.speech.SpeechCatalogEntry;
+import io.github.liquidcatmofu.abs.speech.SpeechCatalogSnapshot;
+import io.github.liquidcatmofu.abs.speech.SpeechGranularity;
+import io.github.liquidcatmofu.abs.speech.SpeechReviewProvenance;
+import io.github.liquidcatmofu.abs.speech.VoiceProfileId;
+import io.github.liquidcatmofu.abs.speech.PronunciationDictionarySnapshot;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -131,6 +144,33 @@ class ManagementStateStoreTest {
                 .map(AuthorizationGrant::scope).collect(java.util.stream.Collectors.toSet()));
         assertEquals(List.of(membership), reopened.content().memberships());
         assertEquals(List.of(transfer), reopened.content().ownershipTransfers());
+    }
+
+    @Test
+    void roundTripsReviewProvenanceOnCatalogAndPronunciation() throws IOException {
+        ManagementStateStore store = open();
+        SpeechReviewProvenance provenance = new SpeechReviewProvenance(
+                ACTOR, GlobalAuthorizationScope.INSTANCE, NOW, Optional.of("駅名を現地資料で確認"));
+        SpeechAssetKey key = new SpeechAssetKey(new VoiceProfileId("default"), java.util.Locale.JAPAN,
+                "public:station:1", 1, 1);
+        String hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        SpeechCatalogEntry catalogEntry = new SpeechCatalogEntry(key, "abs-speech:sha256:" + hash, hash,
+                SpeechGranularity.FULL_UTTERANCE, SpeechAssetStatus.APPROVED, SpeechAssetOrigin.MANUAL_IMPORT,
+                Optional.empty(), NOW, Map.of(), Optional.of(provenance));
+        PronunciationEntry pronunciationEntry = new PronunciationEntry("public:station:1", java.util.Locale.JAPAN,
+                "駅", "えき", PronunciationStrategy.PROVIDER_DEFAULT, "eki", Map.of(), 1,
+                ReviewStatus.APPROVED, Optional.of(provenance));
+        SpeechCatalogSnapshot catalog = new SpeechCatalogSnapshot(1, 1, 1, NOW, List.of(catalogEntry));
+        PronunciationDictionarySnapshot dictionary = new PronunciationDictionarySnapshot(
+                1, 1, NOW, List.of(pronunciationEntry));
+        store.transact(ACTOR, GlobalAuthorizationScope.INSTANCE, "review.bootstrap", "station:1", Map.of(),
+                content -> new ManagementStateContent(content.organizations(), content.memberships(),
+                        content.grants(), content.ownershipTransfers(), catalog, dictionary));
+
+        ManagementStateSnapshot reopened = open().snapshot();
+        assertEquals(Optional.of(provenance), reopened.content().catalog().entries().get(0).reviewProvenance());
+        assertEquals(Optional.of(provenance), reopened.content().pronunciationDictionary().entries().get(0)
+                .reviewProvenance());
     }
 
     @Test

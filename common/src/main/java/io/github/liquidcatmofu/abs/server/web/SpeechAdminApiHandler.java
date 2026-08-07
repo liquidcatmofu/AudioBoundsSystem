@@ -14,6 +14,9 @@ import io.github.liquidcatmofu.abs.speech.ReviewStatus;
 import io.github.liquidcatmofu.abs.speech.SpeechAssetStatus;
 import io.github.liquidcatmofu.abs.speech.SpeechCatalog;
 import io.github.liquidcatmofu.abs.speech.SpeechCatalogEntry;
+import io.github.liquidcatmofu.abs.speech.SpeechReviewProvenance;
+import io.github.liquidcatmofu.abs.authorization.GlobalAuthorizationScope;
+import io.github.liquidcatmofu.abs.authorization.SpeechActorRef;
 import io.github.liquidcatmofu.abs.server.SpeechAudioAssetStore;
 import net.minecraft.server.MinecraftServer;
 
@@ -67,11 +70,11 @@ public final class SpeechAdminApiHandler implements HttpHandler {
                 String keyId = path.substring((ROOT + "/catalog/").length(), path.length() - "/preview".length());
                 sendCatalogPreview(exchange, keyId);
             } else if ("PATCH".equals(method) && path.startsWith(ROOT + "/catalog/")) {
-                updateCatalogStatus(exchange, path.substring((ROOT + "/catalog/").length()));
+                updateCatalogStatus(exchange, path.substring((ROOT + "/catalog/").length()), playerUuid);
             } else if ("GET".equals(method) && path.equals(ROOT + "/pronunciations")) {
                 sendPronunciations(exchange);
             } else if ("POST".equals(method) && path.equals(ROOT + "/pronunciations")) {
-                upsertPronunciation(exchange);
+                upsertPronunciation(exchange, playerUuid);
             } else {
                 WebAuthHelper.sendError(exchange, 404, "Not Found");
             }
@@ -110,14 +113,16 @@ public final class SpeechAdminApiHandler implements HttpHandler {
         json.addProperty("origin", entry.origin().name());
         entry.manualProductionStatus().ifPresent(value -> json.addProperty("manualProductionStatus", value.name()));
         json.addProperty("createdAt", entry.createdAt().toString());
+        entry.reviewProvenance().ifPresent(value -> json.add("reviewProvenance", reviewProvenanceJson(value)));
         json.add("metadata", GSON.toJsonTree(entry.metadata()));
         return json;
     }
 
-    private static void updateCatalogStatus(HttpExchange exchange, String keyId) throws IOException {
+    private static void updateCatalogStatus(HttpExchange exchange, String keyId, UUID reviewer) throws IOException {
         JsonObject body = readRequestJson(exchange);
         SpeechAssetStatus status = SpeechAssetStatus.valueOf(requiredString(body, "status"));
-        if (!SpeechCatalog.updateStatus(keyId, status)) {
+        if (!SpeechCatalog.updateStatus(keyId, status,
+                reviewProvenance(reviewer, optionalString(body, "reason")))) {
             WebAuthHelper.sendError(exchange, 404, "Catalog entry not found");
             return;
         }
@@ -167,10 +172,11 @@ public final class SpeechAdminApiHandler implements HttpHandler {
         json.add("providerOverrides", GSON.toJsonTree(entry.providerOverrides()));
         json.addProperty("revision", entry.revision());
         json.addProperty("reviewStatus", entry.reviewStatus().name());
+        entry.reviewProvenance().ifPresent(value -> json.add("reviewProvenance", reviewProvenanceJson(value)));
         return json;
     }
 
-    private static void upsertPronunciation(HttpExchange exchange) throws IOException {
+    private static void upsertPronunciation(HttpExchange exchange, UUID reviewer) throws IOException {
         JsonObject body = readRequestJson(exchange);
         if (body.has("providerOverrides") && !body.get("providerOverrides").isJsonObject()) {
             throw new IllegalArgumentException("providerOverrides must be a JSON object");
@@ -181,6 +187,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
         for (Map.Entry<String, JsonElement> item : overridesJson.entrySet()) {
             overrides.put(item.getKey(), GSON.fromJson(item.getValue(), Object.class));
         }
+        ReviewStatus reviewStatus = ReviewStatus.valueOf(requiredString(body, "reviewStatus"));
         PronunciationEntry entry = new PronunciationEntry(
                 requiredString(body, "semanticId"),
                 Locale.forLanguageTag(requiredString(body, "locale")),
@@ -189,10 +196,30 @@ public final class SpeechAdminApiHandler implements HttpHandler {
                 PronunciationStrategy.valueOf(requiredString(body, "strategy")),
                 optionalString(body, "providerNotation"),
                 overrides,
-                requiredInt(body, "revision"),
-                ReviewStatus.valueOf(requiredString(body, "reviewStatus")));
+                requiredInt(body, "revision"), reviewStatus,
+                reviewStatus == ReviewStatus.UNREVIEWED ? java.util.Optional.empty()
+                        : java.util.Optional.of(reviewProvenance(reviewer, optionalString(body, "reason"))));
         PronunciationDictionary.upsert(entry);
         sendPronunciations(exchange);
+    }
+
+    private static SpeechReviewProvenance reviewProvenance(UUID reviewer, String reason) {
+        return new SpeechReviewProvenance(SpeechActorRef.player(reviewer), GlobalAuthorizationScope.INSTANCE,
+                java.time.Instant.now(), reason.isBlank() ? java.util.Optional.empty()
+                        : java.util.Optional.of(reason));
+    }
+
+    private static JsonObject reviewProvenanceJson(SpeechReviewProvenance value) {
+        JsonObject json = new JsonObject();
+        json.addProperty("reviewerType", value.reviewer().type().name());
+        json.addProperty("scope", reviewScopeLabel(value.scope()));
+        json.addProperty("reviewedAt", value.reviewedAt().toString());
+        value.reason().ifPresent(reason -> json.addProperty("reason", reason));
+        return json;
+    }
+
+    private static String reviewScopeLabel(io.github.liquidcatmofu.abs.authorization.AuthorizationScope scope) {
+        return scope == GlobalAuthorizationScope.INSTANCE ? "GLOBAL" : scope.toString();
     }
 
     private static String requiredString(JsonObject body, String field) {
