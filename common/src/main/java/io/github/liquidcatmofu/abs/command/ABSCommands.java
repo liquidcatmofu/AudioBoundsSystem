@@ -149,6 +149,7 @@ public final class ABSCommands {
         var grant = Commands.literal("grant").then(player).then(automation).then(integration);
         var revoke = Commands.literal("revoke")
                 .then(Commands.argument("grantId", StringArgumentType.word())
+                        .suggests(ABSCommands::suggestPublicGrantIds)
                         .executes(ctx -> executePublicGrantRevoke(ctx, ""))
                         .then(Commands.argument("reason", StringArgumentType.greedyString())
                                 .executes(ctx -> executePublicGrantRevoke(ctx,
@@ -362,6 +363,18 @@ public final class ABSCommands {
             }
             return "[ABS] Public grant一覧を表示しました。";
         });
+    }
+
+    private static java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions>
+    suggestPublicGrantIds(CommandContext<CommandSourceStack> ctx,
+                          com.mojang.brigadier.suggestion.SuggestionsBuilder builder) {
+        try {
+            return SharedSuggestionProvider.suggest(
+                    publicGrants().list(actor(ctx.getSource()), isOperator(ctx.getSource())).stream()
+                            .map(value -> value.grantId().toString()), builder);
+        } catch (RuntimeException exception) {
+            return builder.buildFuture();
+        }
     }
 
     private static Set<SpeechPermission> parsePublicGrantPermissions(String text) {
