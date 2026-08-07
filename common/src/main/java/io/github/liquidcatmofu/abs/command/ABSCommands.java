@@ -13,9 +13,12 @@ import io.github.liquidcatmofu.abs.authorization.OrganizationManagementService;
 import io.github.liquidcatmofu.abs.authorization.OrganizationRole;
 import io.github.liquidcatmofu.abs.authorization.OwnershipTransferRequest;
 import io.github.liquidcatmofu.abs.authorization.OwnershipTransferService;
+import io.github.liquidcatmofu.abs.authorization.AuthorizationGrant;
+import io.github.liquidcatmofu.abs.authorization.PublicGrantManagementService;
 import io.github.liquidcatmofu.abs.authorization.SpeechActorRef;
 import io.github.liquidcatmofu.abs.authorization.SpeechActorType;
 import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry;
+import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectIdentity;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
 import io.github.liquidcatmofu.abs.blockentity.OwnedWorldObject;
@@ -66,6 +69,7 @@ public final class ABSCommands {
                         .executes(ABSCommands::executeGuide))
                     .then(Commands.literal("ui")
                         .executes(ABSCommands::executeUi))
+                    .then(authorizationCommands())
                     .then(organizationCommands())
                     .then(ownershipCommands())
             )
@@ -82,6 +86,8 @@ public final class ABSCommands {
                 "[ABS] 設置帰属: /abs ownership place personal|organization|public [minutes]"), false);
         source.sendSuccess(() -> Component.literal(
                 "[ABS] 移転: /abs ownership transfer help"), false);
+        source.sendSuccess(() -> Component.literal(
+                "[ABS] Public grant: /abs authorization public grant|list|revoke"), false);
         if (Platform.isModLoaded("guideme")) {
             sendGuideLink(source);
         } else if (Platform.isFabric()) {
@@ -127,6 +133,42 @@ public final class ABSCommands {
                 .withColor(0x55FFFF).withUnderlined(true)
                 .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL,
                         "https://github.com/liquidcatmofu/AudioBoundsSystem")));
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
+    authorizationCommands() {
+        var player = Commands.literal("player")
+                .then(Commands.argument("player", EntityArgument.player())
+                        .then(Commands.argument("permissions", StringArgumentType.word())
+                                .executes(ctx -> executePublicGrantPlayer(ctx, 60))
+                                .then(Commands.argument("minutes", IntegerArgumentType.integer(1, 10080))
+                                        .executes(ctx -> executePublicGrantPlayer(ctx,
+                                                IntegerArgumentType.getInteger(ctx, "minutes"))))));
+        var automation = publicGrantActorBranch("automation", SpeechActorType.AUTOMATION);
+        var integration = publicGrantActorBranch("integration", SpeechActorType.INTEGRATION);
+        var grant = Commands.literal("grant").then(player).then(automation).then(integration);
+        var revoke = Commands.literal("revoke")
+                .then(Commands.argument("grantId", StringArgumentType.word())
+                        .executes(ctx -> executePublicGrantRevoke(ctx, ""))
+                        .then(Commands.argument("reason", StringArgumentType.greedyString())
+                                .executes(ctx -> executePublicGrantRevoke(ctx,
+                                        StringArgumentType.getString(ctx, "reason")))));
+        return Commands.literal("authorization")
+                .then(Commands.literal("public").then(grant)
+                        .then(Commands.literal("list").executes(ABSCommands::executePublicGrantList))
+                        .then(revoke));
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
+    publicGrantActorBranch(String literal, SpeechActorType type) {
+        return Commands.literal(literal)
+                .then(Commands.argument("provider", StringArgumentType.word())
+                        .then(Commands.argument("subject", StringArgumentType.word())
+                                .then(Commands.argument("permissions", StringArgumentType.word())
+                                        .executes(ctx -> executePublicGrantActor(ctx, type, 60))
+                                        .then(Commands.argument("minutes", IntegerArgumentType.integer(1, 10080))
+                                                .executes(ctx -> executePublicGrantActor(ctx, type,
+                                                        IntegerArgumentType.getInteger(ctx, "minutes")))))));
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
@@ -255,6 +297,91 @@ public final class ABSCommands {
             management().create(actor(source), isOperator(source), id, name);
             return "[ABS] 組織 " + id + "（" + name + "）を作成しました。";
         });
+    }
+
+    private static int executePublicGrantPlayer(CommandContext<CommandSourceStack> ctx, int minutes) {
+        ServerPlayer target;
+        try {
+            target = EntityArgument.getPlayer(ctx, "player");
+        } catch (com.mojang.brigadier.exceptions.CommandSyntaxException exception) {
+            return fail(ctx, exception);
+        }
+        return executePublicGrant(ctx, SpeechActorRef.player(target.getUUID()), minutes);
+    }
+
+    private static int executePublicGrantActor(CommandContext<CommandSourceStack> ctx,
+                                               SpeechActorType type, int minutes) {
+        SpeechActorRef target = new SpeechActorRef(type,
+                StringArgumentType.getString(ctx, "provider"),
+                StringArgumentType.getString(ctx, "subject"));
+        return executePublicGrant(ctx, target, minutes);
+    }
+
+    private static int executePublicGrant(CommandContext<CommandSourceStack> ctx,
+                                          SpeechActorRef target, int minutes) {
+        return execute(ctx, () -> {
+            CommandSourceStack source = ctx.getSource();
+            Set<SpeechPermission> permissions = parsePublicGrantPermissions(
+                    StringArgumentType.getString(ctx, "permissions"));
+            Instant now = Instant.now();
+            AuthorizationGrant grant = publicGrants().grant(actor(source), isOperator(source), target,
+                    permissions, now, java.util.Optional.of(now.plusSeconds(minutes * 60L)),
+                    java.util.Optional.empty());
+            return "[ABS] Public grantを作成しました。grantId=" + grant.grantId()
+                    + " actor=" + target.type() + "/" + target.provider()
+                    + "/" + target.subjectId() + " expires=" + DISPLAY_TIME.format(grant.expiresAt().orElseThrow());
+        });
+    }
+
+    private static int executePublicGrantRevoke(CommandContext<CommandSourceStack> ctx, String reason) {
+        return execute(ctx, () -> {
+            UUID grantId;
+            try {
+                grantId = UUID.fromString(StringArgumentType.getString(ctx, "grantId"));
+            } catch (IllegalArgumentException exception) {
+                throw new IllegalArgumentException("grantId はUUID形式で指定してください");
+            }
+            AuthorizationGrant revoked = publicGrants().revoke(actor(ctx.getSource()),
+                    isOperator(ctx.getSource()), grantId, java.util.Optional.ofNullable(reason));
+            return "[ABS] Public grantを取り消しました。grantId=" + revoked.grantId();
+        });
+    }
+
+    private static int executePublicGrantList(CommandContext<CommandSourceStack> ctx) {
+        return execute(ctx, () -> {
+            CommandSourceStack source = ctx.getSource();
+            var grants = publicGrants().list(actor(source), isOperator(source));
+            source.sendSuccess(() -> Component.literal("[ABS] Public grant: " + grants.size() + "件"), false);
+            for (AuthorizationGrant grant : grants) {
+                String expiry = grant.expiresAt().map(DISPLAY_TIME::format).orElse("無期限");
+                source.sendSuccess(() -> Component.literal(" - " + grant.grantId() + " "
+                        + grant.actor().type() + "/" + grant.actor().provider() + "/"
+                        + grant.actor().subjectId() + " permissions="
+                        + grant.permissions().stream().map(Enum::name).sorted()
+                        .collect(Collectors.joining(",")) + " expires=" + expiry), false);
+            }
+            return "[ABS] Public grant一覧を表示しました。";
+        });
+    }
+
+    private static Set<SpeechPermission> parsePublicGrantPermissions(String text) {
+        if (text == null || text.isBlank()) {
+            throw new IllegalArgumentException("permissions はカンマ区切りで指定してください");
+        }
+        Set<SpeechPermission> permissions = Arrays.stream(text.split(","))
+                .map(value -> {
+                    try {
+                        return SpeechPermission.valueOf(value.toUpperCase(Locale.ROOT));
+                    } catch (IllegalArgumentException exception) {
+                        throw new IllegalArgumentException("不明な権限: " + value);
+                    }
+                }).collect(Collectors.toSet());
+        Set<SpeechPermission> allowed = PublicGrantManagementService.publicGrantablePermissions();
+        if (!allowed.containsAll(permissions)) {
+            throw new IllegalArgumentException("Public grantで許可される権限: " + allowed.stream()
+                    .map(Enum::name).sorted().collect(Collectors.joining(",")));
+        }
+        return permissions;
     }
 
     private static int executeOrganizationArchive(CommandContext<CommandSourceStack> ctx) {
@@ -589,6 +716,10 @@ public final class ABSCommands {
 
     private static OrganizationManagementService management() {
         return new OrganizationManagementService(SpeechAuthorizationServiceRegistry.delegating());
+    }
+
+    private static PublicGrantManagementService publicGrants() {
+        return new PublicGrantManagementService();
     }
 
     private static OwnershipTransferService transfers() {

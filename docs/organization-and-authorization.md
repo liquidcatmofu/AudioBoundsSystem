@@ -81,6 +81,8 @@ Public means reusable, not publicly writable.
 - anonymous or legacy integrations may not cause live synthesis, imports, reviews or other mutations;
 - a Public-specific manager list is stored separately from organization membership.
 
+The current grant administration surface is intentionally OP-only. OP may issue a time-bounded grant to a Player, Automation or Integration actor, limited to speech, pronunciation, Catalog review, preparation-job or production-pack permissions; world-object, membership and organization-management permissions are never grantable through the Public scope. Grants are audited on creation and revocation, and the command defaults to a 60-minute expiry (1–10080 minutes when specified). A future Public-specific manager list may delegate this operation without changing these limits.
+
 ### Organization
 
 Organizations isolate management, pronunciation, preparation, coverage and production workflows.
@@ -476,6 +478,18 @@ Organization bootstrap and membership commands are:
 ```
 
 Creation and archive require actual command-source OP authority. Membership listing and changes permit OP or an Organization Manager after the organization has been bootstrapped. ROLE arguments provide command completion; `role describe` reports both a human-readable summary and the exact expanded permissions. Setting a membership currently replaces its complete role set with the one supplied role. Rejection and membership-removal reasons are optional context; organization archive and OP transfer override reasons remain mandatory audit evidence. Authorization failures are reported in chat and the action bar rather than being hidden as unavailable command branches.
+
+Public grant commands are:
+
+```text
+/abs authorization public grant player <player> <permissions> [minutes]
+/abs authorization public grant automation <provider> <subject> <permissions> [minutes]
+/abs authorization public grant integration <provider> <subject> <permissions> [minutes]
+/abs authorization public list
+/abs authorization public revoke <grant-id> [reason]
+```
+
+`<permissions>` is a comma-separated list. Only `SPEECH_*`, pronunciation edit/review, Catalog review, preparation-job and production-pack permissions are accepted. Grant creation and revocation require OP; failed attempts are reported rather than hidden by command-tree predicates.
 
 Archive is a confirmed destructive operation. The first command performs no mutation and returns a red confirmation action valid for 60 seconds. Its token is bound to the requesting actor, organization and reason, is single-use, is cleared on server restart and cannot be confirmed after the actor loses OP authority.
 

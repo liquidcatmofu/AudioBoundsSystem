@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## OP-controlled Public grants — 2026-08-07
+
+This checkpoint adds audited, time-bounded Public grants for Player, Automation and Integration actors.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — Public grants |
+| Commit | pending |
+| Date | 2026-08-07 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Minecraft 1.20.1; Gradle 8.8; Eclipse Temurin 17.0.20 |
+| Commands | `./gradlew :common:test --no-daemon`; `git diff --check` |
+| Passed | Common tests passed, including create/list/revoke audit coverage, non-OP denial, anonymous/system denial and rejection of world-object permissions. The command tree compiles with player, automation, integration, list and revoke surfaces. |
+| Failed | 0 |
+| Skipped | Interactive multiplayer command checks and integration-adapter execution remain manual. |
+| Manual checks | Not yet performed. |
+| Known limitations | Administration is OP-only for now. Public-specific manager delegation and CC:Tweaked/LuckPerms adapters remain future work. |
+| Evidence / CI URL | Local Gradle test output in this Codex task; no CI URL is available until pushed |
+
 ## Review provenance persistence — 2026-08-07
 
 This checkpoint records the latest Catalog and pronunciation review decision on the entry itself while retaining the full audit event in the atomic management snapshot.
