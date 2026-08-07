@@ -7,7 +7,7 @@ This checkpoint records the latest Catalog and pronunciation review decision on 
 | Field | Result |
 |---|---|
 | Milestone | Dynamic Speech Milestone 2.5 — Review provenance |
-| Commit | `46aac46` |
+| Commit | `58f2b6c` |
 | Date | 2026-08-07 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Gradle 8.8; Eclipse Temurin 17.0.20 |
 | Commands | `./gradlew :common:test --no-daemon`; `git diff --check` |
