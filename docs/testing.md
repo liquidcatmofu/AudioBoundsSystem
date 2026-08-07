@@ -7,7 +7,7 @@ This checkpoint adds audited, time-bounded Public grants for Player, Automation 
 | Field | Result |
 |---|---|
 | Milestone | Dynamic Speech Milestone 2.5 — Public grants |
-| Commit | pending |
+| Commit | `2310a02` |
 | Date | 2026-08-07 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Minecraft 1.20.1; Gradle 8.8; Eclipse Temurin 17.0.20 |
 | Commands | `./gradlew :common:test --no-daemon`; `git diff --check` |
