@@ -1,5 +1,23 @@
 # Testing Record and Strategy
 
+## Public grant comma parser correction — 2026-08-09
+
+The grant command now accepts unquoted comma-separated permissions and an optional trailing duration, matching the documented command examples.
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — Public grants UX correction |
+| Commit | pending |
+| Date | 2026-08-09 (Asia/Tokyo) |
+| Environment | Windows 11 amd64; Gradle 8.8; Eclipse Temurin 17.0.20 |
+| Commands | `./gradlew :common:test --no-daemon`; `git diff --check` |
+| Passed | Regression tests verify `SPEECH_SYNTHESIZE,PREPARATION_JOB_MANAGE 120` parses as two permissions and a 120-minute duration; omitted duration defaults to 60 minutes. |
+| Failed | 0 |
+| Skipped | Interactive command-tree check in the running Forge/Fabric instance remains manual. |
+| Manual checks | User reproduced the comma parse failure; corrected build should be retested after restarting the dev instance. |
+| Known limitations | The running game must load the rebuilt JAR; command registration is server-start scoped. |
+| Evidence / CI URL | Local Gradle test output in this Codex task; no CI URL is available until pushed |
+
 ## OP-controlled Public grants — 2026-08-07
 
 This checkpoint adds audited, time-bounded Public grants for Player, Automation and Integration actors.

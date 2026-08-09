@@ -139,11 +139,8 @@ public final class ABSCommands {
     authorizationCommands() {
         var player = Commands.literal("player")
                 .then(Commands.argument("player", EntityArgument.player())
-                        .then(Commands.argument("permissions", StringArgumentType.word())
-                                .executes(ctx -> executePublicGrantPlayer(ctx, 60))
-                                .then(Commands.argument("minutes", IntegerArgumentType.integer(1, 10080))
-                                        .executes(ctx -> executePublicGrantPlayer(ctx,
-                                                IntegerArgumentType.getInteger(ctx, "minutes"))))));
+                        .then(Commands.argument("permissions", StringArgumentType.greedyString())
+                                .executes(ctx -> executePublicGrantPlayer(ctx, 60))));
         var automation = publicGrantActorBranch("automation", SpeechActorType.AUTOMATION);
         var integration = publicGrantActorBranch("integration", SpeechActorType.INTEGRATION);
         var grant = Commands.literal("grant").then(player).then(automation).then(integration);
@@ -162,14 +159,11 @@ public final class ABSCommands {
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
     publicGrantActorBranch(String literal, SpeechActorType type) {
-        return Commands.literal(literal)
-                .then(Commands.argument("provider", StringArgumentType.word())
-                        .then(Commands.argument("subject", StringArgumentType.word())
-                                .then(Commands.argument("permissions", StringArgumentType.word())
-                                        .executes(ctx -> executePublicGrantActor(ctx, type, 60))
-                                        .then(Commands.argument("minutes", IntegerArgumentType.integer(1, 10080))
-                                                .executes(ctx -> executePublicGrantActor(ctx, type,
-                                                        IntegerArgumentType.getInteger(ctx, "minutes")))))));
+        var permissions = Commands.argument("permissions", StringArgumentType.greedyString())
+                .executes(ctx -> executePublicGrantActor(ctx, type, 60));
+        var subject = Commands.argument("subject", StringArgumentType.word()).then(permissions);
+        var provider = Commands.argument("provider", StringArgumentType.word()).then(subject);
+        return Commands.literal(literal).then(provider);
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
@@ -322,11 +316,12 @@ public final class ABSCommands {
                                           SpeechActorRef target, int minutes) {
         return execute(ctx, () -> {
             CommandSourceStack source = ctx.getSource();
-            Set<SpeechPermission> permissions = parsePublicGrantPermissions(
-                    StringArgumentType.getString(ctx, "permissions"));
+            ParsedPublicGrant parsed = parsePublicGrant(
+                    StringArgumentType.getString(ctx, "permissions"), minutes);
             Instant now = Instant.now();
             AuthorizationGrant grant = publicGrants().grant(actor(source), isOperator(source), target,
-                    permissions, now, java.util.Optional.of(now.plusSeconds(minutes * 60L)),
+                    parsed.permissions(), now,
+                    java.util.Optional.of(now.plusSeconds(parsed.minutes() * 60L)),
                     java.util.Optional.empty());
             return "[ABS] Public grantを作成しました。grantId=" + grant.grantId()
                     + " actor=" + target.type() + "/" + target.provider()
@@ -377,11 +372,28 @@ public final class ABSCommands {
         }
     }
 
-    private static Set<SpeechPermission> parsePublicGrantPermissions(String text) {
+    static ParsedPublicGrant parsePublicGrant(String text, int defaultMinutes) {
         if (text == null || text.isBlank()) {
             throw new IllegalArgumentException("permissions はカンマ区切りで指定してください");
         }
-        Set<SpeechPermission> permissions = Arrays.stream(text.split(","))
+        String permissionText = text.strip();
+        int minutes = defaultMinutes;
+        int separator = permissionText.lastIndexOf(' ');
+        if (separator >= 0) {
+            String possibleMinutes = permissionText.substring(separator + 1).strip();
+            if (possibleMinutes.matches("[0-9]+")) {
+                try {
+                    minutes = Integer.parseInt(possibleMinutes);
+                } catch (NumberFormatException exception) {
+                    throw new IllegalArgumentException("minutes は1から10080の整数で指定してください");
+                }
+                permissionText = permissionText.substring(0, separator).strip();
+            }
+        }
+        if (minutes < 1 || minutes > 10080) {
+            throw new IllegalArgumentException("minutes は1から10080の範囲で指定してください");
+        }
+        Set<SpeechPermission> permissions = Arrays.stream(permissionText.split(","))
                 .map(value -> {
                     try {
                         return SpeechPermission.valueOf(value.toUpperCase(Locale.ROOT));
@@ -394,8 +406,10 @@ public final class ABSCommands {
             throw new IllegalArgumentException("Public grantで許可される権限: " + allowed.stream()
                     .map(Enum::name).sorted().collect(Collectors.joining(",")));
         }
-        return permissions;
+        return new ParsedPublicGrant(permissions, minutes);
     }
+
+    static record ParsedPublicGrant(Set<SpeechPermission> permissions, int minutes) {}
 
     private static int executeOrganizationArchive(CommandContext<CommandSourceStack> ctx) {
         return execute(ctx, () -> {
