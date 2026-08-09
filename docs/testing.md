@@ -14,7 +14,7 @@ The grant command now accepts unquoted comma-separated permissions and an option
 | Passed | Regression tests verify `SPEECH_SYNTHESIZE,PREPARATION_JOB_MANAGE 120` parses as two permissions and a 120-minute duration; omitted duration defaults to 60 minutes. |
 | Failed | 0 |
 | Skipped | Interactive command-tree check in the running Forge/Fabric instance remains manual. |
-| Manual checks | User reproduced the comma parse failure; corrected build should be retested after restarting the dev instance. |
+| Manual checks | User retested the rebuilt instance: unquoted comma-separated permissions and trailing `120` minutes were accepted, the grant was created, and `public list` displayed the actor, permissions and wall-clock expiry. |
 | Known limitations | The running game must load the rebuilt JAR; command registration is server-start scoped. |
 | Evidence / CI URL | Local Gradle test output in this Codex task; no CI URL is available until pushed |
 
@@ -32,7 +32,7 @@ This checkpoint adds audited, time-bounded Public grants for Player, Automation 
 | Passed | Common tests passed, including create/list/revoke audit coverage, non-OP denial, anonymous/system denial and rejection of world-object permissions. The command tree compiles with player, automation, integration, list and revoke surfaces. |
 | Failed | 0 |
 | Skipped | Interactive multiplayer command checks and integration-adapter execution remain manual. |
-| Manual checks | Not yet performed. |
+| Manual checks | User confirmed OP grant creation and listing in-game on 2026-08-10. Output showed `INTEGRATION/cc_tweaked/computer-7`, both permissions and the expected `+09:00` expiry. Revoke, non-OP denial and expiry enforcement remain manual. |
 | Known limitations | Administration is OP-only for now. Public-specific manager delegation and CC:Tweaked/LuckPerms adapters remain future work. |
 | Evidence / CI URL | Local Gradle test output in this Codex task; no CI URL is available until pushed |
 
