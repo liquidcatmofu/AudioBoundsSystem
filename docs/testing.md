@@ -7,7 +7,7 @@ The grant command now accepts unquoted comma-separated permissions and an option
 | Field | Result |
 |---|---|
 | Milestone | Dynamic Speech Milestone 2.5 — Public grants UX correction |
-| Commit | pending |
+| Commit | `94619e0` |
 | Date | 2026-08-09 (Asia/Tokyo) |
 | Environment | Windows 11 amd64; Gradle 8.8; Eclipse Temurin 17.0.20 |
 | Commands | `./gradlew :common:test --no-daemon`; `git diff --check` |
