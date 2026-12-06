@@ -12,8 +12,7 @@ import java.util.function.UnaryOperator;
 
 public final class OrganizationManagementService {
     private final SpeechAuthorizationService authorization;
-    private final Supplier<ManagementStateSnapshot> stateSupplier;
-    private final Transaction transaction;
+    private final OrganizationStateStore state;
 
     public OrganizationManagementService(SpeechAuthorizationService authorization) {
         this(authorization, ManagementState::snapshot, ManagementState::transact);
@@ -26,19 +25,18 @@ public final class OrganizationManagementService {
             throw new IllegalArgumentException("organization management dependencies are required");
         }
         this.authorization = authorization;
-        this.stateSupplier = stateSupplier;
-        this.transaction = transaction;
+        this.state = new ManagementStateAuthorizationAdapter(stateSupplier, transaction::transact);
     }
 
     public Organization create(SpeechActorRef actor, boolean operator,
                                OrganizationId id, String displayName) throws IOException {
         requireOperator(operator);
-        if (stateSupplier.get().content().organizations().stream()
+        if (state.snapshot().content().organizations().stream()
                 .anyMatch(value -> value.id().equals(id))) {
             throw new IllegalArgumentException("organization id is already reserved");
         }
         Organization organization = new Organization(id, displayName, OrganizationStatus.ACTIVE);
-        transaction.transact(actor, GlobalAuthorizationScope.INSTANCE,
+        state.transact(actor, GlobalAuthorizationScope.INSTANCE,
                 "organization.created", id.value(), Map.of("displayName", organization.displayName()),
                 content -> {
                     if (content.organizations().stream().anyMatch(value -> value.id().equals(id))) {
@@ -60,7 +58,7 @@ public final class OrganizationManagementService {
             throw new IllegalStateException("only active organizations can be archived");
         }
         Organization archived = new Organization(id, current.displayName(), OrganizationStatus.ARCHIVED);
-        transaction.transact(actor, GlobalAuthorizationScope.INSTANCE,
+        state.transact(actor, GlobalAuthorizationScope.INSTANCE,
                 "organization.archived", id.value(), Map.of("reason", reason.strip()),
                 content -> {
                     Organization latest = find(content, id);
@@ -85,7 +83,7 @@ public final class OrganizationManagementService {
         requirePermission(actor, operator, organizationId, SpeechPermission.MEMBERSHIP_MANAGE, now);
         OrganizationMembership membership = new OrganizationMembership(
                 organizationId, playerId, roles);
-        transaction.transact(actor, new OrganizationAuthorizationScope(organizationId),
+        state.transact(actor, new OrganizationAuthorizationScope(organizationId),
                 "organization.membership.set", playerId.toString(),
                 Map.of("roles", roles.stream().map(Enum::name).sorted()
                         .collect(java.util.stream.Collectors.joining(","))),
@@ -104,13 +102,13 @@ public final class OrganizationManagementService {
                                  OrganizationId organizationId, UUID playerId,
                                  Instant now, String reason) throws IOException {
         requirePermission(actor, operator, organizationId, SpeechPermission.MEMBERSHIP_MANAGE, now);
-        boolean exists = stateSupplier.get().content().memberships().stream()
+        boolean exists = state.snapshot().content().memberships().stream()
                 .anyMatch(value -> value.organizationId().equals(organizationId)
                         && value.playerId().equals(playerId));
         if (!exists) throw new IllegalArgumentException("organization membership does not exist");
         Map<String, String> details = reason == null || reason.isBlank()
                 ? Map.of() : Map.of("reason", reason.strip());
-        transaction.transact(actor, new OrganizationAuthorizationScope(organizationId),
+        state.transact(actor, new OrganizationAuthorizationScope(organizationId),
                 "organization.membership.removed", playerId.toString(), details,
                 content -> {
                     ManagementAuthorization.require(content, actor, operator,
@@ -129,7 +127,7 @@ public final class OrganizationManagementService {
         Organization organization = find(organizationId);
         requirePermission(actor, operator, organizationId,
                 SpeechPermission.MEMBERSHIP_MANAGE, now);
-        return stateSupplier.get().content().memberships().stream()
+        return state.snapshot().content().memberships().stream()
                 .filter(value -> value.organizationId().equals(organization.id()))
                 .sorted(java.util.Comparator.comparing(value -> value.playerId().toString()))
                 .toList();
@@ -150,26 +148,26 @@ public final class OrganizationManagementService {
 
     private Organization find(OrganizationId id) {
         if (id == null) throw new IllegalArgumentException("organization id is required");
-        return stateSupplier.get().content().organizations().stream()
+        return state.snapshot().content().organizations().stream()
                 .filter(value -> value.id().equals(id))
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("organization does not exist"));
     }
 
-    private static Organization find(ManagementStateContent content, OrganizationId id) {
+    private static Organization find(OrganizationStateContent content, OrganizationId id) {
         return content.organizations().stream().filter(value -> value.id().equals(id)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("organization does not exist"));
     }
 
-    private static ManagementStateContent replaceOrganization(
-            ManagementStateContent content, Organization replacement) {
+    private static OrganizationStateContent replaceOrganization(
+            OrganizationStateContent content, Organization replacement) {
         List<Organization> organizations = new ArrayList<>(content.organizations());
         organizations.removeIf(value -> value.id().equals(replacement.id()));
         organizations.add(replacement);
         return copy(content, organizations, content.memberships());
     }
 
-    private static ManagementStateContent replaceMembership(
-            ManagementStateContent content, OrganizationMembership replacement) {
+    private static OrganizationStateContent replaceMembership(
+            OrganizationStateContent content, OrganizationMembership replacement) {
         List<OrganizationMembership> memberships = new ArrayList<>(content.memberships());
         memberships.removeIf(value -> value.organizationId().equals(replacement.organizationId())
                 && value.playerId().equals(replacement.playerId()));
@@ -177,20 +175,19 @@ public final class OrganizationManagementService {
         return copy(content, content.organizations(), memberships);
     }
 
-    private static ManagementStateContent removeMembership(
-            ManagementStateContent content, OrganizationId organizationId, UUID playerId) {
+    private static OrganizationStateContent removeMembership(
+            OrganizationStateContent content, OrganizationId organizationId, UUID playerId) {
         List<OrganizationMembership> memberships = new ArrayList<>(content.memberships());
         memberships.removeIf(value -> value.organizationId().equals(organizationId)
                 && value.playerId().equals(playerId));
         return copy(content, content.organizations(), memberships);
     }
 
-    private static ManagementStateContent copy(
-            ManagementStateContent content,
+    private static OrganizationStateContent copy(
+            OrganizationStateContent content,
             List<Organization> organizations,
             List<OrganizationMembership> memberships) {
-        return new ManagementStateContent(organizations, memberships, content.grants(),
-                content.ownershipTransfers(), content.catalog(), content.pronunciationDictionary());
+        return new OrganizationStateContent(organizations, memberships, content.grants());
     }
 
     private static void requireOperator(boolean operator) {

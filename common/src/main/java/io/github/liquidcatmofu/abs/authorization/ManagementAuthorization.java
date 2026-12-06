@@ -8,6 +8,14 @@ import java.util.List;
 final class ManagementAuthorization {
     private ManagementAuthorization() {}
 
+    static void require(OrganizationStateContent content, SpeechActorRef actor, boolean operator,
+                        AuthorizationScope scope, SpeechPermission permission, Instant now) {
+        require(new ManagementStateContent(content.organizations(), content.memberships(), content.grants(),
+                List.of(), io.github.liquidcatmofu.abs.speech.SpeechCatalogSnapshot.empty(),
+                io.github.liquidcatmofu.abs.speech.PronunciationDictionarySnapshot.empty()),
+                actor, operator, scope, permission, now);
+    }
+
     static void require(ManagementStateContent content, SpeechActorRef actor, boolean operator,
                         AuthorizationScope scope, SpeechPermission permission, Instant now) {
         DefaultSpeechAuthorizationService service = new DefaultSpeechAuthorizationService(

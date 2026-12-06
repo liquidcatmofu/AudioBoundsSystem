@@ -12,7 +12,7 @@ public final class DefaultSpeechAuthorizationService implements SpeechAuthorizat
     public static final Duration DEFAULT_HANDLE_LIFETIME = Duration.ofSeconds(30);
 
     private final UUID issuerId = UUID.randomUUID();
-    private final Supplier<ManagementStateSnapshot> stateSupplier;
+    private final Supplier<OrganizationStateSnapshot> stateSupplier;
     private final Duration handleLifetime;
     public DefaultSpeechAuthorizationService() {
         this(ManagementState::snapshot, DEFAULT_HANDLE_LIFETIME);
@@ -26,7 +26,7 @@ public final class DefaultSpeechAuthorizationService implements SpeechAuthorizat
         if (handleLifetime.isZero() || handleLifetime.isNegative()) {
             throw new IllegalArgumentException("access handle lifetime must be positive");
         }
-        this.stateSupplier = stateSupplier;
+        this.stateSupplier = () -> ManagementStateAuthorizationAdapter.project(stateSupplier.get());
         this.handleLifetime = handleLifetime;
     }
 
@@ -51,7 +51,7 @@ public final class DefaultSpeechAuthorizationService implements SpeechAuthorizat
         }
         if (access.operator()) return SpeechAuthorizationDecision.allow();
 
-        ManagementStateSnapshot state = stateSupplier.get();
+        OrganizationStateSnapshot state = stateSupplier.get();
         OrganizationStatus organizationStatus = organizationId(access.scope())
                 .flatMap(id -> state.content().organizations().stream()
                         .filter(organization -> organization.id().equals(id))
@@ -115,7 +115,7 @@ public final class DefaultSpeechAuthorizationService implements SpeechAuthorizat
         if (actor == null || scope == null || now == null) {
             throw new IllegalArgumentException("actor, scope and issue time are required");
         }
-        ManagementStateSnapshot state = stateSupplier.get();
+        OrganizationStateSnapshot state = stateSupplier.get();
         if (!operator) {
             Optional<OrganizationId> organizationId = organizationId(scope);
             if (organizationId.isPresent()) {
@@ -200,7 +200,7 @@ public final class DefaultSpeechAuthorizationService implements SpeechAuthorizat
                 && permission.name().startsWith("WORLD_OBJECT_");
     }
 
-    private static boolean organizationRoleAllows(ManagementStateSnapshot state,
+    private static boolean organizationRoleAllows(OrganizationStateSnapshot state,
                                                    SpeechAccessHandle access,
                                                    SpeechPermission permission) {
         if (access.actor().type() != SpeechActorType.PLAYER) return false;
@@ -218,7 +218,7 @@ public final class DefaultSpeechAuthorizationService implements SpeechAuthorizat
                 .anyMatch(membership -> membership.permits(permission));
     }
 
-    private static boolean directGrantAllows(ManagementStateSnapshot state,
+    private static boolean directGrantAllows(OrganizationStateSnapshot state,
                                              SpeechAccessHandle access,
                                              SpeechPermission permission,
                                              Instant now) {

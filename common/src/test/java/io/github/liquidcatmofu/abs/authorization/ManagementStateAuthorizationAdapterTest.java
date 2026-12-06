@@ -1,0 +1,56 @@
+package io.github.liquidcatmofu.abs.authorization;
+
+import io.github.liquidcatmofu.abs.speech.SpeechCatalogSnapshot;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ManagementStateAuthorizationAdapterTest {
+    @TempDir Path directory;
+    private final SpeechActorRef actor = SpeechActorRef.anonymous("test");
+
+    @Test
+    void mergesIntoLatestUnifiedStateRatherThanPreviouslyReadSnapshot() throws IOException {
+        ManagementStateStore store = ManagementStateStore.open(directory);
+        ManagementStateAuthorizationAdapter adapter = new ManagementStateAuthorizationAdapter(store::snapshot,
+                (who, scope, action, target, details, mutation) -> {
+                    store.transact(actor, GlobalAuthorizationScope.INSTANCE, "catalog.changed", "catalog", Map.of(),
+                            content -> new ManagementStateContent(content.organizations(), content.memberships(),
+                                    content.grants(), content.ownershipTransfers(),
+                                    new SpeechCatalogSnapshot(1, 1, 1, Instant.EPOCH, List.of()),
+                                    content.pronunciationDictionary()));
+                    return store.transact(who, scope, action, target, details, mutation);
+                });
+        assertEquals(0, adapter.snapshot().revision());
+        adapter.transact(actor, GlobalAuthorizationScope.INSTANCE, "organization.created", "metro_a", Map.of(),
+                latest -> new OrganizationStateContent(List.of(new Organization(new OrganizationId("metro_a"),
+                        "Metro A", OrganizationStatus.ACTIVE)), latest.memberships(), latest.grants()));
+        assertEquals(1, store.snapshot().content().catalog().revision());
+        assertEquals(2, store.snapshot().revision());
+        assertEquals(2, store.snapshot().auditEvents().size());
+        assertEquals(store.snapshot(), ManagementStateStore.open(directory).snapshot());
+    }
+
+    @Test
+    void rejectedMutationPreservesMemoryDiskAuditAndPreviousGeneration() throws IOException {
+        ManagementStateStore store = ManagementStateStore.open(directory);
+        ManagementStateAuthorizationAdapter adapter = new ManagementStateAuthorizationAdapter(store::snapshot, store::transact);
+        adapter.transact(actor, GlobalAuthorizationScope.INSTANCE, "organization.created", "metro_a", Map.of(),
+                latest -> new OrganizationStateContent(List.of(new Organization(new OrganizationId("metro_a"),
+                        "Metro A", OrganizationStatus.ACTIVE)), latest.memberships(), latest.grants()));
+        ManagementStateSnapshot before = store.snapshot();
+        byte[] disk = java.nio.file.Files.readAllBytes(store.snapshotPath());
+        assertThrows(SecurityException.class, () -> adapter.transact(actor, GlobalAuthorizationScope.INSTANCE,
+                "denied", "metro_a", Map.of(), latest -> { throw new SecurityException("revoked"); }));
+        assertSame(before, store.snapshot());
+        assertArrayEquals(disk, java.nio.file.Files.readAllBytes(store.snapshotPath()));
+        assertFalse(java.nio.file.Files.exists(store.previousPath()));
+    }
+}

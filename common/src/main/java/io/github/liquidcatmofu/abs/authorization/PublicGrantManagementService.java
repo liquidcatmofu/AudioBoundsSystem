@@ -24,8 +24,7 @@ public final class PublicGrantManagementService {
             SpeechPermission.PREPARATION_JOB_MANAGE,
             SpeechPermission.PRODUCTION_PACK_MANAGE);
 
-    private final Supplier<ManagementStateSnapshot> stateSupplier;
-    private final Transaction transaction;
+    private final OrganizationStateStore state;
 
     public PublicGrantManagementService() {
         this(ManagementState::snapshot, ManagementState::transact);
@@ -36,8 +35,7 @@ public final class PublicGrantManagementService {
         if (stateSupplier == null || transaction == null) {
             throw new IllegalArgumentException("public grant management dependencies are required");
         }
-        this.stateSupplier = stateSupplier;
-        this.transaction = transaction;
+        this.state = new ManagementStateAuthorizationAdapter(stateSupplier, transaction::transact);
     }
 
     public AuthorizationGrant grant(SpeechActorRef operator,
@@ -64,7 +62,7 @@ public final class PublicGrantManagementService {
         details.put("permissions", accepted.stream().map(Enum::name).sorted()
                 .collect(java.util.stream.Collectors.joining(",")));
         reason.filter(value -> !value.isBlank()).ifPresent(value -> details.put("reason", value.strip()));
-        transaction.transact(operator, GlobalAuthorizationScope.INSTANCE,
+        state.transact(operator, GlobalAuthorizationScope.INSTANCE,
                 "public.grant.created", grant.grantId().toString(), details,
                 content -> addGrant(content, grant));
         return grant;
@@ -76,7 +74,7 @@ public final class PublicGrantManagementService {
                                      Optional<String> reason) throws IOException {
         requireOperator(operatorAuthority);
         if (operator == null || grantId == null) throw new IllegalArgumentException("operator and grant id are required");
-        AuthorizationGrant existing = stateSupplier.get().content().grants().stream()
+        AuthorizationGrant existing = state.snapshot().content().grants().stream()
                 .filter(value -> value.grantId().equals(grantId) && value.scope().equals(publicScope()))
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("Public grant does not exist"));
         Map<String, String> details = new java.util.LinkedHashMap<>();
@@ -84,7 +82,7 @@ public final class PublicGrantManagementService {
         details.put("provider", existing.actor().provider());
         details.put("subjectId", existing.actor().subjectId());
         reason.filter(value -> !value.isBlank()).ifPresent(value -> details.put("reason", value.strip()));
-        transaction.transact(operator, GlobalAuthorizationScope.INSTANCE,
+        state.transact(operator, GlobalAuthorizationScope.INSTANCE,
                 "public.grant.revoked", grantId.toString(), details,
                 content -> removeGrant(content, grantId));
         return existing;
@@ -93,7 +91,7 @@ public final class PublicGrantManagementService {
     public List<AuthorizationGrant> list(SpeechActorRef operator, boolean operatorAuthority) {
         requireOperator(operatorAuthority);
         if (operator == null) throw new IllegalArgumentException("operator is required");
-        return stateSupplier.get().content().grants().stream()
+        return state.snapshot().content().grants().stream()
                 .filter(value -> value.scope().equals(publicScope()))
                 .sorted(java.util.Comparator.comparing(AuthorizationGrant::createdAt)
                         .thenComparing(value -> value.grantId().toString()))
@@ -121,24 +119,23 @@ public final class PublicGrantManagementService {
         return new SpeechAuthorizationScope(SpeechScope.publicScope());
     }
 
-    private static ManagementStateContent addGrant(ManagementStateContent content,
+    private static OrganizationStateContent addGrant(OrganizationStateContent content,
                                                    AuthorizationGrant grant) {
         List<AuthorizationGrant> grants = new ArrayList<>(content.grants());
         grants.add(grant);
         return copy(content, grants);
     }
 
-    private static ManagementStateContent removeGrant(ManagementStateContent content, UUID grantId) {
+    private static OrganizationStateContent removeGrant(OrganizationStateContent content, UUID grantId) {
         List<AuthorizationGrant> grants = new ArrayList<>(content.grants());
         boolean removed = grants.removeIf(value -> value.grantId().equals(grantId));
         if (!removed) throw new IllegalArgumentException("Public grant does not exist");
         return copy(content, grants);
     }
 
-    private static ManagementStateContent copy(ManagementStateContent content,
+    private static OrganizationStateContent copy(OrganizationStateContent content,
                                                List<AuthorizationGrant> grants) {
-        return new ManagementStateContent(content.organizations(), content.memberships(), grants,
-                content.ownershipTransfers(), content.catalog(), content.pronunciationDictionary());
+        return new OrganizationStateContent(content.organizations(), content.memberships(), grants);
     }
 
     private static void requireOperator(boolean operatorAuthority) {
