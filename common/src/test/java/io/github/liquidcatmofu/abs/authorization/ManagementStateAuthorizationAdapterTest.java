@@ -54,4 +54,35 @@ class ManagementStateAuthorizationAdapterTest {
         assertArrayEquals(disk, java.nio.file.Files.readAllBytes(store.snapshotPath()));
         assertFalse(java.nio.file.Files.exists(store.previousPath()));
     }
+
+    @Test
+    void persistenceFailurePreservesCommittedStateAndCurrentFile() throws IOException {
+        ManagementStateStore store = ManagementStateStore.open(directory);
+        ManagementStateAuthorizationAdapter adapter = new ManagementStateAuthorizationAdapter(store::snapshot, store::transact);
+        AuditContext audit = new AuditContext(actor, AuthorizationMappings.scope(GlobalAuthorizationScope.INSTANCE), "organization.created", "metro_a", Map.of());
+        adapter.transact(audit, latest -> latest.withOrganizations(List.of(new Organization(new OrganizationId("metro_a"), "A", OrganizationStatus.ACTIVE))));
+        ManagementStateSnapshot before = store.snapshot();
+        byte[] current = java.nio.file.Files.readAllBytes(store.snapshotPath());
+        java.nio.file.Files.createDirectories(store.previousPath());
+        java.nio.file.Files.writeString(store.previousPath().resolve("block-replacement"), "keep");
+        assertThrows(IOException.class, () -> adapter.transact(audit, latest -> latest.withOrganizations(List.of(
+                new Organization(new OrganizationId("metro_a"), "A", OrganizationStatus.ACTIVE),
+                new Organization(new OrganizationId("metro_b"), "B", OrganizationStatus.ACTIVE)))));
+        assertSame(before, store.snapshot());
+        assertArrayEquals(current, java.nio.file.Files.readAllBytes(store.snapshotPath()));
+    }
+
+    @Test
+    void genericPermissionWithoutLegacyEncodingIsRejectedBeforeCommit() throws IOException {
+        ManagementStateStore store = ManagementStateStore.open(directory);
+        ManagementStateAuthorizationAdapter adapter = new ManagementStateAuthorizationAdapter(store::snapshot, store::transact);
+        ManagementStateSnapshot before = store.snapshot();
+        Grant grant = new Grant(java.util.UUID.randomUUID(), actor, AuthorizationMappings.scope(GlobalAuthorizationScope.INSTANCE),
+                java.util.Set.of(new PermissionId("other_mod", "write")), Instant.EPOCH, java.util.Optional.empty());
+        assertThrows(IllegalArgumentException.class, () -> adapter.transact(new AuditContext(actor,
+                AuthorizationMappings.scope(GlobalAuthorizationScope.INSTANCE), "grant.created", "test", Map.of()),
+                latest -> latest.withGrants(List.of(grant))));
+        assertSame(before, store.snapshot());
+        assertFalse(java.nio.file.Files.exists(store.snapshotPath()));
+    }
 }

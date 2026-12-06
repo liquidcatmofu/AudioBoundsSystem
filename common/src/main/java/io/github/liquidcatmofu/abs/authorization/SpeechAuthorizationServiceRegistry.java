@@ -5,6 +5,7 @@ import java.util.Optional;
 
 public final class SpeechAuthorizationServiceRegistry {
     private static SpeechAuthorizationService service;
+    private static ManagementServices management;
 
     private SpeechAuthorizationServiceRegistry() {}
 
@@ -13,7 +14,11 @@ public final class SpeechAuthorizationServiceRegistry {
         if (service != null && service != replacement) {
             throw new IllegalStateException("authorization service is already registered");
         }
-        service = replacement;
+        if (service != replacement) {
+            ManagementServices next = ABSManagementServices.create(replacement);
+            service = replacement;
+            management = next;
+        }
     }
 
     public static synchronized Optional<SpeechAuthorizationService> get() {
@@ -21,7 +26,12 @@ public final class SpeechAuthorizationServiceRegistry {
     }
 
     public static synchronized void clear(SpeechAuthorizationService expected) {
-        if (service == expected) service = null;
+        if (service == expected) { service = null; management = null; }
+    }
+
+    public static synchronized ManagementServices management() {
+        if (management == null) throw new IllegalStateException("speech authorization service is not registered");
+        return management;
     }
 
     /** Returns a stable proxy for services constructed before a world has started. */

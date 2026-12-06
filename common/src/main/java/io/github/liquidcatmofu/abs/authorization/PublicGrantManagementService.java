@@ -14,7 +14,7 @@ import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 /** OP-controlled, audited grants for actors operating in the Public speech scope. */
-public final class PublicGrantManagementService {
+public final class PublicGrantManagementService implements PublicGrantManagement {
     private static final Set<SpeechPermission> PUBLIC_GRANTABLE = Set.of(
             SpeechPermission.SPEECH_VIEW,
             SpeechPermission.SPEECH_RESOLVE_APPROVED,

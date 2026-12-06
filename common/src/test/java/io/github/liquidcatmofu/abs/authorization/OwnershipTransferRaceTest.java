@@ -77,5 +77,22 @@ class OwnershipTransferRaceTest {
         assertThrows(IllegalStateException.class, () -> racing.expireDue(owner, NOW.plusSeconds(60)));
         unchanged();
     }
+    @Test void completionRejectsInterveningArchiveOfTargetOrganization() throws IOException {
+        OwnershipTransferRequest request = request();
+        ordinary.accept(request.requestId(), manager, false, NOW);
+        OwnershipTransferService racing = racing(() -> new OrganizationManagementService(authorization, store::snapshot, store::transact)
+                .archive(owner, true, ORG, "closed"));
+        assertThrows(IllegalStateException.class, () -> racing.complete(request.requestId(), owner, identity, NOW));
+        unchanged();
+    }
+    @Test void unrelatedOrganizationChangeDoesNotRejectValidCompletion() throws IOException {
+        OwnershipTransferRequest request = request();
+        ordinary.accept(request.requestId(), manager, false, NOW);
+        OwnershipTransferService racing = racing(() -> new OrganizationManagementService(authorization, store::snapshot, store::transact)
+                .create(owner, true, new OrganizationId("metro_b"), "Another organization"));
+        WorldObjectIdentity completed = racing.complete(request.requestId(), owner, identity, NOW);
+        assertEquals(WorldObjectOwner.organization(ORG), completed.owner());
+        assertEquals(predecessor.revision() + 1, store.snapshot().revision());
+    }
     @FunctionalInterface private interface BeforeCommit { void run() throws IOException; }
 }

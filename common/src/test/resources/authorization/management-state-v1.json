@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "revision": 1,
+  "updatedAt": "2026-08-04T00:00:00Z",
+  "organizations": [
+    {
+      "id": "metro_a",
+      "displayName": "Metro A",
+      "status": "ACTIVE"
+    }
+  ],
+  "memberships": [
+    {
+      "organizationId": "metro_a",
+      "playerId": "00000000-0000-0000-0000-000000000001",
+      "roles": [
+        "BUILDER",
+        "VIEWER"
+      ]
+    }
+  ],
+  "grants": [
+    {
+      "grantId": "00000000-0000-0000-0000-000000000003",
+      "actor": {
+        "type": "INTEGRATION",
+        "provider": "train_mod",
+        "subjectId": "announcer"
+      },
+      "scope": {
+        "type": "SPEECH",
+        "speechKind": "ORGANIZATION",
+        "organizationId": "metro_a"
+      },
+      "permissions": [
+        "SPEECH_SYNTHESIZE"
+      ],
+      "createdAt": "2026-08-04T00:00:00Z",
+      "expiresAt": "2027-01-01T00:00:00Z"
+    }
+  ],
+  "ownershipTransfers": [
+    {
+      "requestId": "00000000-0000-0000-0000-000000000004",
+      "objectId": "00000000-0000-0000-0000-000000000002",
+      "expectedOwnershipRevision": 0,
+      "source": {
+        "kind": "PERSONAL",
+        "playerId": "00000000-0000-0000-0000-000000000001"
+      },
+      "target": {
+        "kind": "ORGANIZATION",
+        "organizationId": "metro_a"
+      },
+      "initiatedBy": {
+        "type": "PLAYER",
+        "provider": "minecraft",
+        "subjectId": "00000000-0000-0000-0000-000000000001"
+      },
+      "createdAt": "2026-08-04T00:00:00Z",
+      "expiresAt": "2026-08-05T00:00:00Z",
+      "status": "COMPLETED"
+    }
+  ],
+  "catalog": {
+    "schemaVersion": 1,
+    "keyFormatVersion": 1,
+    "revision": 0,
+    "updatedAt": "1970-01-01T00:00:00Z",
+    "entries": []
+  },
+  "pronunciationDictionary": {
+    "schemaVersion": 1,
+    "revision": 0,
+    "updatedAt": "1970-01-01T00:00:00Z",
+    "entries": []
+  },
+  "auditEvents": [
+    {
+      "eventId": "00000000-0000-0000-0000-000000000005",
+      "occurredAt": "2026-08-04T00:00:00Z",
+      "actor": {
+        "type": "PLAYER",
+        "provider": "minecraft",
+        "subjectId": "00000000-0000-0000-0000-000000000001"
+      },
+      "scope": {
+        "type": "WORLD_OBJECT",
+        "owner": {
+          "kind": "PERSONAL",
+          "playerId": "00000000-0000-0000-0000-000000000001"
+        },
+        "objectId": "00000000-0000-0000-0000-000000000002"
+      },
+      "action": "ownership.transfer.completed",
+      "targetId": "00000000-0000-0000-0000-000000000004",
+      "details": {
+        "newOwnershipRevision": "1"
+      }
+    }
+  ]
+}

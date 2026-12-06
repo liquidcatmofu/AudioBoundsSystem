@@ -4,7 +4,7 @@ import dev.architectury.networking.NetworkManager;
 import io.github.liquidcatmofu.abs.blockentity.AudioControllerBlockEntity;
 import io.github.liquidcatmofu.abs.blockentity.OwnedWorldObject;
 import io.github.liquidcatmofu.abs.blockentity.SpeakerBlockEntity;
-import io.github.liquidcatmofu.abs.authorization.ManagementState;
+import io.github.liquidcatmofu.abs.authorization.OwnershipTransferOperations;
 import io.github.liquidcatmofu.abs.authorization.OrganizationId;
 import io.github.liquidcatmofu.abs.authorization.OwnershipTransferService;
 import io.github.liquidcatmofu.abs.authorization.SpeechActorRef;
@@ -579,7 +579,7 @@ public final class ABSNetwork {
         response.writeBoolean(can(player, identity, SpeechPermission.WORLD_OBJECT_TRANSFER));
         List<io.github.liquidcatmofu.abs.authorization.OwnershipTransferRequest> activeTransfers =
                 identity == null ? List.of()
-                : new OwnershipTransferService(SpeechAuthorizationServiceRegistry.delegating())
+                : SpeechAuthorizationServiceRegistry.management().transfers()
                 .visibleActive(SpeechActorRef.player(player.getUUID()),
                         player.getServer().getPlayerList().isOp(player.getGameProfile()), Instant.now())
                 .stream().filter(value -> value.objectId().equals(identity.objectId())).toList();
@@ -643,8 +643,7 @@ public final class ABSNetwork {
         }
         boolean operator = player.getServer().getPlayerList().isOp(player.getGameProfile());
         SpeechActorRef actor = SpeechActorRef.player(player.getUUID());
-        OwnershipTransferService service = new OwnershipTransferService(
-                SpeechAuthorizationServiceRegistry.delegating());
+        OwnershipTransferOperations service = SpeechAuthorizationServiceRegistry.management().transfers();
         try {
             switch (action.toUpperCase(java.util.Locale.ROOT)) {
                 case "REQUEST" -> {
@@ -745,7 +744,7 @@ public final class ABSNetwork {
             }
             case ORGANIZATION -> {
                 OrganizationId organizationId = owner.organizationId().orElseThrow();
-                String displayName = ManagementState.snapshot().content().organizations().stream()
+                String displayName = SpeechAuthorizationServiceRegistry.management().directory().organizations().stream()
                         .filter(value -> value.id().equals(organizationId))
                         .map(value -> value.displayName()).findFirst().orElse(organizationId.value());
                 yield "Organization: " + displayName + " (" + organizationId + ")";
@@ -767,7 +766,7 @@ public final class ABSNetwork {
             case PERSONAL -> "Personal/" + player.getGameProfile().getName();
             case ORGANIZATION -> {
                 OrganizationId organizationId = owner.organizationId().orElseThrow();
-                String displayName = ManagementState.snapshot().content().organizations().stream()
+                String displayName = SpeechAuthorizationServiceRegistry.management().directory().organizations().stream()
                         .filter(value -> value.id().equals(organizationId))
                         .map(value -> value.displayName()).findFirst().orElse(organizationId.value());
                 yield "Organization/" + displayName;

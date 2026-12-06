@@ -7,7 +7,7 @@ import java.util.*;
 import java.util.function.*;
 import java.util.stream.Collectors;
 /** Compatibility facade; standard organization management lives exclusively in core. */
-public final class OrganizationManagementService {
+public final class OrganizationManagementService implements OrganizationManagement {
     private final OrganizationOperations delegate;
     public OrganizationManagementService(SpeechAuthorizationService authorization) {
         this(authorization, ManagementState::snapshot, ManagementState::transact);

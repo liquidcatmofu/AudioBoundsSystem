@@ -10,7 +10,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
-public final class OwnershipTransferService {
+public final class OwnershipTransferService implements OwnershipTransferOperations {
     public static final Duration DEFAULT_EXPIRY = Duration.ofHours(24);
     public static final Duration MAXIMUM_EXPIRY = Duration.ofDays(7);
 
@@ -192,9 +192,7 @@ public final class OwnershipTransferService {
                         Map.of("newOwnershipRevision", Long.toString(transferred.ownershipRevision()))),
                 content -> {
                     requireUnchanged(content, request);
-                    if (!checkedOrganizations.equals(content.organizations())) {
-                        throw new IllegalStateException("organization state changed during transfer completion");
-                    }
+                    requireOrganizationContinuity(content, checkedOrganizations, request);
                     return replace(content, completed);
                 });
         return transferred;
@@ -225,9 +223,7 @@ public final class OwnershipTransferService {
                         "newOwnershipRevision", Long.toString(transferred.ownershipRevision()),
                         "reason", reason.strip())), content -> {
                     requireUnchanged(content, request);
-                    if (!checkedOrganizations.equals(content.organizations())) {
-                        throw new IllegalStateException("organization state changed during transfer completion");
-                    }
+                    requireOrganizationContinuity(content, checkedOrganizations, request);
                     return replace(content, completed);
                 });
         return transferred;
@@ -332,6 +328,21 @@ public final class OwnershipTransferService {
         return new OwnershipTransferRequest(request.requestId(), request.objectId(),
                 request.expectedOwnershipRevision(), request.source(), request.target(),
                 request.initiatedBy(), request.createdAt(), request.expiresAt(), status);
+    }
+
+    private static void requireOrganizationContinuity(ManagementStateContent content, List<Organization> checked,
+                                                      OwnershipTransferRequest request) {
+        for (WorldObjectOwner owner : List.of(request.source(), request.target())) {
+            if (owner.organizationId().isEmpty()) continue;
+            OrganizationId id = owner.organizationId().orElseThrow();
+            OrganizationStatus before = checked.stream().filter(value -> value.id().equals(id))
+                    .map(Organization::status).findFirst().orElse(null);
+            OrganizationStatus latest = content.organizations().stream().filter(value -> value.id().equals(id))
+                    .map(Organization::status).findFirst().orElse(null);
+            if (before != latest && latest != OrganizationStatus.ACTIVE) {
+                throw new IllegalStateException("organization state changed during transfer completion");
+            }
+        }
     }
 
     private static void requireUnchanged(ManagementStateContent content, OwnershipTransferRequest expected) {
