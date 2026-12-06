@@ -196,3 +196,9 @@ queue = ["chime_lobby"]
     * コントローラーブロック登録。NightConfigを用いたコメント保持TOML同期とGUI実装。
 * **Phase 5: アドオン連携とリリース**
     * MTRアドオン（MixinによるTTS置換）、CRNアドオンの開発。1.20.1 Forge / Fabric ベータリリース。
+
+## 認可・組織管理モジュールの分離（2026-12-07）
+
+音声基盤のcommonから、純粋Java 17のauthorization-apiとauthorization-coreを分離した。依存方向はcommon → api/core、core → apiであり、音声権限・リソースポリシー・所有権・Minecraft接続・既存統合ストアはABS側に残る。公開型の完全修飾名、Runtime Speech API、management-state v1の形式と配置を維持する。
+
+通常時の認可結果は旧新比較テストで維持し、承認された認可チェック/更新間の競合だけを拒否へ変更する。実際の公開契約、状態更新境界、共通成果物への同梱、残存する結合と検証範囲はdocs/authorization-modules.mdおよびdocs/authorization-extraction-verification.mdに記録する。独立Mod化・外部認可連携・物理ストレージ分割は今回実装していない。

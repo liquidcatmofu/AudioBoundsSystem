@@ -619,3 +619,13 @@ A future server configuration may offer:
 - `DISABLED` — bypass ABS scope/role/owner authorization for authenticated Minecraft players performing routine gameplay operations. It does not turn external integrations into administrators and does not bypass object identity, revision, distance, audit or confirmation checks. Organization archive, operator transfer override, audit administration and other destructive global operations remain OP-only.
 
 `DISABLED` means that ABS-specific authorization is disabled, not that all safety invariants are disabled. Mode changes require a server restart, emit a prominent startup warning outside `SCOPED`, and never rewrite stored ownership automatically. An integration actor such as CC:Tweaked still receives only the authority explicitly assigned by its adapter; it does not inherit the gameplay-player bypass automatically.
+
+## Authorization module extraction checkpoint — 2026-12-07
+
+The Java 17 API/core extraction is implemented. Current dependency direction, public contracts, compatibility facades, storage boundary and limitations are described in docs/authorization-modules.md and ADR-030/031. The sealed ABS scope hierarchy and existing Runtime Speech signatures remain supported. Core's canonical value scopes do not relax the ABS hierarchy or implicitly authorize an unregistered type.
+
+The existing management-state schema and world paths are preserved for this extraction. Earlier pre-release schema-replacement language in this design describes the original Milestone 2.5 introduction, not authorization to migrate or discard data in this refactor. The v1 fixture and unchanged persistence regression tests cover loading, updating, previous-generation retention and reopening.
+
+Organization mutations and applicable transfer operations reevaluate authorization/lifecycle constraints on the exact latest content inside the existing transaction. A rejected operation adds no state, success audit or revision, while retaining prior committed work. Only the user-approved check/commit race correction changes decision behavior. Public/Archived/OP policy and role permission mappings remain the baseline; the legacy evaluator is retained only in tests for exact-decision comparison.
+
+LuckPerms, FTB Teams, external-ID mapping, permission composition/priority and provider-outage behavior remain deferred. Automated and manual verification are distinguished in docs/authorization-extraction-verification.md.

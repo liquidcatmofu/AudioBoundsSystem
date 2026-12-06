@@ -1,5 +1,42 @@
 # Testing Record and Strategy
 
+## Authorization extraction final verification — 2026-12-07
+
+| Check | Result |
+|---|---|
+| Baseline | HEAD 2b7317b477bedb7b78e47db9aa5ea23ddb74b960; Temurin 17.0.21+9; Gradle 8.8; clean build and 246 tests passed, plus six Forge GameTests. |
+| Final full build | ./gradlew clean test build --no-daemon: all eight modules successful; 276 tests, 0 failures, 0 errors, 0 skipped (API 3/core 7/common 229/addon 37). |
+| Pure modules | API/core compileJava, test and verifyIsolation with --rerun-tasks: successful; no Minecraft task starts. API depends only on java.base; core only on API/java.base, also confirmed by JDK 17 jdeps. |
+| Forge integration | All six required GameTests passed with the corrected development packaging; a fresh full build was followed by another successful GameTest run. |
+| Decision compatibility | A frozen test-only legacy evaluator is compared for over 50,000 permission decisions across actor kinds, malformed/unknown-provider descriptors, scopes, every role, role unions, organization isolation/lifecycle and Public OP modes. Exact allowed/code/message equality, grant expiry/revocation and cancellation are checked. The approved check/commit race correction has separate safe-behavior regressions. |
+| Persistence and atomicity | v1 JSON fixture read/update/reopen, previous exact bytes, unchanged top-level schema fields, enum/grant/transfer data and recovery; latest-content merge; rejection and injected persistence failure preserve committed state. Existing Catalog/pronunciation and ownership tests remain. |
+| Packaging | All 25 API/core classes present once in common/Fabric/Forge; zero in all three addon artifacts; no duplicate class entries, legacy test oracle, race tests or fixture in production artifacts. |
+| Failed intermediate check | First development GameTest failed with NoClassDefFoundError for SpeechActorType. Pure outputs are now assembled into common before loader transformation. This was an extraction packaging issue, separate from the pre-existing authorization race. Corrected GameTest runs passed; the failed log is retained. |
+| Manual / not verified | No interactive GUI, multi-client authorization/ownership transfer, real user-world restart or client audible-playback acceptance was performed. Existing GameTest and unit results do not imply those checks. |
+| Evidence | docs/authorization-extraction-verification.md; local logs under out/authorization-extraction/. Review units: 4131dc7 (race), de84321 (Phase 2), 339fd53 (Phase 3), d471959 (Phase 4), 5e97a3f (Phase 5); the documentation commit records those exact code results. |
+
+## Authorization extraction baseline and pre-existing race — 2026-12-07 (historical checkpoint)
+
+This checkpoint precedes production changes for the approved authorization module extraction. HEAD remains `2b7317b477bedb7b78e47db9aa5ea23ddb74b960`. The extraction plan was the only untracked file at the start. No production Java or Gradle configuration was changed during this checkpoint.
+
+| Field | Result |
+|---|---|
+| Environment | Windows amd64; Temurin OpenJDK 17.0.21+9; Gradle 8.8; Forge 1.20.1-47.4.10 |
+| Baseline build | `./gradlew clean test build --no-daemon`: successful; all six existing modules built; 246 ordinary tests, 0 failures, 0 errors, 0 skipped (209 common, 37 addon). |
+| Baseline GameTest | `./gradlew :forge:runGameTestServer --no-daemon`: successful; all six required tests passed. |
+| Failed attempts | Initial sandboxed build could not acquire the user Gradle cache lock due to filesystem permissions. Retried with approved cache access. Offline GameTest failed because the existing Architectury transformer agent was not cached; the normal online retry succeeded. No project dependency was added. |
+| Race characterization | `./gradlew :common:compileJava :common:test --tests '*ManagementAuthorizationRaceCharacterizationTest' --offline --no-daemon`: successful, 2 tests. Success means both existing unsafe interleavings were reproduced, not that they satisfy the desired security contract. |
+| Evidence | Local logs retained under `out/authorization-extraction/baseline/`; JUnit XML under module build/test-results/test. The two new tests use the existing transaction seam to commit another operation after authorization but before mutation, with no sleeps, production changes, or relaxed existing assertions. |
+| Post-characterization unit suite | ./gradlew :common:test :tts-addon:test --offline --no-daemon: successful; 248 tests (211 common, 37 addon), 0 failures/errors/skips. |
+| Manual checks | None. No live multi-client exploit or concurrent server command execution was demonstrated. |
+| Status at that checkpoint | Phase 2–5 had not started. The user subsequently approved the concurrency correction; final results are recorded above. |
+
+The first characterization removes the acting player's Manager membership between authorization and commit. A fresh check then denies MEMBERSHIP_MANAGE, but the already-authorized service call still commits a Builder membership and an audit record. The second archives the organization in the same gap; a fresh check returns ORGANIZATION_ARCHIVED, but the pending membership mutation still commits. Both resulting snapshots survive reopening. These are pre-existing check/commit races, independent of module extraction. The current Store atomically commits state and audit; that guarantee does not encompass the earlier service authorization check.
+
+Recommended decision: revalidate authorization and lifecycle preconditions against the current state inside the update transaction, and abort the pending update if no longer allowed. Preserve the intervening operation and its audit/revision, and add no state/audit/revision for the rejected operation. This changes the result of the demonstrated race cases from success to denial; the user subsequently approved exactly this correction. Ordinary non-racing cases must still match the frozen legacy behavior. The original unsafe interleavings remain recorded here; their tests now assert safe rejection.
+
+
+
 ## Public grant comma parser correction — 2026-08-09
 
 The grant command now accepts unquoted comma-separated permissions and an optional trailing duration, matching the documented command examples.

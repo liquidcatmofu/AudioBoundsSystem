@@ -84,3 +84,7 @@ Registered files can be inspected under the active world at `abs_cache/speech/<s
 ## Compatibility
 
 The unreleased Runtime Speech signatures were intentionally revised to require `SpeechAccessHandle`; no unauthenticated compatibility overload is provided. Existing `TTSBridge` methods, WebUI routes, `TTSProvider` implementations, `LibraryTts` entries and `lib:` playback references remain supported. `TTSProvider.capabilities()` is a default method, so existing implementations remain source compatible.
+
+## Authorization module location — 2026-12-07
+
+The public RuntimeTtsService, SpeechAccessHandle, SpeechAuthorizationService and Registry usage above remains compatible. Generic authorization contracts and standard evaluation now reside in authorization-api and authorization-core; ABS's resource policy and compatibility facade remain in common. Production ABS loader JARs contain these classes once. The addon compiles against common and does not bundle a second API/core copy. Commit-time management reauthorization and module boundaries are documented in docs/authorization-modules.md.
