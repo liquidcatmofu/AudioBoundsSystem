@@ -40,7 +40,12 @@ public final class OrganizationManagementService {
         Organization organization = new Organization(id, displayName, OrganizationStatus.ACTIVE);
         transaction.transact(actor, GlobalAuthorizationScope.INSTANCE,
                 "organization.created", id.value(), Map.of("displayName", organization.displayName()),
-                content -> replaceOrganization(content, organization));
+                content -> {
+                    if (content.organizations().stream().anyMatch(value -> value.id().equals(id))) {
+                        throw new IllegalArgumentException("organization id is already reserved");
+                    }
+                    return replaceOrganization(content, organization);
+                });
         return organization;
     }
 
@@ -57,7 +62,11 @@ public final class OrganizationManagementService {
         Organization archived = new Organization(id, current.displayName(), OrganizationStatus.ARCHIVED);
         transaction.transact(actor, GlobalAuthorizationScope.INSTANCE,
                 "organization.archived", id.value(), Map.of("reason", reason.strip()),
-                content -> replaceOrganization(content, archived));
+                content -> {
+                    Organization latest = find(content, id);
+                    if (!latest.equals(current)) throw new IllegalStateException("organization changed during archive");
+                    return replaceOrganization(content, archived);
+                });
         return archived;
     }
 
@@ -80,7 +89,14 @@ public final class OrganizationManagementService {
                 "organization.membership.set", playerId.toString(),
                 Map.of("roles", roles.stream().map(Enum::name).sorted()
                         .collect(java.util.stream.Collectors.joining(","))),
-                content -> replaceMembership(content, membership));
+                content -> {
+                    if (find(content, organizationId).status() != OrganizationStatus.ACTIVE) {
+                        throw new IllegalStateException("organization is not active");
+                    }
+                    ManagementAuthorization.require(content, actor, operator,
+                            new OrganizationAuthorizationScope(organizationId), SpeechPermission.MEMBERSHIP_MANAGE, now);
+                    return replaceMembership(content, membership);
+                });
         return membership;
     }
 
@@ -96,7 +112,15 @@ public final class OrganizationManagementService {
                 ? Map.of() : Map.of("reason", reason.strip());
         transaction.transact(actor, new OrganizationAuthorizationScope(organizationId),
                 "organization.membership.removed", playerId.toString(), details,
-                content -> removeMembership(content, organizationId, playerId));
+                content -> {
+                    ManagementAuthorization.require(content, actor, operator,
+                            new OrganizationAuthorizationScope(organizationId), SpeechPermission.MEMBERSHIP_MANAGE, now);
+                    if (content.memberships().stream().noneMatch(value -> value.organizationId().equals(organizationId)
+                            && value.playerId().equals(playerId))) {
+                        throw new IllegalArgumentException("organization membership does not exist");
+                    }
+                    return removeMembership(content, organizationId, playerId);
+                });
     }
 
     public List<OrganizationMembership> listMemberships(
@@ -129,6 +153,11 @@ public final class OrganizationManagementService {
         return stateSupplier.get().content().organizations().stream()
                 .filter(value -> value.id().equals(id))
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("organization does not exist"));
+    }
+
+    private static Organization find(ManagementStateContent content, OrganizationId id) {
+        return content.organizations().stream().filter(value -> value.id().equals(id)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("organization does not exist"));
     }
 
     private static ManagementStateContent replaceOrganization(

@@ -299,3 +299,11 @@ Current code attenuates from the source center to the boundary. The original spe
 Status: Deferred implementation detail
 
 ADR-019 resolves the public evolution direction: Dynamic Speech is additive and asynchronous. The remaining decision is when the implementation can introduce a path/stream-oriented internal synthesis result so large Provider and FFmpeg outputs no longer pass through complete byte arrays. Until that seam exists, the adapter must keep byte-array lifetimes bounded and off the Minecraft main thread.
+
+## ADR-030: Reauthorize management mutations on their commit state
+
+Status: Accepted by the user on 2026-12-07
+
+Authorization and lifecycle checks run again inside the existing management transaction callback, on the exact immutable content that will be mutated. This closes pre-existing check/commit races in organization membership and ownership-transfer transitions. A denial precedes audit creation, revision increment and persistence, retaining all intervening committed work. Reauthorization performs no external I/O or store reads and adds no locks. Authenticated OP authority remains an input from the trusted Minecraft adapter; the callback does not query the server player list.
+
+Transfer transitions also reject a changed request record; completion rejects an intervening organization change. Existing normal-path policy remains the compatibility baseline. Only invalid updates caused by an authorization/state race are approved behavior differences. The original two race reproductions and the Java 17 baseline are recorded in docs/authorization-extraction-verification.md.
