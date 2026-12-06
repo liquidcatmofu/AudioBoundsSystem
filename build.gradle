@@ -14,8 +14,13 @@ allprojects {
 }
 
 subprojects {
-    apply plugin: 'dev.architectury.loom'
-    apply plugin: 'architectury-plugin'
+    def pureJava = project.name in ['authorization-api', 'authorization-core']
+    if (pureJava) {
+        apply plugin: 'java-library'
+    } else {
+        apply plugin: 'dev.architectury.loom'
+        apply plugin: 'architectury-plugin'
+    }
     apply plugin: 'maven-publish'
 
     base {
@@ -24,6 +29,7 @@ subprojects {
     }
 
     repositories {
+        if (pureJava) mavenCentral()
         // Add repositories to retrieve artifacts from in here.
         // You should only use this when depending on other mods because
         // Loom adds the essential maven repositories to download Minecraft and libraries from automatically.
@@ -31,9 +37,11 @@ subprojects {
         // for more information about repositories.
     }
 
+    if (!pureJava) {
     dependencies {
         minecraft "net.minecraft:minecraft:$rootProject.minecraft_version"
         mappings loom.officialMojangMappings()
+    }
     }
 
     java {
