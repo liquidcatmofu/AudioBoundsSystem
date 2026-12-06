@@ -54,7 +54,7 @@ class ManagementAuthorizationRaceCharacterizationTest {
                 });
 
         long before = store.snapshot().revision();
-        assertThrows(RuntimeException.class, () -> racing.setMembership(SpeechActorRef.player(MANAGER), false,
+        assertThrows(SecurityException.class, () -> racing.setMembership(SpeechActorRef.player(MANAGER), false,
                 ORGANIZATION, TARGET, Set.of(OrganizationRole.BUILDER), NOW));
 
         assertEquals(List.of(), store.snapshot().content().memberships().stream()
@@ -77,7 +77,7 @@ class ManagementAuthorizationRaceCharacterizationTest {
                     return store.transact(actor, scope, action, target, details, mutation);
                 });
 
-        assertThrows(RuntimeException.class, () -> racing.setMembership(SpeechActorRef.player(MANAGER), false,
+        assertThrows(IllegalStateException.class, () -> racing.setMembership(SpeechActorRef.player(MANAGER), false,
                 ORGANIZATION, TARGET, Set.of(OrganizationRole.BUILDER), NOW));
 
         assertEquals(OrganizationStatus.ARCHIVED, store.snapshot().content().organizations().get(0).status());
@@ -86,5 +86,62 @@ class ManagementAuthorizationRaceCharacterizationTest {
         assertFalse(store.snapshot().content().memberships().stream()
                 .anyMatch(membership -> membership.playerId().equals(TARGET)));
         assertEquals(store.snapshot(), ManagementStateStore.open(directory).snapshot());
+    }
+
+    @Test
+    void rejectsMembershipWriteAfterGrantRevocation() throws IOException {
+        SpeechActorRef integration = new SpeechActorRef(SpeechActorType.INTEGRATION, "test", "manager");
+        AuthorizationGrant grant = new AuthorizationGrant(UUID.randomUUID(), integration,
+                new OrganizationAuthorizationScope(ORGANIZATION), Set.of(SpeechPermission.MEMBERSHIP_MANAGE),
+                NOW, java.util.Optional.of(NOW.plusSeconds(30)));
+        store.transact(OPERATOR, GlobalAuthorizationScope.INSTANCE, "grant.created", "test", java.util.Map.of(),
+                content -> new ManagementStateContent(content.organizations(), content.memberships(), List.of(grant),
+                        content.ownershipTransfers(), content.catalog(), content.pronunciationDictionary()));
+        java.util.concurrent.atomic.AtomicReference<ManagementStateSnapshot> predecessor = new java.util.concurrent.atomic.AtomicReference<>();
+        OrganizationManagementService racing = new OrganizationManagementService(authorization, store::snapshot,
+                (actor, scope, action, target, details, mutation) -> {
+                    store.transact(OPERATOR, GlobalAuthorizationScope.INSTANCE, "grant.revoked", "test", java.util.Map.of(),
+                            content -> new ManagementStateContent(content.organizations(), content.memberships(), List.of(),
+                                    content.ownershipTransfers(), content.catalog(), content.pronunciationDictionary()));
+                    predecessor.set(store.snapshot());
+                    return store.transact(actor, scope, action, target, details, mutation);
+                });
+        assertThrows(SecurityException.class, () -> racing.setMembership(integration, false, ORGANIZATION,
+                TARGET, Set.of(OrganizationRole.BUILDER), NOW));
+        assertSame(predecessor.get(), store.snapshot());
+        assertEquals(store.snapshot(), ManagementStateStore.open(directory).snapshot());
+    }
+
+    @Test
+    void rejectsMembershipWriteAfterTombstoneAndRetainsItsAudit() throws IOException {
+        java.util.concurrent.atomic.AtomicReference<ManagementStateSnapshot> predecessor = new java.util.concurrent.atomic.AtomicReference<>();
+        OrganizationManagementService racing = new OrganizationManagementService(authorization, store::snapshot,
+                (actor, scope, action, target, details, mutation) -> {
+                    store.transact(OPERATOR, GlobalAuthorizationScope.INSTANCE, "organization.tombstoned", "test", java.util.Map.of(),
+                            content -> new ManagementStateContent(List.of(new Organization(ORGANIZATION, "Metro A", OrganizationStatus.TOMBSTONED)),
+                                    content.memberships(), content.grants(), content.ownershipTransfers(), content.catalog(), content.pronunciationDictionary()));
+                    predecessor.set(store.snapshot());
+                    return store.transact(actor, scope, action, target, details, mutation);
+                });
+        assertThrows(IllegalStateException.class, () -> racing.setMembership(SpeechActorRef.player(MANAGER), false,
+                ORGANIZATION, TARGET, Set.of(OrganizationRole.BUILDER), NOW));
+        assertSame(predecessor.get(), store.snapshot());
+        assertEquals(store.snapshot(), ManagementStateStore.open(directory).snapshot());
+    }
+
+    @Test
+    void concurrentCreateCannotReplaceFirstCommittedOrganization() throws IOException {
+        OrganizationId other = new OrganizationId("metro_b");
+        java.util.concurrent.atomic.AtomicReference<ManagementStateSnapshot> predecessor = new java.util.concurrent.atomic.AtomicReference<>();
+        OrganizationManagementService racing = new OrganizationManagementService(authorization, store::snapshot,
+                (actor, scope, action, target, details, mutation) -> {
+                    ordinary.create(OPERATOR, true, other, "First company");
+                    predecessor.set(store.snapshot());
+                    return store.transact(actor, scope, action, target, details, mutation);
+                });
+        assertThrows(IllegalArgumentException.class, () -> racing.create(OPERATOR, true, other, "Second company"));
+        assertSame(predecessor.get(), store.snapshot());
+        assertEquals("First company", store.snapshot().content().organizations().stream()
+                .filter(value -> value.id().equals(other)).findFirst().orElseThrow().displayName());
     }
 }

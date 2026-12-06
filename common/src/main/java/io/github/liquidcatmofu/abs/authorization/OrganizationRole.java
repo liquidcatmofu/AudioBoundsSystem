@@ -37,9 +37,9 @@ public enum OrganizationRole {
     }
 
     private static Set<SpeechPermission> allOrganizationPermissions() {
-        EnumSet<SpeechPermission> permissions = EnumSet.allOf(SpeechPermission.class);
-        permissions.remove(ORGANIZATION_MANAGE);
-        return Collections.unmodifiableSet(permissions);
+        return immutableSet(new SpeechPermission[] {
+            SPEECH_VIEW, SPEECH_RESOLVE_APPROVED, SPEECH_SYNTHESIZE, PRONUNCIATION_EDIT, PRONUNCIATION_REVIEW, CATALOG_REVIEW, PREPARATION_JOB_MANAGE, PRODUCTION_PACK_MANAGE, WORLD_OBJECT_PLACE, WORLD_OBJECT_VIEW, WORLD_OBJECT_CONFIGURE, WORLD_OBJECT_TRIGGER, WORLD_OBJECT_LINK, WORLD_OBJECT_BREAK, WORLD_OBJECT_TRANSFER, MEMBERSHIP_MANAGE
+        });
     }
 
     private static Set<SpeechPermission> immutableSet(SpeechPermission[] permissions) {
