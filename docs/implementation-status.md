@@ -1,6 +1,18 @@
 # ABS / TTS Addon Implementation Status
 
-Last audited: 2026-08-04
+Last scoped audit: 2026-12-07 (authorization extraction); older feature audit: 2026-08-04
+
+## Authorization module extraction — 2026-12-07
+
+Implemented and unit-tested; Forge headless integration tested. Interactive client/multiplayer acceptance is not claimed. This is a scoped update to the older audit below.
+
+- Eight projects now build: existing six plus Java 17 authorization-api/core. Main dependencies are API → JDK, core → API + JDK, ABS common → API/core. verifyIsolation rejects loader plugins and reverse/external main dependencies in the pure modules.
+- Public permission/scope/state/capability contracts and standard organization/grant/authorization logic are extracted. Six generic public types retain their old qualified names for compatibility. ABS speech policies and world-object behavior remain common-owned. The existing registry assembles lifecycle-bound management/reference contracts.
+- Existing management-state schema/version/path and enum strings remain unchanged. The adapter updates authorization fields on the latest unified content. Catalog/dictionary invalidation and transfer/NBT recovery retain their original atomic boundaries.
+- The explicitly approved race correction reauthorizes on commit content and rejects stale transitions before success audit/revision. Exact ordinary legacy/new decisions remain covered by the frozen test-only oracle.
+- Final Java 17 clean test build: 276 tests (API 3, core 7, common 229, addon 37), no failures/errors/skips. Forge GameTest: all six required tests passed. Pure-module-only compilation/tests and classpath isolation checks passed. JAR inspection confirms 25 authorization classes once in each ABS artifact and none in addon artifacts.
+- Initial development GameTest failed to find the moved API type in Forge's split module layer. common now assembles pure outputs for both development and production; the loader transforms bundle that artifact once. The corrected GameTest passed after a fresh full build.
+- Current contracts/limitations: docs/authorization-modules.md. Command/log/commit evidence and manual gaps: docs/authorization-extraction-verification.md. No independent Mod distribution, external permission provider or storage migration was implemented.
 
 ## Audit basis
 

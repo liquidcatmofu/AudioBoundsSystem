@@ -10,7 +10,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
-public final class OwnershipTransferService {
+public final class OwnershipTransferService implements OwnershipTransferOperations {
     public static final Duration DEFAULT_EXPIRY = Duration.ofHours(24);
     public static final Duration MAXIMUM_EXPIRY = Duration.ofDays(7);
 
@@ -67,7 +67,21 @@ public final class OwnershipTransferService {
                 identity.owner(), target, actor, now, now.plus(expiry), OwnershipTransferStatus.PENDING);
         transaction.transact(actor, scope(identity), "ownership.transfer.requested",
                 request.requestId().toString(), transferDetails(request, Map.of()),
-                content -> replace(content, request));
+                content -> {
+                    ManagementAuthorization.require(content, actor, operator, scope(identity),
+                            SpeechPermission.WORLD_OBJECT_TRANSFER, now);
+                    if (target.kind() == WorldObjectOwner.Kind.ORGANIZATION && content.organizations().stream()
+                            .noneMatch(value -> value.id().equals(target.organizationId().orElseThrow())
+                                    && value.status() == OrganizationStatus.ACTIVE)) {
+                        throw new IllegalArgumentException("target organization is not active");
+                    }
+                    if (content.ownershipTransfers().stream().anyMatch(value -> value.objectId().equals(identity.objectId())
+                            && ((value.status() == OwnershipTransferStatus.PENDING && now.isBefore(value.expiresAt()))
+                                    || value.status() == OwnershipTransferStatus.ACCEPTED))) {
+                        throw new IllegalStateException("world object already has an active transfer");
+                    }
+                    return replace(content, request);
+                });
         return request;
     }
 
@@ -92,7 +106,12 @@ public final class OwnershipTransferService {
         OwnershipTransferRequest accepted = withStatus(request, OwnershipTransferStatus.ACCEPTED);
         transaction.transact(actor, scope(targetIdentity), "ownership.transfer.accepted",
                 requestId.toString(), transferDetails(accepted, Map.of()),
-                content -> replace(content, accepted));
+                content -> {
+                    requireUnchanged(content, request);
+                    ManagementAuthorization.require(content, actor, operator, scope(targetIdentity),
+                            SpeechPermission.WORLD_OBJECT_TRANSFER, now);
+                    return replace(content, accepted);
+                });
         return accepted;
     }
 
@@ -105,7 +124,12 @@ public final class OwnershipTransferService {
         OwnershipTransferRequest rejected = withStatus(request, OwnershipTransferStatus.REJECTED);
         transaction.transact(actor, scope(targetIdentity), "ownership.transfer.rejected",
                 requestId.toString(), transferDetails(rejected, optionalReason(reason)),
-                content -> replace(content, rejected));
+                content -> {
+                    requireUnchanged(content, request);
+                    ManagementAuthorization.require(content, actor, operator, scope(targetIdentity),
+                            SpeechPermission.WORLD_OBJECT_TRANSFER, now);
+                    return replace(content, rejected);
+                });
         return rejected;
     }
 
@@ -118,7 +142,12 @@ public final class OwnershipTransferService {
         OwnershipTransferRequest cancelled = withStatus(request, OwnershipTransferStatus.CANCELLED);
         transaction.transact(actor, scope(sourceIdentity), "ownership.transfer.cancelled",
                 requestId.toString(), transferDetails(cancelled, Map.of()),
-                content -> replace(content, cancelled));
+                content -> {
+                    requireUnchanged(content, request);
+                    ManagementAuthorization.require(content, actor, operator, scope(sourceIdentity),
+                            SpeechPermission.WORLD_OBJECT_TRANSFER, now);
+                    return replace(content, cancelled);
+                });
         return cancelled;
     }
 
@@ -136,7 +165,10 @@ public final class OwnershipTransferService {
                     request.objectId(), request.source(), request.expectedOwnershipRevision());
             transaction.transact(systemActor, scope(identity), "ownership.transfer.expired",
                     request.requestId().toString(), transferDetails(replacement, Map.of()),
-                    content -> replace(content, replacement));
+                    content -> {
+                        requireUnchanged(content, request);
+                        return replace(content, replacement);
+                    });
             results.add(replacement);
         }
         return List.copyOf(results);
@@ -154,10 +186,15 @@ public final class OwnershipTransferService {
         WorldObjectIdentity transferred = currentIdentity.transfer(
                 request.target(), request.expectedOwnershipRevision());
         OwnershipTransferRequest completed = withStatus(request, OwnershipTransferStatus.COMPLETED);
+        List<Organization> checkedOrganizations = stateSupplier.get().content().organizations();
         transaction.transact(systemActor, scope(currentIdentity), "ownership.transfer.completed",
                 requestId.toString(), transferDetails(completed,
                         Map.of("newOwnershipRevision", Long.toString(transferred.ownershipRevision()))),
-                content -> replace(content, completed));
+                content -> {
+                    requireUnchanged(content, request);
+                    requireOrganizationContinuity(content, checkedOrganizations, request);
+                    return replace(content, completed);
+                });
         return transferred;
     }
 
@@ -179,11 +216,16 @@ public final class OwnershipTransferService {
         WorldObjectIdentity transferred = currentIdentity.transfer(
                 request.target(), request.expectedOwnershipRevision());
         OwnershipTransferRequest completed = withStatus(request, OwnershipTransferStatus.COMPLETED);
+        List<Organization> checkedOrganizations = stateSupplier.get().content().organizations();
         transaction.transact(operatorActor, GlobalAuthorizationScope.INSTANCE,
                 "ownership.transfer.completed_with_op_override", requestId.toString(),
                 transferDetails(completed, Map.of(
                         "newOwnershipRevision", Long.toString(transferred.ownershipRevision()),
-                        "reason", reason.strip())), content -> replace(content, completed));
+                        "reason", reason.strip())), content -> {
+                    requireUnchanged(content, request);
+                    requireOrganizationContinuity(content, checkedOrganizations, request);
+                    return replace(content, completed);
+                });
         return transferred;
     }
 
@@ -286,6 +328,27 @@ public final class OwnershipTransferService {
         return new OwnershipTransferRequest(request.requestId(), request.objectId(),
                 request.expectedOwnershipRevision(), request.source(), request.target(),
                 request.initiatedBy(), request.createdAt(), request.expiresAt(), status);
+    }
+
+    private static void requireOrganizationContinuity(ManagementStateContent content, List<Organization> checked,
+                                                      OwnershipTransferRequest request) {
+        for (WorldObjectOwner owner : List.of(request.source(), request.target())) {
+            if (owner.organizationId().isEmpty()) continue;
+            OrganizationId id = owner.organizationId().orElseThrow();
+            OrganizationStatus before = checked.stream().filter(value -> value.id().equals(id))
+                    .map(Organization::status).findFirst().orElse(null);
+            OrganizationStatus latest = content.organizations().stream().filter(value -> value.id().equals(id))
+                    .map(Organization::status).findFirst().orElse(null);
+            if (before != latest && latest != OrganizationStatus.ACTIVE) {
+                throw new IllegalStateException("organization state changed during transfer completion");
+            }
+        }
+    }
+
+    private static void requireUnchanged(ManagementStateContent content, OwnershipTransferRequest expected) {
+        if (content.ownershipTransfers().stream().noneMatch(expected::equals)) {
+            throw new IllegalStateException("ownership transfer changed during operation");
+        }
     }
 
     private static ManagementStateContent replace(ManagementStateContent content,

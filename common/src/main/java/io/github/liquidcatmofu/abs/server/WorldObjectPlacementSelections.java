@@ -9,7 +9,7 @@ import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationDecision;
 import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationService;
 import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
-import io.github.liquidcatmofu.abs.authorization.ManagementState;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry;
 import io.github.liquidcatmofu.abs.config.WorldOwnershipConfig;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.chat.Component;
@@ -116,7 +116,7 @@ public final class WorldObjectPlacementSelections {
         WorldObjectOwner owner = selection.owner();
         if (owner.kind() == WorldObjectOwner.Kind.ORGANIZATION) {
             OrganizationId organizationId = owner.organizationId().orElseThrow();
-            var organization = ManagementState.snapshot().content().organizations().stream()
+            var organization = SpeechAuthorizationServiceRegistry.management().directory().organizations().stream()
                     .filter(value -> value.id().equals(organizationId))
                     .findFirst().orElse(null);
             if (organization == null || organization.status() != OrganizationStatus.ACTIVE) {
@@ -147,7 +147,7 @@ public final class WorldObjectPlacementSelections {
         choices.add(new PlacementChoice(personal, "Personal/" + player.getGameProfile().getName(),
                 "自分の所有物として設置", true, personal.equals(selected)));
 
-        var content = ManagementState.snapshot().content();
+        var content = SpeechAuthorizationServiceRegistry.management().directory().snapshot();
         content.organizations().stream()
                 .filter(organization -> operator || content.memberships().stream().anyMatch(membership ->
                         membership.playerId().equals(player.getUUID())
@@ -163,7 +163,7 @@ public final class WorldObjectPlacementSelections {
                             .filter(value -> value.organizationId().equals(organization.id()))
                             .findFirst();
                     String roles = membership.map(value -> value.roles().stream()
-                                    .map(Enum::name).sorted().collect(Collectors.joining(", ")))
+                                    .sorted().collect(Collectors.joining(", ")))
                             .orElse(operator ? "OP" : "所属なし");
                     boolean selectable = organization.status() == OrganizationStatus.ACTIVE
                             && canPlaceForOrganization(player, organization.id(), operator, now);
@@ -252,7 +252,7 @@ public final class WorldObjectPlacementSelections {
     private static void validateOrganizationSelection(
             ServerPlayer player, OrganizationId organizationId, boolean operator, Instant now) {
         if (organizationId == null) throw new IllegalArgumentException("organization id is required");
-        var organization = ManagementState.snapshot().content().organizations().stream()
+        var organization = SpeechAuthorizationServiceRegistry.management().directory().organizations().stream()
                 .filter(value -> value.id().equals(organizationId))
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("organization does not exist"));

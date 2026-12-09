@@ -54,7 +54,7 @@ dependencies {
     shadowBundle "com.electronwill.night-config:toml:3.6.7"
 
     common(project(path: ':common', configuration: 'namedElements')) { transitive false }
-    shadowBundle project(path: ':common', configuration: 'transformProductionFabric')
+    shadowBundle(project(path: ':common', configuration: 'transformProductionFabric')) { transitive false }
 
     // 開発実行ではnamed namespaceの最新成果物を直接使う。modLocalRuntimeはLoomの
     // remapped_modsキャッシュに同一SNAPSHOTを残すため使用しない。

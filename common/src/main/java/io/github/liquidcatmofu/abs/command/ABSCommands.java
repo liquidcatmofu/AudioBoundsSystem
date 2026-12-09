@@ -9,7 +9,9 @@ import dev.architectury.networking.NetworkManager;
 import dev.architectury.platform.Platform;
 import io.github.liquidcatmofu.abs.authorization.OrganizationId;
 import io.github.liquidcatmofu.abs.authorization.OrganizationArchiveConfirmations;
-import io.github.liquidcatmofu.abs.authorization.OrganizationManagementService;
+import io.github.liquidcatmofu.abs.authorization.OrganizationManagement;
+import io.github.liquidcatmofu.abs.authorization.OwnershipTransferOperations;
+import io.github.liquidcatmofu.abs.authorization.PublicGrantManagement;
 import io.github.liquidcatmofu.abs.authorization.OrganizationRole;
 import io.github.liquidcatmofu.abs.authorization.OwnershipTransferRequest;
 import io.github.liquidcatmofu.abs.authorization.OwnershipTransferService;
@@ -616,7 +618,7 @@ public final class ABSCommands {
         return execute(ctx, () -> {
             CommandSourceStack source = ctx.getSource();
             UUID requestId = requestId(ctx);
-            OwnershipTransferService transfers = transfers();
+            OwnershipTransferOperations transfers = transfers();
             OwnershipTransferRequest request = visibleTransfer(transfers, source, requestId);
             OwnedWorldObject object = locateTransferObject(source, request);
             transfers.accept(requestId, actor(source), isOperator(source), Instant.now());
@@ -650,7 +652,7 @@ public final class ABSCommands {
         return execute(ctx, () -> {
             CommandSourceStack source = ctx.getSource();
             UUID requestId = requestId(ctx);
-            OwnershipTransferService transfers = transfers();
+            OwnershipTransferOperations transfers = transfers();
             OwnershipTransferRequest request = visibleTransfer(transfers, source, requestId);
             OwnedWorldObject object = locateTransferObject(source, request);
             WorldObjectIdentity committed = transfers.completeWithOperatorOverride(
@@ -725,7 +727,7 @@ public final class ABSCommands {
     }
 
     private static OwnershipTransferRequest visibleTransfer(
-            OwnershipTransferService transfers,
+            OwnershipTransferOperations transfers,
             CommandSourceStack source,
             UUID requestId) {
         return transfers.visibleActive(actor(source), isOperator(source), Instant.now()).stream()
@@ -741,16 +743,16 @@ public final class ABSCommands {
                         "対象機器がロードされていません。対象チャンクをロードしてから再実行してください"));
     }
 
-    private static OrganizationManagementService management() {
-        return new OrganizationManagementService(SpeechAuthorizationServiceRegistry.delegating());
+    private static OrganizationManagement management() {
+        return SpeechAuthorizationServiceRegistry.management().organizations();
     }
 
-    private static PublicGrantManagementService publicGrants() {
-        return new PublicGrantManagementService();
+    private static PublicGrantManagement publicGrants() {
+        return SpeechAuthorizationServiceRegistry.management().grants();
     }
 
-    private static OwnershipTransferService transfers() {
-        return new OwnershipTransferService(SpeechAuthorizationServiceRegistry.delegating());
+    private static OwnershipTransferOperations transfers() {
+        return SpeechAuthorizationServiceRegistry.management().transfers();
     }
 
     private static OwnedTarget lookedAtOwnedObject(CommandContext<CommandSourceStack> ctx)
