@@ -1,5 +1,9 @@
 # Testing Record and Strategy
 
+## Real-client E2E Phase 0 — 2026-12-09
+
+The merged main baseline (`01a8625`) passes the existing build, 276 rerun unit tests and all six Forge GameTests. An isolated Java 17 / Forge 47.4.10 PoC also verifies two non-OP clients, ordinary speaker placement, GUI save/reopen, authoritative NBT, another player's configuration/break denial and a successful save after granting access. This does not cover playback, transfers, restart persistence, distribution-JAR compatibility or Linux CI. Tool adoption and Phase 1 implementation still require approval. Exact tool source, commands, intermediate failures, resource measurements and the implementation proposal are in [the Phase 0 report](e2e-phase0.md).
+
 ## Authorization extraction final verification — 2026-12-07
 
 | Check | Result |

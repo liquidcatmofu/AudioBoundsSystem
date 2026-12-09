@@ -321,3 +321,11 @@ Core handles are private issuer-bound implementations behind a read-only API. Th
 The first Forge development GameTest exposed a split-package class lookup failure after moving legacy API types. Both pure projects' main outputs are therefore assembled into common's development/production artifact, then included once by the loader transforms with transitive bundling disabled. Source projects and their classpaths remain separate/pure. Addon artifacts do not bundle another copy. No reflective class lookup or loader-specific dependency is added to the authorization projects.
 
 verifyIsolation is part of each pure module's check task. Java 17 builds, pure-module-only compile/test, legacy/new exact-decision comparison, safe race regressions, v1 JSON fixture/reopen and artifact inspection are recorded in docs/authorization-extraction-verification.md. GUI/multiplayer/client runtime acceptance remains separate from automated Forge GameTest. External providers, independent Mod distribution and physical store separation are deferred.
+
+## ADR-032: Gate real-client E2E adoption on an isolated runtime PoC
+
+Status: Proposed; tool adoption and Phase 1 implementation await the user's approval after Phase 0
+
+Retain unit tests and Forge GameTest as separate gates. Evaluate a pinned MCTest 1.20.1 source/artifact using an isolated dedicated server and two independent non-OP clients, with the same raw RPC operations available to deterministic scripts and interactive agents. Actual player placement and GUI save must be observed on the authoritative server; administrative state mutation cannot substitute for those operations. A successful build or source inspection is not runtime acceptance.
+
+Keep test dependencies out of production artifacts and leave ordinary build/test free of the E2E runtime requirement. Use loopback-only disposable offline environments, bounded waits and cleanup restricted to owned processes. Record unavailable artifacts, loader/build-JDK differences and unexecuted checks explicitly. Phase 0 findings and the proposed implementation sequence are in docs/e2e-phase0.md. This proposal does not authorize production changes, a loader upgrade, CI schedules or mandatory status checks.
