@@ -1,0 +1,23 @@
+{
+  "recipe": 2,
+  "repository": "https://github.com/CoolerProYT/MC-Test",
+  "commit": "90f84b5d536bd4493d453c00ace2f32cda9baccd",
+  "archive": "https://api.github.com/repos/CoolerProYT/MC-Test/zipball/90f84b5d536bd4493d453c00ace2f32cda9baccd",
+  "archiveSha256": "7bae6dd2d8d5562ae8d6cd6b318f38b6fca95f0c6b496531c7acda144013c5d4",
+  "license": "MIT",
+  "licenseSha256": "79c6c3bb4576a392c72a151c83b81e974548066a368d82a7446ef8dee5f57f04",
+  "version": "1.20.1.1",
+  "gradle": "9.7.1",
+  "gradleSha256": "acd53f1edaf02f1a8ff99879f8a34b302661a057d9b063ae9e35b552f804d20a",
+  "loom": "1.14.10",
+  "legacyForgePlugin": "2.0.147",
+  "forge": "47.4.10",
+  "fabricApi": "0.92.12+1.20.1",
+  "fabricLoader": "0.18.4",
+  "javaBuild": 21,
+  "javaTarget": 17,
+  "buildJvmArgs": ["-Xms128M", "-Xmx2048M"],
+  "gradleWorkers": 2,
+  "parallel": false,
+  "toolchainAutoDetect": false
+}

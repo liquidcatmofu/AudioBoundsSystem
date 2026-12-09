@@ -1,0 +1,8 @@
+// Build-only pin: no upstream Java changes and no ABS product dependency changes.
+settingsEvaluated { settings ->
+    settings.pluginManagement.resolutionStrategy.eachPlugin {
+        if (requested.id.id == 'net.fabricmc.fabric-loom-remap') {
+            useModule('net.fabricmc:fabric-loom:1.14.10')
+        }
+    }
+}

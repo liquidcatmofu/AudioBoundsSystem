@@ -1,0 +1,11 @@
+guiScale:2
+maxFps:30
+renderDistance:3
+simulationDistance:3
+graphicsMode:0
+particles:2
+renderClouds:false
+enableVsync:false
+soundCategory_music:0.0
+soundCategory_ambient:0.0
+lang:en_us
