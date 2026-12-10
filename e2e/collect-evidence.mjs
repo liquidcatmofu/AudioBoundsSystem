@@ -22,5 +22,11 @@ await mkdir(out,{recursive:true});
 for(const dir of ['ci','verification','runs','smoke'])await walk(join(stateRoot,dir));
 // Preserve cold tool-build resource traces without including source/build trees.
 await walk(join(stateRoot,'cache/b'));
+for(const kind of ['mctest','distribution']) {
+  const dir=join(stateRoot,'cache',kind);let entries=[];try{entries=await readdir(dir,{withFileTypes:true});}catch(e){if(e.code!=='ENOENT')throw e;}
+  for(const entry of entries.filter(x=>x.isDirectory()))for(const name of ['manifest.json','LICENSE','verification-metadata.xml']) {
+    const source=join(dir,entry.name,name);try{const size=(await stat(source)).size;if(bytes+size>512*1024*1024){skipped.push({rel:relative(stateRoot,source),size});continue;}const target=join(out,'cache',kind,entry.name,name);await mkdir(join(target,'..'),{recursive:true});await copyFile(source,target);copied++;bytes+=size;}catch(e){if(e.code!=='ENOENT')throw e;}
+  }
+}
 await writeJson(join(out,'collection.json'),{copied,bytes,skipped});
 console.log(JSON.stringify({out,copied,bytes,skipped:skipped.length}));

@@ -41,6 +41,12 @@ try {await withRunLock(join(stateRoot,'run.lock'),async()=>{
         await copyFile(join(tool.dir,'distribution.jar'),join(cwd,'mods','mctest.jar'));
       }
       await writeFile(join(serverDir,'eula.txt'),'eula=true\n');await copyFile(join(root,'e2e/config/server.properties'),join(serverDir,'server.properties'));await installWorldFiles(serverDir);
+      const ownershipFile=join(serverDir,'world/serverconfig/abs-authorization.toml');await mkdir(join(serverDir,'world/serverconfig'),{recursive:true});
+      await writeFile(ownershipFile,'# Existing TOML / 既存設定\n[ownership]\npublic_requires_op = true\ndefault_placement_owner = "personal"\n');
+      if(addon)for(const cwd of [serverDir,clientDir]) {
+        await mkdir(join(cwd,'config'),{recursive:true});
+        await writeFile(join(cwd,'config/abs-tts.toml'),'# Existing addon TOML\n[ffmpeg]\npath = "ffmpeg"\n[cache]\nmaxSizeMiB = 17\n[engines]\nvoicevox = "http://127.0.0.1:50021/"\n');
+      }
       await copyFile(join(root,'e2e/config/options.txt'),join(clientDir,'options.txt'));
       const scope=new ProcessScope({onSample:s=>appendFileSync(join(base,'resources.jsonl'),JSON.stringify(s)+'\n')}),rpc={},managed={};let stop,completed=false;
       const record=row=>appendFileSync(join(base,'events.jsonl'),JSON.stringify({at:Date.now(),...row})+'\n');
@@ -76,6 +82,12 @@ try {await withRunLock(join(stateRoot,'run.lock'),async()=>{
           const result=await rpc.server.call('command',{command:`setblock 0 -60 0 abs:${block}`,ticks:2});assert.equal(result.success,true);assert.equal((await rpc.server.call('block',{x:0,y:-60,z:0})).id,'abs:'+block);
         }
         const serverLog=await readFile(join(base,'server.log'),'utf8');assert.equal(serverLog.includes('ABS TTS Addon initialized'),addon,'TTS addon presence differs from requested combination');
+        assert(serverLog.includes('ownership config loaded (publicRequiresOp=true, defaultOwner=PERSONAL)'),'Existing ownership TOML was not applied');
+        const ownership=await readFile(ownershipFile,'utf8');assert.match(ownership,/public_requires_op\s*=\s*true/);assert.match(ownership,/default_placement_owner\s*=\s*"PERSONAL"/);assert(ownership.includes('When true, only Minecraft operators'),'Ownership TOML was not rewritten by its existing serializer');
+        if(addon)for(const side of ['server','client']) {
+          const cwd=side==='server'?serverDir:clientDir,config=await readFile(join(cwd,'config/abs-tts.toml'),'utf8'),log=await readFile(join(base,side+'.log'),'utf8');
+          assert(log.includes('(cache 17 MiB)'),'Existing addon TOML was not applied');assert.match(config,/maxSizeMiB\s*=\s*17/);assert.match(config,/voicevox\s*=\s*"http:\/\/127\.0\.0\.1:50021"/);assert(config.includes('Maximum pre-synthesis TTS cache size'),'Addon TOML was not rewritten');
+        }
         await rpc.client.call('screenshot',{name:'distribution-'+fixture,maxSize:960});
         cases.push({name:fixture,passed:true});completed=true;return {fixture,artifact:artifacts[loader],addon:addon?artifacts['tts-addon-'+loader]:null};
       },stop:async()=>{

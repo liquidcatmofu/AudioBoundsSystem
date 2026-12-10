@@ -36,10 +36,10 @@ export class ProcessScope {
     this.roots=[];this.known=new Map();this.snapshot=snapshot;this.killOverride=kill;
     this.onSample=onSample;this.sampleMs=sampleMs;this.samples=[];this.timer=null;this.inFlight=null;this.monitorError=null;
   }
-  async start(command,args=[],{cwd,env=process.env,log,label=command}={}) {
+  async start(command,args=[],{cwd,env=process.env,log,label=command,ipc=false}={}) {
     const fd=log?openSync(log,'a'):null;
     const started=Date.now();
-    const child=spawn(command,args,{cwd,env,windowsHide:true,detached:process.platform==='linux',stdio:['pipe',fd??'ignore',fd??'ignore']});
+    const child=spawn(command,args,{cwd,env,windowsHide:true,detached:process.platform==='linux',stdio:['pipe',fd??'ignore',fd??'ignore',...(ipc?['ipc']:[])]});
     const item={child,pid:child.pid,label,started,closed:false};this.roots.push(item);
     child.once('exit',()=>{item.ended=Date.now();});
     item.done=new Promise(resolve=>{
@@ -159,9 +159,17 @@ export class ProcessScope {
 
 export async function command(command,args,options={}) {
   const scope=new ProcessScope({onSample:options.onSample,sampleMs:options.sampleMs});
-  let failure;
-  try {const item=await scope.start(command,args,options);await scope.wait(item,options);}
-  catch(error){failure=error;}
+  let failure,item;
+  try {item=await scope.start(command,args,options);await scope.wait(item,options);}
+  catch(error){
+    failure=error;
+    if(options.signal?.aborted&&options.ipc&&item?.child.connected&&!item.closed) {
+      try {
+        item.child.send({type:'abs-e2e-interrupt',signal:options.signal.reason?.message?.includes('SIGTERM')?'SIGTERM':'SIGINT'});
+        await scope.wait(item,{timeoutMs:60000});
+      }catch(interruption){if(!item.closed)failure=new AggregateError([error,interruption],'Owned runner failed to drain after interrupt');}
+    }
+  }
   try{await scope.finish({timeoutMs:failure?0:10000});}catch(error){failure=failure?new AggregateError([failure,error],'Command and cleanup failed'):error;}
   if(failure)throw failure;
   return scope.samples;

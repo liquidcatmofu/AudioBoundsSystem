@@ -16,7 +16,7 @@ const signals=installInterrupts();
 try {await withRunLock(join(stateRoot,'verification.lock'),async()=>{
   const started=Date.now(),dir=join(stateRoot,'verification',started.toString(36));await mkdir(dir,{recursive:true});const results=[];
   const run=async(label,exe,argv,env=process.env)=>{
-    const begin=Date.now();try {await command(exe,argv,{cwd:root,env,signal:signals.signal,timeoutMs:90*60*1000,log:join(dir,label+'.log'),label,onSample:sample=>{results.find(x=>x.label===label).peakSampledRss=Math.max(results.find(x=>x.label===label).peakSampledRss,sample.totalRss);}});results.find(x=>x.label===label).ok=true;}
+    const begin=Date.now();try {await command(exe,argv,{cwd:root,env,ipc:exe===process.execPath,signal:signals.signal,timeoutMs:90*60*1000,log:join(dir,label+'.log'),label,onSample:sample=>{results.find(x=>x.label===label).peakSampledRss=Math.max(results.find(x=>x.label===label).peakSampledRss,sample.totalRss);}});results.find(x=>x.label===label).ok=true;}
     catch(error){results.find(x=>x.label===label).error=describeError(error);throw error;}
     finally{results.find(x=>x.label===label).elapsedMs=Date.now()-begin;}
   };

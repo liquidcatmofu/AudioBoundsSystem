@@ -40,7 +40,7 @@ export async function download(path,{url,sha256,sha1},signal) {
   await mkdir(dirname(path),{recursive:true});const temp=path+`.${process.pid}.tmp`;await writeFile(temp,bytes);await rename(temp,path);return path;
 }
 async function files(dir) {
-  return (await Promise.all((await readdir(dir,{withFileTypes:true})).map(e=>e.isDirectory()?files(join(dir,e.name)):[join(dir,e.name)]))).flat();
+  return (await Promise.all((await readdir(dir,{withFileTypes:true})).map(e=>{if(e.isSymbolicLink())throw Error(`Runtime cache symlink: ${dir}/${e.name}`);return e.isDirectory()?files(join(dir,e.name)):[join(dir,e.name)];}))).flat();
 }
 export async function buildArtifacts({signal,log=join(stateRoot,'distribution-build.log')}={}) {
   const java=process.env.ABS_JAVA17_HOME??process.env.JAVA_HOME;await jdk(java,17);
@@ -60,12 +60,16 @@ export async function buildArtifacts({signal,log=join(stateRoot,'distribution-bu
 /** Official installers in a disposable directory; never a Loom launch classpath. */
 export async function prepareDistribution(loader,{signal,onSample}={}) {
   const lock=await json(join(root,'e2e/distribution.lock.json')),java=process.env.ABS_JAVA17_HOME??process.env.JAVA_HOME;
-  const runtimeJdk=await jdk(java,17),conditions={lock,loader,platform:process.platform,arch:process.arch,runtimeJdk,recipe:await fileHash(new URL(import.meta.url))};
+  const runtimeJdk=await jdk(java,17),conditions={lock,loader,platform:process.platform,arch:process.arch,runtimeJdk,cacheRoot:join(stateRoot,'cache/distribution'),recipe:await fileHash(new URL(import.meta.url))};
   const key=hash(JSON.stringify(conditions)),cache=join(stateRoot,'cache/distribution'),dir=join(cache,key);
   try {
     const manifest=await json(join(dir,'manifest.json'));
     if(manifest.key!==key||hash(JSON.stringify(manifest.conditions))!==key)throw Error('Distribution cache provenance mismatch');
     for(const [file,digest] of Object.entries(manifest.files))if(await fileHash(inside(dir,join(dir,file)))!==digest)throw Error(`Distribution cache corrupt: ${file}`);
+    for(const path of await files(dir)) {
+      const file=path.slice(dir.length+1).replaceAll('\\','/');
+      if(file!=='manifest.json'&&!file.endsWith('.log')&&!Object.hasOwn(manifest.files,file))throw Error(`Unrecorded file in distribution cache: ${file}`);
+    }
     return {dir,key,manifest,cacheHit:true,runtimeJdk};
   } catch(error){if(error.code!=='ENOENT')throw error;}
   await mkdir(dir,{recursive:true});

@@ -10,7 +10,7 @@ export async function inputDigest(base=root) {
     return (await Promise.all(entries.map(e=>{if(e.isSymbolicLink())throw Error(`Input symlink is not reproducible: ${dir}/${e.name}`);return e.isDirectory()?walk(join(dir,e.name)):[join(dir,e.name)];}))).flat();
   }
   const names=['build.gradle','build.gradle.kts','settings.gradle','settings.gradle.kts','gradle.properties','gradle.lockfile','gradlew','gradlew.bat'];
-  const paths=[...await walk(join(base,'e2e')),...await walk(join(base,'gradle')),...await walk(join(base,'buildSrc')),...await walk(join(base,'build-logic'))];
+  const paths=[...await walk(join(base,'e2e')),...await walk(join(base,'gradle')),...await walk(join(base,'licenses')),...await walk(join(base,'buildSrc')),...await walk(join(base,'build-logic'))];
   const addConfigs=async dir=>{for(const name of names){const path=join(dir,name);try{await readFile(path);paths.push(path);}catch(error){if(error.code!=='ENOENT')throw error;}}};
   await addConfigs(base);
   for(const entry of await readdir(base,{withFileTypes:true}))if(entry.isDirectory()&&!entry.name.startsWith('.')&&!['e2e','build','out','gradle','buildSrc','build-logic','node_modules'].includes(entry.name)) {
