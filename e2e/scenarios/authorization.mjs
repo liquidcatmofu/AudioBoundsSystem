@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {minimalScenario} from './minimal.mjs';
 import {harness,verifyEnvironment} from './support.mjs';
+import {attemptBreak} from '../lib/actions.mjs';
 
 const speaker={x:0,y:-60,z:0},controller={x:3,y:-60,z:0};
 const targets=[['speaker',speaker],['controller',controller]];
@@ -22,7 +23,7 @@ export async function authorizationScenario(context) {
   });
   await h.check('controller-other-player-GUI-and-break-denied',async()=>{
     const before=await h.block(controller);await h.open(h.b,controller,false);await h.b.call('screenshot',{name:'controller-denied',maxSize:960});await h.b.call('closeScreen');
-    await h.b.call('breakBlock',controller);await h.server.call('waitFor',{condition:'ticks:10',timeoutTicks:30});assert.deepEqual(await h.block(controller),before);
+    await attemptBreak(h.b,controller,{allowProtected:true});await h.server.call('waitFor',{condition:'ticks:10',timeoutTicks:30});assert.deepEqual(await h.block(controller),before);
   });
   for(const [name,pos] of targets) {
     const original=(await h.block(pos)).blockEntity.nbt;
@@ -56,6 +57,7 @@ export async function authorizationScenario(context) {
     });
     await h.check(`${name}-old-owner-denied-new-owner-configures`,async()=>{
       await h.open(h.a,pos,false);await h.a.call('closeScreen');
+      const before=await h.block(pos);await attemptBreak(h.a,pos,{allowProtected:true});await h.server.call('waitFor',{condition:'ticks:10',timeoutTicks:30});assert.deepEqual(await h.block(pos),before);
       await h.save(h.b,pos,name==='speaker'?13:'TransferredController');
       const players=(await h.server.call('players')).players;assert.equal(players.length,2);assert(players.every(p=>!p.op));
     });
@@ -75,7 +77,11 @@ export async function persistenceScenario(context,expected) {
   await verifyEnvironment(h);
   for(const [name,pos] of targets)await h.check(`${name}-reconnected-client-permissions-and-save`,async()=>{
     await h.open(h.a,pos,false);await h.a.call('closeScreen');
+    const before=await h.block(pos);await attemptBreak(h.a,pos,{allowProtected:true});await h.server.call('waitFor',{condition:'ticks:10',timeoutTicks:30});assert.deepEqual(await h.block(pos),before);
     await h.save(h.b,pos,name==='speaker'?15:'AfterRestartController');
+  });
+  for(const [name,pos] of targets)await h.check(`${name}-new-owner-normal-break-succeeds`,async()=>{
+    await attemptBreak(h.b,pos);await h.server.call('waitFor',{condition:`block:${pos.x},${pos.y},${pos.z}=minecraft:air`,timeoutTicks:100});assert.equal((await h.block(pos)).id,'minecraft:air');
   });
   return {restored:true};
 }

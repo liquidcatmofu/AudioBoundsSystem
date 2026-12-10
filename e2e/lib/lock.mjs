@@ -11,9 +11,9 @@ export async function withRunLock(path,body,{signal,openFile=open}={}) {
     signal?.throwIfAborted();return await body();
   }finally{
     let identity;
-    try{identity=await handle.stat();}finally{await handle.close();}
+    try{identity=await handle.stat({bigint:true});}finally{await handle.close();}
     try {
-      const current=await stat(path);
+      const current=await stat(path,{bigint:true});
       if(current.dev!==identity.dev||current.ino!==identity.ino)throw Error('Run lock was replaced; refusing to unlink another owner');
       await unlink(path);
     }catch(error){if(error.code!=='ENOENT')throw error;}

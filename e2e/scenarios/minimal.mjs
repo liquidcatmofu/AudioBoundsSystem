@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {until} from '../lib/util.mjs';
+import {attemptBreak} from '../lib/actions.mjs';
 
 function offlineUuid(name) {
   const b=createHash('md5').update(`OfflinePlayer:${name}`).digest();b[6]=(b[6]&15)|48;b[8]=(b[8]&63)|128;
@@ -64,7 +65,7 @@ export async function minimalScenario({server,a,b,signal,record,assertRunning,or
   const before=(await block()).blockEntity;await checkPlayers();
   const denied=await open(b,false);assert(denied.widgets.some(w=>w.text==='Save'&&!w.active));
   await b.call('screenshot',{name:'save-denied',maxSize:960});await b.call('closeScreen');
-  await b.call('breakBlock',{x:0,y:-60,z:0});await server.call('waitFor',{condition:'ticks:10',timeoutTicks:30});
+  await attemptBreak(b,{x:0,y:-60,z:0},{allowProtected:true});await server.call('waitFor',{condition:'ticks:10',timeoutTicks:30});
   assert.equal((await block()).id,'abs:speaker');assert.deepEqual((await block()).blockEntity,before);
   record({milestone:'other-player-configuration-and-break-denied'});
   await command('abs organization member set orga PlayerTwo BUILDER');await checkPlayers();await save(b,11);
