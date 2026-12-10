@@ -50,8 +50,15 @@ async function run(args,signals) {
   await mkdir(session,{recursive:true});const started=Date.now();
   await writeJson(join(session,'run.json'),{kind:'abs-e2e',schema:1,id:session.split(/[\\/]/).at(-1),started});
   const inputs=await inputDigest(),monitor=monitorInputs(inputs);let fixture='initialization',stage='prepare';
-  const tests=[];
-  const record=entry=>{const row={at:Date.now(),fixture,stage,...entry};appendFileSync(join(session,'events.jsonl'),JSON.stringify(row)+'\n');if(row.testCase&&row.state!=='started')tests.push(row);};
+  const tests=[],connectionTimers=new Map(),diagnosticTasks=new Set();
+  const record=entry=>{
+    const row={at:Date.now(),fixture,stage,...entry};appendFileSync(join(session,'events.jsonl'),JSON.stringify(row)+'\n');if(row.testCase&&row.state!=='started')tests.push(row);
+    const key=`${fixture}:${stage}:${entry.side}:${entry.generation}:${entry.id}`;
+    if(entry.direction==='request'&&entry.method==='connect')connectionTimers.set(key,setTimeout(()=>{
+      let task;task=(async()=>{try{if(connectionTimers.has(key)){record({connectionDiagnostic:{key,afterMs:10000}});await diagnose(await scope.sample());}}catch(error){try{record({diagnosticError:error.message});}catch{}}})().finally(()=>diagnosticTasks.delete(task));diagnosticTasks.add(task);
+    },10000).unref());
+    if(entry.direction==='response'&&connectionTimers.has(key)){clearTimeout(connectionTimers.get(key));connectionTimers.delete(key);}
+  };
   const scope=new ProcessScope({onSample:s=>appendFileSync(join(session,'runtime-resources.jsonl'),JSON.stringify(s)+'\n')});
   const clients={},managed={},serverRuns=[],fixtures=[];let tool,prepared,result,fixtureDir,serverGeneration=0;
   async function diagnose(rows) {
@@ -126,7 +133,7 @@ async function run(args,signals) {
     prepared=await prepareAbs(args.loader,tool,session,{signal:signals.signal,rawServer:args['raw-server'],serverHeap:args.serverHeap,clientHeap:args.clientHeap});
     if(args['prepare-only'])result={ok:true,preparedOnly:true,errors:[]};
     else result=await executeSession({scope,signal:signals.signal,cleanupMs:30000,diagnose,
-      body:async()=>{
+      body:async()=>{try{
         const names=args['server-only']?['diagnostic']:args.suite==='all'?['clean','persistence']:[args.suite];
         for(let index=0;index<names.length;index++) {
           fixture=names[index];stage='seed';fixtureDir=join(session,'fixtures',fixture);serverGeneration=0;await mkdir(fixtureDir,{recursive:true});
@@ -150,7 +157,12 @@ async function run(args,signals) {
           }
         }
         return fixtures;
-      },stop:stopAll});
+      }catch(error){
+        record({scenarioFailure:describeError(error)});
+        for(const side of ['client-a','client-b'])if(clients[side]&&!clients[side].failure)try{await clients[side].call('screenshot',{name:`failure-${stage}`,maxSize:960},{timeoutMs:3000});}catch(diagnostic){record({side,screenshotFailure:diagnostic.message});}
+        try{await diagnose(await scope.sample());}catch(diagnostic){record({diagnosticError:diagnostic.message});}
+        throw error;
+      }},stop:stopAll});
     if(!args['prepare-only']) {
       for(const run of serverRuns)try{await collectServer(run);}catch(error){result.ok=false;result.errors.push(describeError(error));}
       const crashes=(await filesBelow(join(session,'fixtures'))).filter(path=>path.includes('crash-reports')||/hs_err_pid/.test(path));
@@ -159,6 +171,7 @@ async function run(args,signals) {
   }catch(error) {
     result={ok:false,errors:[describeError(error)]};try{await scope.finish({timeoutMs:0,diagnose});}catch(cleanup){result.errors.push(describeError(cleanup));result.cleanup=cleanup.details;}
   }finally{
+    for(const timer of connectionTimers.values())clearTimeout(timer);connectionTimers.clear();await Promise.allSettled([...diagnosticTasks]);
     for(const rpc of Object.values(clients))rpc.close();
     try {
       const git=await exec('git',['rev-parse','HEAD'],{cwd:root,windowsHide:true,timeout:5000}).then(r=>r.stdout.trim()).catch(()=>null);
