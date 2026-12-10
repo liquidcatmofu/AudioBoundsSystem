@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,readFile,writeFile,readdir,copyFile,rename,stat} from 'node:fs/promises';
 import {join,dirname,delimiter,basename} from 'node:path';
 import {execFile} from 'node:child_process';
@@ -22,13 +22,13 @@ export function mavenPath(name) {
   if(!group||!artifact||!version||!group.split('.').every(x=>/^[\w-]+$/.test(x))||/[\\/]|\.\./.test(artifact+version+(classifier??'')))throw Error(`Invalid Maven coordinate ${name}`);
   return `${group.replaceAll('.','/')}/${artifact}/${version}/${artifact}-${version}${classifier?'-'+classifier:''}.jar`;
 }
-export async function download(path,{url,sha256,sha1},signal) {
+export async function download(path,{url,sha256,sha1},signal,blobRoot=join(stateRoot,'cache/downloads')) {
   if(!url.startsWith('https://'))throw Error('HTTPS artifact source required');
   const algorithm=sha256?'sha256':'sha1',expected=sha256??sha1;
   if(!expected)throw Error(`Missing checksum for ${url}`);
   try {const bytes=await readFile(path);if(createHash(algorithm).update(bytes).digest('hex')!==expected)throw Error(`Corrupt cached artifact: ${path}`);return path;}
   catch(error){if(error.code!=='ENOENT')throw error;}
-  const blob=join(stateRoot,'cache/downloads',`${algorithm}-${expected}`);let bytes;
+  const blob=join(blobRoot,`${algorithm}-${expected}`);let bytes;
   try {bytes=await readFile(blob);}catch(error){if(error.code!=='ENOENT')throw error;}
   if(!bytes) {
     const response=await fetch(url,{signal:AbortSignal.any([AbortSignal.timeout(120000),...(signal?[signal]:[])])});
@@ -36,8 +36,8 @@ export async function download(path,{url,sha256,sha1},signal) {
     bytes=Buffer.from(await response.arrayBuffer());
   }
   if(createHash(algorithm).update(bytes).digest('hex')!==expected)throw Error(`Checksum mismatch: ${url}`);
-  await mkdir(dirname(blob),{recursive:true});await writeFile(blob,bytes);
-  await mkdir(dirname(path),{recursive:true});const temp=path+`.${process.pid}.tmp`;await writeFile(temp,bytes);await rename(temp,path);return path;
+  const publish=async target=>{await mkdir(dirname(target),{recursive:true});const temp=target+`.${randomUUID()}.tmp`;await writeFile(temp,bytes);await rename(temp,target);};
+  await publish(blob);await publish(path);return path;
 }
 async function files(dir) {
   return (await Promise.all((await readdir(dir,{withFileTypes:true})).map(e=>{if(e.isSymbolicLink())throw Error(`Runtime cache symlink: ${dir}/${e.name}`);return e.isDirectory()?files(join(dir,e.name)):[join(dir,e.name)];}))).flat();
@@ -124,9 +124,11 @@ export async function prepareDistribution(loader,{signal,onSample}={}) {
     for(const entry of entries)inside(natives,join(natives,entry));
     if(entries.length)await exec(javaBin(java,'jar'),['xf',path,...entries],{cwd:natives,windowsHide:true,timeout:10000});
   }
-  const assetIndex=await download(join(client,'assets/indexes',vanilla.assetIndex.id+'.json'),vanilla.assetIndex,signal),objects=Object.values((await json(assetIndex)).objects);
+  const assetIndex=await download(join(client,'assets/indexes',vanilla.assetIndex.id+'.json'),vanilla.assetIndex,signal),objects=[...new Map(Object.values((await json(assetIndex)).objects).map(asset=>[asset.hash,asset])).values()];
   // Bounded network concurrency; assets are immutable, checksummed by Mojang.
-  let next=0;await Promise.all(Array.from({length:8},async()=>{while(next<objects.length){const asset=objects[next++],prefix=asset.hash.slice(0,2);await download(join(client,'assets/objects',prefix,asset.hash),{url:`https://resources.download.minecraft.net/${prefix}/${asset.hash}`,sha1:asset.hash},signal);}}));
+  let next=0,assetFailure;
+  await Promise.allSettled(Array.from({length:8},async()=>{try{while(!assetFailure&&next<objects.length){const asset=objects[next++],prefix=asset.hash.slice(0,2);await download(join(client,'assets/objects',prefix,asset.hash),{url:`https://resources.download.minecraft.net/${prefix}/${asset.hash}`,sha1:asset.hash},signal);}}catch(error){assetFailure??=error;}}));
+  if(assetFailure)throw assetFailure;
   for(const [name,definition] of Object.entries(lock.mods))if(name===`architectury${loader==='forge'?'Forge':'Fabric'}`||(loader==='fabric'&&name==='fabricApi'))await download(join(dir,'mods',basename(new URL(definition.url).pathname)),definition,signal);
   const launches={client:{main:profile.mainClass,jvm:[...(profile.arguments?.jvm??[]).filter(x=>typeof x==='string')],args:[...vanilla.arguments.game,...(profile.arguments?.game??[])].filter(x=>typeof x==='string'),classpath,natives,assets:join(client,'assets'),assetIndex:vanilla.assetIndex.id,version:profileId},server:loader==='forge'?{argfile:join(server,`libraries/net/minecraftforge/forge/${lock.forge}/${process.platform==='win32'?'win':'unix'}_args.txt`)}:{jar:join(server,'fabric-server-launch.jar')}};
   await writeJson(join(dir,'launch.json'),launches);
