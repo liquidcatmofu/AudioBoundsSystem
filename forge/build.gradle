@@ -30,6 +30,9 @@ def absGameTestModClasses = providers.provider {
 
 sourceSets {
     gameTest {
+        // The tracked directory is lower-case; Windows hid this mismatch.
+        java.setSrcDirs(['src/gametest/java'])
+        resources.setSrcDirs(['src/gametest/resources'])
         compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
         runtimeClasspath += output + compileClasspath + sourceSets.main.runtimeClasspath
     }
@@ -108,11 +111,31 @@ def prepareGameTestStructures = tasks.register('prepareGameTestStructures', Copy
 
 tasks.named('runGameTestServer').configure {
     dependsOn tasks.named('gameTestClasses'), prepareGameTestStructures
+    def captured = new ByteArrayOutputStream()
     doFirst {
+        if (sourceSets.gameTest.java.files.empty) {
+            throw new GradleException('No Forge GameTest sources found; refusing an empty successful run.')
+        }
+        captured.reset()
+        // Keep Gradle's console open if the process stream handler closes its sink.
+        standardOutput = new FilterOutputStream(new org.apache.tools.ant.util.TeeOutputStream(System.out, captured)) {
+            @Override void close() { flush() }
+        }
+        errorOutput = new FilterOutputStream(new org.apache.tools.ant.util.TeeOutputStream(System.err, captured)) {
+            @Override void close() { flush() }
+        }
         jvmArgs '-Dfabric.dli.env=gameTestServer', '-p', forgeGameTestModulePath.get(), '--add-modules', [
                 'org.objectweb.asm', 'org.objectweb.asm.tree', 'org.objectweb.asm.commons',
                 'org.objectweb.asm.util', 'org.objectweb.asm.tree.analysis'
         ].join(',')
+    }
+    doLast {
+        def output = captured.toString('UTF-8')
+        def completed = output =~ /([0-9]+) GAME TESTS COMPLETE/
+        def passed = output =~ /All ([0-9]+) required tests passed/
+        if (!completed.find() || !passed.find() || completed.group(1).toInteger() < 6 || passed.group(1).toInteger() < 6) {
+            throw new GradleException('Expected at least six completed and passed Forge GameTests; see the server output.')
+        }
     }
 }
 

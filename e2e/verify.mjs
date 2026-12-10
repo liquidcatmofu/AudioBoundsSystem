@@ -9,6 +9,7 @@ import {installInterrupts,describeError} from './lib/lifecycle.mjs';
 import {jdk,wrapper} from './prepare.mjs';
 import {buildArtifacts} from './distribution.mjs';
 import {inputDigest,monitorInputs} from './lib/records.mjs';
+import {assertGameTestResult} from './lib/results.mjs';
 const exec=promisify(execFile);
 
 requireNode();const [task,...args]=process.argv.slice(2),options={loader:'all',suite:'all',order:'ab'};
@@ -22,7 +23,7 @@ try {await withRunLock(join(stateRoot,'verification.lock'),async()=>{
   const inputs=await inputDigest(),monitor=monitorInputs(inputs);
   const validateInputs=async()=>{await monitor.flush();if(monitor.errors.length||monitor.changed.size||(await inputDigest()).sha256!==inputs.sha256)throw Error('Verification inputs changed during the aggregate run');};
   const run=async(label,exe,argv,env=process.env)=>{
-    const begin=Date.now();console.log(`Starting ${label}`);try {await validateInputs();await command(exe,argv,{cwd:root,env,ipc:exe===process.execPath,signal:signals.signal,timeoutMs:90*60*1000,log:join(dir,label+'.log'),label,onSample:sample=>{results.find(x=>x.label===label).peakSampledRss=Math.max(results.find(x=>x.label===label).peakSampledRss,sample.totalRss);}});await validateInputs();results.find(x=>x.label===label).ok=true;}
+    const begin=Date.now();console.log(`Starting ${label}`);try {await validateInputs();await command(exe,argv,{cwd:root,env,ipc:exe===process.execPath,signal:signals.signal,timeoutMs:90*60*1000,log:join(dir,label+'.log'),label,onSample:sample=>{results.find(x=>x.label===label).peakSampledRss=Math.max(results.find(x=>x.label===label).peakSampledRss,sample.totalRss);}});await validateInputs();if(label==='gradle'&&['gameTest','verifyAll'].includes(task))results.find(x=>x.label===label).gameTests=assertGameTestResult(await readFile(join(dir,label+'.log'),'utf8'));results.find(x=>x.label===label).ok=true;}
     catch(error){results.find(x=>x.label===label).error=describeError(error);throw error;}
     finally{results.find(x=>x.label===label).elapsedMs=Date.now()-begin;console.log(`${label}: ${results.find(x=>x.label===label).ok?'passed':'failed'}`);}
   };
