@@ -1,0 +1,35 @@
+{
+  "recipe": 1,
+  "minecraft": "1.20.1",
+  "forge": "1.20.1-47.4.10",
+  "fabricLoader": "0.19.3",
+  "fabricInstaller": "1.0.3",
+  "installers": {
+    "forge": {
+      "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.4.10/forge-1.20.1-47.4.10-installer.jar",
+      "sha256": "1912760b4cb6b803d8a826de603c9076b1da71ec2765e9a1f8c1ca78f65278e3"
+    },
+    "fabric": {
+      "url": "https://maven.fabricmc.net/net/fabricmc/fabric-installer/1.0.3/fabric-installer-1.0.3.jar",
+      "sha256": "38aa82ab1ef829b7aa3f2143fcc93bba706a8e18835be731d0fdf231d274b07f"
+    }
+  },
+  "minecraftMetadata": {
+    "url": "https://piston-meta.mojang.com/v1/packages/2a5ae2aba40fb5eaba6f00148809474a619b0b57/1.20.1.json",
+    "sha1": "2a5ae2aba40fb5eaba6f00148809474a619b0b57"
+  },
+  "mods": {
+    "architecturyFabric": {
+      "url": "https://maven.architectury.dev/dev/architectury/architectury-fabric/9.2.14/architectury-fabric-9.2.14.jar",
+      "sha256": "51df74fd4c4f8dbd8742fc76139d30c2b96e0c4181521d5d8e3b33a30ac93581"
+    },
+    "architecturyForge": {
+      "url": "https://maven.architectury.dev/dev/architectury/architectury-forge/9.2.14/architectury-forge-9.2.14.jar",
+      "sha256": "47d5eca3d83aae1ac1d4a70116727715bd7ef4c077d228fee873065cbca94687"
+    },
+    "fabricApi": {
+      "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.92.9+1.20.1/fabric-api-0.92.9+1.20.1.jar",
+      "sha256": "4056979ccaa1012354dfff14f39fdb085aefb3f1e0224ff45c3af41e4ffed5fd"
+    }
+  }
+}

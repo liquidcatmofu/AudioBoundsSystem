@@ -1,0 +1,17 @@
+import groovy.json.JsonOutput
+
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+    root.tasks.register('exportDistributionArtifacts') {
+        def names = ['fabric', 'forge', 'tts-addon-fabric', 'tts-addon-forge']
+        dependsOn names.collect { root.project(":$it").tasks.named('remapJar') }
+        doLast {
+            def files = names.collectEntries { name ->
+                [(name):root.project(":$name").tasks.named('remapJar').get().archiveFile.get().asFile.absolutePath]
+            }
+            def out = root.file(root.property('distributionReceipt'))
+            out.parentFile.mkdirs()
+            out.text = JsonOutput.prettyPrint(JsonOutput.toJson(files)) + '\n'
+        }
+    }
+}

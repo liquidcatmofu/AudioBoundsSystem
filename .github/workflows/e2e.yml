@@ -1,0 +1,107 @@
+name: Real-client E2E (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      loader:
+        description: Loader selection (sequential when both)
+        type: choice
+        options: [all, forge, fabric]
+        default: all
+      suite:
+        description: Development E2E scenario suite
+        type: choice
+        options: [all, clean, persistence, minimal]
+        default: all
+      order:
+        description: Connection order (no automatic retry)
+        type: choice
+        options: [ab, ba]
+        default: ab
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-client-e2e-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      LIBGL_ALWAYS_SOFTWARE: 'true'
+      ALSOFT_DRIVERS: 'null'
+      ABS_E2E_STATE_DIR: .e2e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        id: java21
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        id: java17
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Pin Java roles and check resource budget
+        shell: bash
+        env:
+          JAVA17: ${{ steps.java17.outputs.path }}
+          JAVA21: ${{ steps.java21.outputs.path }}
+        run: |
+          echo "ABS_JAVA17_HOME=$JAVA17" >> "$GITHUB_ENV"
+          echo "MCTEST_JAVA21_HOME=$JAVA21" >> "$GITHUB_ENV"
+          mkdir -p .e2e/ci
+          free -m | tee .e2e/ci/initial-memory.txt
+          df -h . | tee .e2e/ci/initial-disk.txt
+          # Cold Forge tool build alone has used 7.16 GiB RSS; 7 GiB runners are insufficient.
+          awk '/MemTotal/ { if ($2 < 12*1024*1024) exit 1 }' /proc/meminfo
+          test "$(df --output=avail -k . | tail -1)" -ge $((12*1024*1024))
+      - name: Prepare software rendering and native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-utils libopenal1 libasound2t64 libxrandr2 libxcursor1 libxi6 libxinerama1
+          xvfb-run -a glxinfo -B | tee .e2e/ci/renderer.txt
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .e2e/cache/mctest
+            .e2e/cache/downloads
+            .e2e/cache/distribution
+          key: e2e-tools-${{ runner.os }}-${{ runner.arch }}-${{ steps.java17.outputs.version }}-${{ steps.java21.outputs.version }}-${{ hashFiles('e2e/mctest.lock.json', 'e2e/distribution.lock.json', 'e2e/gradle/mctest.init.gradle', 'e2e/distribution.mjs') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .e2e/cache/gradle-abs/caches
+            .e2e/cache/gradle-abs/wrapper
+            .e2e/cache/gradle-mctest/caches
+            .e2e/cache/gradle-mctest/wrapper
+          key: e2e-gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'e2e/mctest.lock.json') }}
+          restore-keys: e2e-gradle-${{ runner.os }}-
+      - name: Run real Minecraft and all verification gates
+        env:
+          SELECTED_LOADER: ${{ inputs.loader }}
+          SELECTED_SUITE: ${{ inputs.suite }}
+          SELECTED_ORDER: ${{ inputs.order }}
+        run: |
+          node e2e/ci-resources.mjs .e2e/ci/system-resources.jsonl &
+          observer=$!
+          trap 'kill "$observer" 2>/dev/null || true; wait "$observer" 2>/dev/null || true' EXIT
+          xvfb-run -a -s '-screen 0 1280x720x24' node e2e/verify.mjs verifyAll --loader "$SELECTED_LOADER" --suite "$SELECTED_SUITE" --order "$SELECTED_ORDER"
+      - name: Collect bounded diagnostics even after failure
+        if: always()
+        run: node e2e/collect-evidence.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: real-client-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .e2e/evidence
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
