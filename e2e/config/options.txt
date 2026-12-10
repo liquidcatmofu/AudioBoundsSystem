@@ -1,7 +1,7 @@
 guiScale:2
 maxFps:30
 renderDistance:3
-simulationDistance:3
+simulationDistance:5
 graphicsMode:0
 particles:2
 renderClouds:false

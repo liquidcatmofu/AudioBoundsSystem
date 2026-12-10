@@ -1,152 +1,175 @@
-import {mkdir,writeFile,readFile,readdir,open,unlink} from 'node:fs/promises';
+import {mkdir,writeFile,readFile,readdir,unlink,copyFile} from 'node:fs/promises';
 import {appendFileSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import {createServer} from 'node:net';
-import {root,stateRoot,requireNode,writeJson,json,javaArg,javaEnvironment,until,delay} from './lib/util.mjs';
+import assert from 'node:assert/strict';
+import {root,stateRoot,requireNode,writeJson,json,javaArg,javaEnvironment,until} from './lib/util.mjs';
 import {ProcessScope} from './lib/process.mjs';
 import {RpcClient,assertGameIdentity} from './lib/rpc.mjs';
 import {executeSession,installInterrupts,describeError} from './lib/lifecycle.mjs';
+import {withRunLock} from './lib/lock.mjs';
 import {prepareTool,prepareAbs,javaBin} from './prepare.mjs';
 import {minimalScenario} from './scenarios/minimal.mjs';
-import {inputDigest,pruneRuns} from './lib/records.mjs';
+import {authorizationScenario,persistenceScenario} from './scenarios/authorization.mjs';
+import {harness,installWorldFiles,setEnvironment,verifyEnvironment} from './scenarios/support.mjs';
+import {inputDigest,monitorInputs,pruneRuns} from './lib/records.mjs';
 const exec=promisify(execFile);
 
 function options(argv) {
-  const result={loader:'forge',order:'ab',serverHeap:1024,clientHeap:1536};
-  const keys={'--loader':'loader','--order':'order','--server-heap':'serverHeap','--client-heap':'clientHeap'};
+  const result={loader:'forge',order:'ab',suite:'all',serverHeap:1024,clientHeap:1536};
+  const keys={'--loader':'loader','--order':'order','--suite':'suite','--server-heap':'serverHeap','--client-heap':'clientHeap'};
   for(let i=0;i<argv.length;i++) {
     const key=keys[argv[i]];
     if(key){if(!argv[i+1]||argv[i+1].startsWith('--'))throw Error(`Missing value for ${argv[i]}`);result[key]=argv[++i];}
     else if(['--prepare-only','--server-only','--raw-server'].includes(argv[i]))result[argv[i].slice(2)]=true;
     else throw Error(`Unknown argument: ${argv[i]}`);
   }
-  if(!['forge','fabric'].includes(result.loader)||!['ab','ba'].includes(result.order))throw Error('Expected --loader forge|fabric and --order ab|ba');
+  if(!['forge','fabric'].includes(result.loader)||!['ab','ba'].includes(result.order)||!['all','clean','persistence','minimal'].includes(result.suite))throw Error('Expected loader forge|fabric, order ab|ba, suite all|clean|persistence|minimal');
   result.serverHeap=Number(result.serverHeap);result.clientHeap=Number(result.clientHeap);
   if(result.serverHeap>1024||result.clientHeap>1536)throw Error('Heap budgets exceed approved limits');
-  if(result['raw-server']&&!result['server-only'])throw Error('--raw-server requires --server-only (diagnostic run)');
+  if(result['raw-server']&&!result['server-only'])throw Error('--raw-server requires --server-only');
   return result;
 }
 async function freePort(port) {
-  await new Promise((resolve,reject)=>{const server=createServer();server.once('error',()=>reject(Error(`Required loopback port ${port} is busy; refusing to attach to or stop another instance`)));server.listen(port,'127.0.0.1',()=>server.close(resolve));});
+  await new Promise((resolve,reject)=>{const server=createServer();server.once('error',()=>reject(Error(`Required loopback port ${port} is busy; refusing to control another instance`)));server.listen(port,'127.0.0.1',()=>server.close(resolve));});
 }
 async function filesBelow(dir) {
-  let rows;try{rows=await readdir(dir,{withFileTypes:true});}catch(e){if(e.code==='ENOENT')return [];throw e;}
-  return (await Promise.all(rows.map(r=>r.isDirectory()?filesBelow(join(dir,r.name)):[join(dir,r.name)]))).flat();
+  let rows;try{rows=await readdir(dir,{withFileTypes:true});}catch(error){if(error.code==='ENOENT')return [];throw error;}
+  return (await Promise.all(rows.map(row=>row.isDirectory()?filesBelow(join(dir,row.name)):[join(dir,row.name)]))).flat();
 }
 function resourceSummary(samples) {
-  const processes=new Map();let peakTotalRss=0;
-  for(const sample of samples){peakTotalRss=Math.max(peakTotalRss,sample.totalRss);for(const row of sample.processes){const key=`${row.pid}:${row.born}`,old=processes.get(key)??{pid:row.pid,label:row.label,peakSampledRss:0,osPeakRss:0,cpuMs:0};old.peakSampledRss=Math.max(old.peakSampledRss,row.rss);old.osPeakRss=Math.max(old.osPeakRss,row.peak);old.cpuMs=Math.max(old.cpuMs,row.cpuMs);processes.set(key,old);}}
-  return {peakTotalSampledRssIncludingRunner:peakTotalRss,processes:[...processes.values()],sampleCount:samples.length};
+  const processes=new Map();let peak=0;
+  for(const sample of samples){peak=Math.max(peak,sample.totalRss);for(const row of sample.processes){const key=`${row.pid}:${row.born}`,old=processes.get(key)??{pid:row.pid,label:row.label,peakSampledRss:0,osPeakRss:0,cpuMs:0};old.peakSampledRss=Math.max(old.peakSampledRss,row.rss);old.osPeakRss=Math.max(old.osPeakRss,row.peak);old.cpuMs=Math.max(old.cpuMs,row.cpuMs);processes.set(key,old);}}
+  return {peakTotalSampledRssIncludingRunner:peak,processes:[...processes.values()],sampleCount:samples.length};
 }
-
-async function main() {
-  requireNode();const args=options(process.argv.slice(2));const signals=installInterrupts();
-  await mkdir(stateRoot,{recursive:true});
-  const lockPath=join(stateRoot,'run.lock');let lock;
-  try{lock=await open(lockPath,'wx');await lock.writeFile(JSON.stringify({pid:process.pid,at:new Date().toISOString()}));}
-  catch(e){signals.dispose();if(e.code==='EEXIST')throw Error(`Another E2E run owns ${lockPath}; inspect its owner before removing a stale lock`);throw e;}
-  const session=join(stateRoot,'runs',`${Date.now().toString(36)}-${args.loader}-${randomUUID().slice(0,6)}`);await mkdir(session,{recursive:true});
-  const started=Date.now();const record=entry=>appendFileSync(join(session,'events.jsonl'),JSON.stringify({at:Date.now(),...entry})+'\n');
+async function run(args,signals) {
+  const session=join(stateRoot,'runs',`${Date.now().toString(36)}-${args.loader}-${randomUUID().slice(0,6)}`);
+  await mkdir(session,{recursive:true});const started=Date.now();
   await writeJson(join(session,'run.json'),{kind:'abs-e2e',schema:1,id:session.split(/[\\/]/).at(-1),started});
-  const inputs=await inputDigest();
-  let tool,prepared,result;const scope=new ProcessScope({onSample:s=>appendFileSync(join(session,'runtime-resources.jsonl'),JSON.stringify(s)+'\n')});
-  const clients={};const managed={};
+  const inputs=await inputDigest(),monitor=monitorInputs(inputs);let fixture='initialization',stage='prepare';
+  const tests=[];
+  const record=entry=>{const row={at:Date.now(),fixture,stage,...entry};appendFileSync(join(session,'events.jsonl'),JSON.stringify(row)+'\n');if(row.testCase&&row.state!=='started')tests.push(row);};
+  const scope=new ProcessScope({onSample:s=>appendFileSync(join(session,'runtime-resources.jsonl'),JSON.stringify(s)+'\n')});
+  const clients={},managed={},serverRuns=[],fixtures=[];let tool,prepared,result,fixtureDir,serverGeneration=0;
   async function diagnose(rows) {
-    for(const row of rows.filter(r=>Object.values(managed).some(m=>m.pid===r.pid))) {
-      try{const dump=await exec(javaBin(process.env.ABS_JAVA17_HOME??process.env.JAVA_HOME,'jcmd'),[String(row.pid),'Thread.print'],{windowsHide:true,timeout:10000,maxBuffer:8*1024*1024});await writeFile(join(session,`${row.label}-threads.txt`),dump.stdout);}catch(e){record({diagnosticError:e.message,pid:row.pid});}
-      if(args['raw-server'])try{
-        const file=join(session,'thread-starts.jfr');
-        await exec(javaBin(process.env.ABS_JAVA17_HOME??process.env.JAVA_HOME,'jcmd'),[String(row.pid),'JFR.dump','name=abs-e2e',`filename=${file}`],{windowsHide:true,timeout:10000});
-        const printed=await exec(javaBin(process.env.ABS_JAVA17_HOME??process.env.JAVA_HOME,'jfr'),['print','--json','--events','jdk.ThreadStart',file],{windowsHide:true,timeout:15000,maxBuffer:16*1024*1024});
-        await writeFile(join(session,'thread-starts.json'),printed.stdout);
-      }catch(e){record({threadRecordingError:e.message});}
-    }
+    for(const row of rows.filter(r=>Object.values(managed).some(m=>m.pid===r.pid)))try {
+      const dump=await exec(javaBin(process.env.ABS_JAVA17_HOME??process.env.JAVA_HOME,'jcmd'),[String(row.pid),'Thread.print'],{windowsHide:true,timeout:10000,maxBuffer:8*1024*1024});
+      await writeFile(join(session,`${row.label}-threads.txt`),dump.stdout);
+    }catch(error){record({diagnosticError:error.message,pid:row.pid});}
   }
+  async function validateInputs() {
+    signals.signal.throwIfAborted();
+    if(monitor.errors.length||monitor.changed.size||(await inputDigest()).sha256!==inputs.sha256)throw Error(`Test inputs changed: ${[...monitor.changed].join(', ')} ${monitor.errors.join(', ')}`);
+  }
+  async function start(side) {
+    await validateInputs();const source=prepared.launch[side],cwd=join(fixtureDir,'instances',side);
+    const rewrite=value=>String(value).replaceAll(source.cwd,cwd);
+    const launch={...source,cwd,jvm:source.jvm.map(rewrite),args:source.args.map(rewrite),environment:Object.fromEntries(Object.entries(source.environment).map(([k,v])=>[k,rewrite(v)]))};
+    await mkdir(cwd,{recursive:true});const generation=side==='server'?++serverGeneration:1,label=`${fixture}-${side}-${generation}`;
+    if(side==='server') {
+      if(generation===1){await writeFile(join(cwd,'eula.txt'),'eula=true\n');await writeFile(join(cwd,'server.properties'),await readFile(join(root,'e2e/config/server.properties')));await installWorldFiles(cwd);}
+      for(const name of ['stop-requested','server-lifecycle.json','runtime-probe.request','runtime-probe.json','post-server-threads.txt','thread-origins.jfr'])try{await unlink(join(cwd,name));}catch(error){if(error.code!=='ENOENT')throw error;}
+    }else await writeFile(join(cwd,'options.txt'),await readFile(join(root,'e2e/config/options.txt')));
+    await writeJson(join(fixtureDir,`${side}-${generation}.launch.json`),launch);
+    const argfile=join(fixtureDir,`${side}-${generation}.args`),utf8=argfile+'.utf8';await writeFile(utf8,[...launch.jvm,launch.main,...launch.args].map(javaArg).join('\n')+'\n');
+    const environment={...javaEnvironment(dirname(dirname(launch.java))),...launch.environment};
+    const writer=await scope.start(launch.java,['-Xms16M','-Xmx64M','-cp',join(session,'launcher'),'abs.e2e.ArgFileWriter',utf8,argfile],{cwd,env:environment,log:join(session,`${label}-encoding.log`),label:`args-${label}`});
+    await scope.wait(writer,{timeoutMs:10000,signal:signals.signal});writer.expectedComplete=true;
+    const child=await scope.start(launch.java,['@'+argfile],{cwd,env:environment,log:join(session,`${label}.log`),label});managed[side]=child;child.launch=launch;
+    if(side==='server')serverRuns.push({fixture,generation,pid:child.pid,cwd,label});
+    return until(async()=>{
+      scope.assertRunning();let rpc;
+      try {
+        rpc=await RpcClient.connect(launch.port,{signal:signals.signal,timeoutMs:10000,onRecord:r=>record({side,generation,...r})});
+        const status=await rpc.call('status');if(!status.ready){rpc.close();return false;}
+        assertGameIdentity(status,child,cwd,await scope.sample());clients[side]=rpc;record({milestone:`${side}-ready`,generation,elapsedMs:Date.now()-started,status});
+        const flags=await exec(javaBin(process.env.ABS_JAVA17_HOME??process.env.JAVA_HOME,'jcmd'),[String(child.pid),'VM.flags'],{windowsHide:true,timeout:10000});
+        await writeFile(join(session,`${label}-vm-flags.txt`),flags.stdout);record({side,generation,observedMaxHeapBytes:Number(flags.stdout.match(/\bMaxHeapSize=(\d+)/)?.[1])});return rpc;
+      }catch(error){rpc?.close();if(error.kind==='connect')return false;throw error;}
+    },{timeoutMs:180000,intervalMs:250,signal:signals.signal,label:`${label} readiness`});
+  }
+  async function stopOne(side) {
+    const child=managed[side];if(!clients[side]||child.expectedComplete)return;
+    let rpc=clients[side],temporary;const shutdown={side,pid:child.pid,requestedAt:Date.now()};
+    if(side==='server'){await writeFile(join(child.launch.cwd,'stop-requested'),String(child.pid));Object.assign(serverRuns.find(r=>r.pid===child.pid),{stop:shutdown});}
+    try {
+      if(rpc.failure){const original=rpc.failure;temporary=await RpcClient.connect(child.launch.port,{connectMs:1500,timeoutMs:3000});assertGameIdentity(await temporary.call('status'),child,child.launch.cwd,await scope.sample());rpc=temporary;shutdown.previousRpcFailure=describeError(original);}
+      shutdown.response=await rpc.call(side==='server'?'stop':'quit',{}, {timeoutMs:5000});shutdown.acknowledgedAt=Date.now();
+      if(side==='server')assert.equal(shutdown.response.stopping,true);
+      if(shutdown.previousRpcFailure)throw Error('Cleanup reconnected after a failed RPC; original failure remains');
+    }catch(error){shutdown.error=describeError(error);throw error;}finally{temporary?.close();record({shutdown});}
+  }
+  async function collectServer(run) {
+    if(run.lifecycle)return;
+    const lifecycle=await json(join(run.cwd,'server-lifecycle.json'));assert.equal(lifecycle.pid,run.pid);
+    run.lifecycle=lifecycle;await writeJson(join(session,`${run.label}-lifecycle.json`),lifecycle);
+    for(const file of ['post-server-threads.txt','thread-origins.jfr'])await copyFile(join(run.cwd,file),join(session,`${run.label}-${file}`));
+    assert(run.stop?.acknowledgedAt&&!run.stop.error,'Missing normal stop acknowledgement');
+    assert.equal(lifecycle.normalStopRequested,true);assert.equal(lifecycle.serverThreadEnded,true);assert.equal(lifecycle.delegateReturned,true);
+    assert.equal(lifecycle.exitCode,0);assert.equal(lifecycle.failure,null);assert.deepEqual(lifecycle.unknownThreads,[]);
+  }
+  async function stopAll() {
+    const errors=[];for(const side of ['client-b','client-a','server'])try{await stopOne(side);}catch(error){errors.push(error);}
+    if(errors.length)throw new AggregateError(errors,'Normal stop requests failed');
+  }
+  const context=()=>({server:clients.server,a:clients['client-a'],b:clients['client-b'],signal:signals.signal,record,assertRunning:()=>scope.assertRunning(),order:args.order,serverDir:managed.server.launch.cwd,clientDirs:{a:managed['client-a']?.launch.cwd,b:managed['client-b']?.launch.cwd}});
   try {
-    for(const port of [25665,25698,25699,25700])await freePort(port);
+    await validateInputs();for(const port of [25665,25698,25699,25700])await freePort(port);
     tool=await prepareTool(args.loader,{signal:signals.signal});record({toolCacheHit:tool.cacheHit,key:tool.key});
     console.log(`MCTest ${args.loader}: ${tool.cacheHit?'verified cache hit':'built and verified'} ${tool.key}`);
     prepared=await prepareAbs(args.loader,tool,session,{signal:signals.signal,rawServer:args['raw-server'],serverHeap:args.serverHeap,clientHeap:args.clientHeap});
-    // The preparation command has fully exited and its descendants were checked.
-    // From here, Node starts Java 17 directly; there is no per-game Gradle process.
-    if(args['prepare-only']){result={ok:true,preparedOnly:true,errors:[]};}
-    else {
-      async function start(side) {
-        const launch=prepared.launch[side];await mkdir(launch.cwd,{recursive:true});
-        if(side==='server'){
-          await writeFile(join(launch.cwd,'eula.txt'),'eula=true\n');
-          await writeFile(join(launch.cwd,'server.properties'),await readFile(join(root,'e2e/config/server.properties')));
-        } else await writeFile(join(launch.cwd,'options.txt'),await readFile(join(root,'e2e/config/options.txt')));
-        const jvm=[...launch.jvm];
-        if(args['raw-server']&&side==='server')jvm.push(`-XX:StartFlightRecording=name=abs-e2e,settings=${join(root,'e2e/config/thread-starts.jfc')},filename=${join(session,'thread-starts.jfr')},maxsize=16m`);
-        const argfile=join(session,`${side}.args`),utf8=argfile+'.utf8';await writeFile(utf8,[...jvm,launch.main,...launch.args].map(javaArg).join('\n')+'\n');
-        const environment={...javaEnvironment(dirname(dirname(launch.java))),...launch.environment};
-        const writer=await scope.start(launch.java,['-Xms16M','-Xmx64M','-cp',join(session,'launcher'),'abs.e2e.ArgFileWriter',utf8,argfile],{cwd:launch.cwd,env:environment,log:join(session,`${side}-arg-encoding.log`),label:`args-${side}`});
-        await scope.wait(writer,{timeoutMs:10000,signal:signals.signal});writer.expectedComplete=true;
-        const process=await scope.start(launch.java,['@'+argfile],{cwd:launch.cwd,env:environment,log:join(session,`${side}.log`),label:side});managed[side]=process;
-        const rpc=await until(async()=>{
-          scope.assertRunning();
-          try {
-            const rpc=await RpcClient.connect(launch.port,{signal:signals.signal,timeoutMs:10000,onRecord:r=>record({side,...r})});
-            const status=await rpc.call('status');
-            if(!status.ready){rpc.close();return false;}
-            try{assertGameIdentity(status,process,launch.cwd,await scope.sample());}catch(error){rpc.close();throw error;}
-            clients[side]=rpc;record({milestone:`${side}-ready`,elapsedMs:Date.now()-started,status});
-            const flags=await exec(javaBin(globalThis.process.env.ABS_JAVA17_HOME??globalThis.process.env.JAVA_HOME,'jcmd'),[String(process.pid),'VM.flags'],{windowsHide:true,timeout:10000});
-            await writeFile(join(session,`${side}-vm-flags.txt`),flags.stdout);
-            record({side,observedMaxHeapBytes:Number(flags.stdout.match(/\bMaxHeapSize=(\d+)/)?.[1])});return rpc;
-          }catch(e){if(e.kind==='connect')return false;throw e;}
-        },{timeoutMs:180000,intervalMs:250,signal:signals.signal,label:`${side} readiness`});
-        return rpc;
-      }
-      result=await executeSession({scope,signal:signals.signal,cleanupMs:30000,diagnose,
-        body:async()=>{
-          try {
-            const server=await start('server');
-            if(args['server-only'])return {serverOnly:true,status:await server.call('status')};
-            const a=await start('client-a'),b=await start('client-b');
-            return await minimalScenario({server,a,b,signal:signals.signal,record,assertRunning:()=>scope.assertRunning(),order:args.order});
-          }catch(error) {
-            record({scenarioFailure:describeError(error)});
-            for(const side of ['client-a','client-b'])if(clients[side])try{await clients[side].call('screenshot',{name:'failure',maxSize:960},{timeoutMs:3000});}catch(e){record({side,screenshotFailure:e.message});}
-            await diagnose(await scope.sample());throw error;
+    if(args['prepare-only'])result={ok:true,preparedOnly:true,errors:[]};
+    else result=await executeSession({scope,signal:signals.signal,cleanupMs:30000,diagnose,
+      body:async()=>{
+        const names=args['server-only']?['diagnostic']:args.suite==='all'?['clean','persistence']:[args.suite];
+        for(let index=0;index<names.length;index++) {
+          fixture=names[index];stage='seed';fixtureDir=join(session,'fixtures',fixture);serverGeneration=0;await mkdir(fixtureDir,{recursive:true});
+          await start('server');await setEnvironment(harness(context()));
+          if(args['server-only']){await verifyEnvironment(harness(context()),false);return {serverOnly:true};}
+          await start('client-a');await start('client-b');const begin=Date.now();
+          const value=fixture==='minimal'?await minimalScenario(context()):await authorizationScenario(context());
+          const entry={name:fixture,value};fixtures.push(entry);
+          if(fixture==='persistence') {
+            await stopOne('server');const child=managed.server;await scope.wait(child,{timeoutMs:30000,signal:signals.signal});
+            await until(async()=>!(await scope.sample()).some(row=>row.label===child.label),{timeoutMs:30000,signal:signals.signal,label:'old server descendants ended'});
+            await collectServer(serverRuns.find(r=>r.pid===child.pid));child.expectedComplete=true;clients.server.close();delete clients.server;
+            await validateInputs();stage='reload';await start('server');entry.reload=await persistenceScenario(context(),value);
           }
-        },
-        stop:async()=>{
-          const failures=[];
-          for(const side of ['client-b','client-a','server'])if(clients[side]) {
-            let rpc=clients[side],temporary;
-            try {
-              // Cleanup may reconnect to an already-owned PID after a cancelled or
-              // broken control socket. This never retries a failed gameplay action.
-              if(rpc.failure){failures.push(rpc.failure);temporary=await RpcClient.connect(prepared.launch[side].port,{connectMs:1500,timeoutMs:3000});const status=await temporary.call('status');assertGameIdentity(status,managed[side],prepared.launch[side].cwd,await scope.sample());rpc=temporary;}
-              await rpc.call(side==='server'?'stop':'quit',{}, {timeoutMs:5000});
-            }catch(e){failures.push(e);}finally{temporary?.close();}
+          entry.elapsedMs=Date.now()-begin;
+          if(index<names.length-1) {
+            await stopAll();entry.cleanup=await scope.finish({timeoutMs:30000,diagnose});
+            for(const run of serverRuns.filter(r=>r.fixture===fixture))await collectServer(run);
+            for(const child of scope.roots)child.expectedComplete=true;
+            for(const key of Object.keys(clients)){clients[key].close();delete clients[key];delete managed[key];}
           }
-          if(failures.length)throw new AggregateError(failures,'Graceful stop RPC failed');
-        }});
-      for(const rpc of Object.values(clients))rpc.close();
-      const crashes=(await filesBelow(join(session,'instances'))).filter(p=>p.includes('crash-reports')||/hs_err_pid/.test(p));
-      if(crashes.length){result.ok=false;result.errors.push({name:'CrashReports',message:'Game crash reports were generated',files:crashes});}
+        }
+        return fixtures;
+      },stop:stopAll});
+    if(!args['prepare-only']) {
+      for(const run of serverRuns)try{await collectServer(run);}catch(error){result.ok=false;result.errors.push(describeError(error));}
+      const crashes=(await filesBelow(join(session,'fixtures'))).filter(path=>path.includes('crash-reports')||/hs_err_pid/.test(path));
+      if(crashes.length){result.ok=false;result.errors.push({name:'CrashReports',message:'Game crash information exists',files:crashes});}
     }
   }catch(error) {
-    result={ok:false,errors:[describeError(error)]};
-    try{await scope.finish({timeoutMs:0,diagnose});}catch(e){result.errors.push(describeError(e));}
-  } finally {
+    result={ok:false,errors:[describeError(error)]};try{await scope.finish({timeoutMs:0,diagnose});}catch(cleanup){result.errors.push(describeError(cleanup));result.cleanup=cleanup.details;}
+  }finally{
     for(const rpc of Object.values(clients))rpc.close();
-    const git=await exec('git',['rev-parse','HEAD'],{cwd:root,windowsHide:true,timeout:5000}).then(r=>r.stdout.trim()).catch(()=>null);
-    const worktree=await exec('git',['status','--porcelain=v1'],{cwd:root,windowsHide:true,timeout:5000}).then(r=>r.stdout).catch(()=>null);
     try {
-      if((await inputDigest()).sha256!==inputs.sha256){result.ok=false;result.errors.push({name:'InputsChanged',message:'E2E source files changed during the run; evidence is not reproducible'});}
+      const git=await exec('git',['rev-parse','HEAD'],{cwd:root,windowsHide:true,timeout:5000}).then(r=>r.stdout.trim()).catch(()=>null);
+      const worktree=await exec('git',['status','--porcelain=v1'],{cwd:root,windowsHide:true,timeout:5000}).then(r=>r.stdout).catch(()=>null);
+      try{if(monitor.errors.length||monitor.changed.size||(await inputDigest()).sha256!==inputs.sha256)throw Error(`ABS/E2E source or build inputs changed: ${[...monitor.changed].join(', ')}`);}catch(error){result.ok=false;result.errors.push(describeError(error));}
       await pruneRuns(join(stateRoot,'runs'),session);
-      await writeJson(join(session,'result.json'),{...result,commit:git,worktree,inputs,node:globalThis.process.version,platform:globalThis.process.platform,args,started,finished:Date.now(),elapsedMs:Date.now()-started,tool:tool?{key:tool.key,manifest:tool.manifest,cacheHit:tool.cacheHit}:null,runtimeJdk:prepared?.runtimeJdk,resources:resourceSummary(scope.samples)});
-    }
-    finally{signals.dispose();await lock.close();await unlink(lockPath);}
+      await writeJson(join(session,'result.json'),{...result,serverRuns,tests:{passed:tests.filter(t=>t.state==='passed').length,failed:tests.filter(t=>t.state==='failed').length,cases:tests},commit:git,worktree,inputs,node:process.version,platform:process.platform,args,started,finished:Date.now(),elapsedMs:Date.now()-started,tool:tool?{key:tool.key,manifest:tool.manifest,cacheHit:tool.cacheHit}:null,runtimeJdk:prepared?.runtimeJdk,resources:resourceSummary(scope.samples)});
+    }finally{monitor.close();}
   }
-  console.log(JSON.stringify({ok:result.ok,session,elapsedMs:Date.now()-started,errors:result.errors.map(e=>e.message)},null,2));
-  globalThis.process.exitCode=signals.exitCode||(result.ok?0:1);
+  console.log(JSON.stringify({ok:result.ok,session,elapsedMs:Date.now()-started,errors:result.errors.map(e=>e.message)},null,2));process.exitCode=signals.exitCode||(result.ok?0:1);
 }
-main().catch(error=>{console.error(error);process.exitCode=1;});
+async function main() {
+  requireNode();const args=options(process.argv.slice(2)),signals=installInterrupts();
+  try{await withRunLock(join(stateRoot,'run.lock'),()=>run(args,signals),{signal:signals.signal});}
+  finally{process.exitCode=signals.exitCode||process.exitCode;signals.dispose();}
+}
+main().catch(error=>{console.error(error);process.exitCode=process.exitCode||1;});

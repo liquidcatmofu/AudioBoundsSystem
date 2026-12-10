@@ -15,7 +15,7 @@ gradle.beforeProject { p ->
         def runRoot = new File(session, 'instances')
         def launcherDir = new File(session, 'launcher')
         def compileLauncher = p.tasks.register('compileE2eLauncher', JavaCompile) {
-            source p.rootProject.files('e2e/launcher/ServerLauncher.java', 'e2e/launcher/ArgFileWriter.java')
+            source p.rootProject.files('e2e/launcher/ServerLauncher.java', 'e2e/launcher/ClientLauncher.java', 'e2e/launcher/ArgFileWriter.java', 'e2e/launcher/RuntimeProbe.java')
             classpath = p.files()
             destinationDirectory.set(launcherDir)
             options.release = 17
@@ -49,6 +49,12 @@ gradle.beforeProject { p ->
                     task.classpath.from(launcherDir)
                     def config = configClass.runConfig(p, run)
                     def jvm = task.jvmArguments.get() + task.allJvmArgs
+                    if (name == 'server') {
+                        // E2E owns exit classification. The product development main
+                        // calls System.exit itself and would bypass the observer.
+                        jvm = jvm.collect { it == '-Dfabric.dli.main=io.github.liquidcatmofu.abs.forge.ForgeDevelopmentLauncher'
+                            ? '-Dfabric.dli.main=cpw.mods.bootstraplauncher.BootstrapLauncher' : it }
+                    }
                     // Loom emits a classpath @file lazily; keep a session-owned copy
                     // so the launch never depends on a Gradle process or its temp files.
                     jvm = jvm.collectMany { arg ->
@@ -67,6 +73,9 @@ gradle.beforeProject { p ->
                     if (name == 'server' && p.rootProject.findProperty('e2eRawServer') != 'true') {
                         args = [main] + args
                         main = 'abs.e2e.ServerLauncher'
+                    } else if (name != 'server') {
+                        args = [main] + args
+                        main = 'abs.e2e.ClientLauncher'
                     }
                     exported[values[0]] = [java:task.javaLauncher.get().executablePath.asFile.absolutePath,
                         jvm:jvm, main:main, args:args, environment:config.environmentVariables,

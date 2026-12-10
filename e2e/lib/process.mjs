@@ -67,11 +67,11 @@ export class ProcessScope {
       changed=false;
       for(const row of alive) {
         const key=`${row.pid}:${row.born}`;if(this.known.has(key))continue;
-        const parent=[...this.known.values()].find(p=>p.pid===row.ppid&&row.born>=p.born);
-        const root=this.roots.find(p=>p.pid===row.ppid);
+        const parent=[...this.known.values()].find(p=>p.pid===row.ppid&&row.born>=p.born&&alive.some(a=>a.pid===p.pid&&a.born===p.born));
+        const root=this.roots.findLast(p=>p.pid===row.ppid&&row.born>=p.started-1000&&(!p.ended||row.born<=p.ended));
         const directOrphan=process.platform==='win32'&&root&&row.born>=root.started-1000&&(!root.ended||row.born<=root.ended);
         const validParent=parent&&alive.some(p=>p.pid===parent.pid&&p.born===parent.born);
-        const group=process.platform==='linux'&&this.roots.find(p=>p.pid===row.group&&(p.identity==null||row.born>=p.identity));
+        const group=process.platform==='linux'&&this.roots.findLast(p=>p.pid===row.group&&(p.identity==null||row.born>=p.identity));
         if(validParent||group||directOrphan){this.known.set(key,{...row,label:parent?.label??group?.label??root.label});changed=true;}
       }
     }

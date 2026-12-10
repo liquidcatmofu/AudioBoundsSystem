@@ -5,6 +5,14 @@ import {executeSession} from '../lib/lifecycle.mjs';
 import {delay,until} from '../lib/util.mjs';
 const fixture=import.meta.dirname+'/fixtures/process.mjs';
 
+test('restarted root reusing an old PID retains ownership of its new descendants',async()=>{
+  const rows=[{pid:123,ppid:0,group:123,born:200,rss:0,peak:0,cpuMs:0},{pid:124,ppid:123,group:123,born:201,rss:0,peak:0,cpuMs:0}];
+  const scope=new ProcessScope({snapshot:async()=>rows});
+  scope.roots.push({pid:123,identity:100,label:'old',closed:true,started:0,ended:100},{pid:123,identity:200,label:'new',closed:false,started:200});
+  scope.known.set('123:100',{...rows[0],born:100,label:'old'});scope.known.set('123:200',{...rows[0],label:'new'});
+  assert.equal((await scope.sample()).find(row=>row.pid===124).label,'new');
+});
+
 test('slow stale inventory is revalidated before claiming forced termination',async()=>{
   let queries=0,kills=0;
   const scope=new ProcessScope({snapshot:async()=>{await delay(10);return ++queries===1?[{pid:123,ppid:0,born:456,rss:0,peak:0,cpuMs:0}]:[];},kill:async()=>{kills++;}});
