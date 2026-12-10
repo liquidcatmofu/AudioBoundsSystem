@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {mkdir,readFile,writeFile,readdir,copyFile,rename,stat} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,readdir,copyFile,rename,stat,link,unlink} from 'node:fs/promises';
 import {join,dirname,delimiter,basename} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -36,7 +36,13 @@ export async function download(path,{url,sha256,sha1},signal,blobRoot=join(state
     bytes=Buffer.from(await response.arrayBuffer());
   }
   if(createHash(algorithm).update(bytes).digest('hex')!==expected)throw Error(`Checksum mismatch: ${url}`);
-  const publish=async target=>{await mkdir(dirname(target),{recursive:true});const temp=target+`.${randomUUID()}.tmp`;await writeFile(temp,bytes);await rename(temp,target);};
+  const publish=async target=>{
+    await mkdir(dirname(target),{recursive:true});const temp=target+`.${randomUUID()}.tmp`;await writeFile(temp,bytes);
+    try{await link(temp,target);}catch(error){
+      if(error.code!=='EEXIST')throw error;
+      if(createHash(algorithm).update(await readFile(target)).digest('hex')!==expected)throw Error(`Corrupt concurrent cache artifact: ${target}`);
+    }finally{await unlink(temp);}
+  };
   await publish(blob);await publish(path);return path;
 }
 async function files(dir) {
