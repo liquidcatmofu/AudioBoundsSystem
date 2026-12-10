@@ -77,14 +77,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-utils libopenal1 libasound2t64 libxrandr2 libxcursor1 libxi6 libxinerama1
           xvfb-run -a glxinfo -B | tee .e2e/ci/renderer.txt
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tools-cache
         with:
           path: |
             .e2e/cache/mctest
             .e2e/cache/downloads
             .e2e/cache/distribution
-          key: e2e-tools-${{ runner.os }}-${{ runner.arch }}-${{ steps.java17.outputs.version }}-${{ steps.java21.outputs.version }}-${{ hashFiles('e2e/mctest.lock.json', 'e2e/distribution.lock.json', 'e2e/gradle/mctest.init.gradle', 'e2e/distribution.mjs') }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          key: e2e-tools-${{ runner.os }}-${{ runner.arch }}-${{ steps.java17.outputs.version }}-${{ steps.java21.outputs.version }}-${{ inputs.loader }}-${{ hashFiles('e2e/mctest.lock.json', 'e2e/distribution.lock.json', 'e2e/gradle/mctest.init.gradle', 'e2e/distribution.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gradle-cache
         with:
           path: |
             .e2e/cache/gradle-abs/caches
@@ -114,3 +116,22 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
+      - name: Preserve built tools even when a scenario fails
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && !cancelled() && steps.tools-cache.outputs.cache-hit != 'true' && hashFiles('.e2e/cache/mctest/*/manifest.json') != ''
+        with:
+          path: |
+            .e2e/cache/mctest
+            .e2e/cache/downloads
+            .e2e/cache/distribution
+          key: ${{ steps.tools-cache.outputs.cache-primary-key }}
+      - name: Preserve dependency cache even when a scenario fails
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && !cancelled() && steps.gradle-cache.outputs.cache-hit != 'true' && steps.gradle-cache.outputs.cache-primary-key != ''
+        with:
+          path: |
+            .e2e/cache/gradle-abs/caches
+            .e2e/cache/gradle-abs/wrapper
+            .e2e/cache/gradle-mctest/caches
+            .e2e/cache/gradle-mctest/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
