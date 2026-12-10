@@ -1,8 +1,12 @@
 # Testing Record and Strategy
 
+## Real-client E2E Phase 1 — 2026-12-10
+
+Phase 1 is approved for pinned-source test-only MCTest builds. The dependency-free Node 24 runner prepares tools with JDK 21, exports ABS launch configurations with Java 17, ends Gradle, and directly starts isolated server/two-client processes. Node's built-in tests pass 34/34 on Windows and Linux, including cleanup RPC identity validation and stale process inventory. Both loaders' dependency preparation also succeeds from a clean Linux source extraction. The Windows Forge and Fabric minimum scenarios verify non-OP placement, GUI save/reopen, authoritative state, denial and permission-granted success, including normal process exit without forced cleanup. Fabric's raw shutdown failure was traced to Architectury Transformer's non-daemon classpath reader pool; a test-only main observes server termination before exiting the JVM. The Phase 0 Forge timeout root cause remains unresolved. Linux Minecraft and distribution-ABS runtime checks remain unverified. See [execution instructions](e2e-testing.md) and [the detailed evidence and limits](e2e-phase1-verification.md). Phase 2 and later await review.
+
 ## Real-client E2E Phase 0 — 2026-12-09
 
-The merged main baseline (`01a8625`) passes the existing build, 276 rerun unit tests and all six Forge GameTests. An isolated Java 17 / Forge 47.4.10 PoC also verifies two non-OP clients, ordinary speaker placement, GUI save/reopen, authoritative NBT, another player's configuration/break denial and a successful save after granting access. This does not cover playback, transfers, restart persistence, distribution-JAR compatibility or Linux CI. Tool adoption and Phase 1 implementation still require approval. Exact tool source, commands, intermediate failures, resource measurements and the implementation proposal are in [the Phase 0 report](e2e-phase0.md).
+The merged main baseline (`01a8625`) passes the existing build, 276 rerun unit tests and all six Forge GameTests. An isolated Java 17 / Forge 47.4.10 PoC also verifies two non-OP clients, ordinary speaker placement, GUI save/reopen, authoritative NBT, another player's configuration/break denial and a successful save after granting access. This does not cover playback, transfers, restart persistence, distribution-JAR compatibility or Linux CI. At that stage, tool adoption and Phase 1 implementation required approval; the subsequent approval and results are recorded above. Exact tool source, commands, intermediate failures, resource measurements and the implementation proposal are in [the Phase 0 report](e2e-phase0.md).
 
 ## Authorization extraction final verification — 2026-12-07
 

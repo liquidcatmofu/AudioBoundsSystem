@@ -324,8 +324,10 @@ verifyIsolation is part of each pure module's check task. Java 17 builds, pure-m
 
 ## ADR-032: Gate real-client E2E adoption on an isolated runtime PoC
 
-Status: Proposed; tool adoption and Phase 1 implementation await the user's approval after Phase 0
+Status: Accepted for pinned-source test-only MCTest builds and Phase 1 (2026-12-10); Phase 2 and later require review of the Phase 1 results
 
 Retain unit tests and Forge GameTest as separate gates. Evaluate a pinned MCTest 1.20.1 source/artifact using an isolated dedicated server and two independent non-OP clients, with the same raw RPC operations available to deterministic scripts and interactive agents. Actual player placement and GUI save must be observed on the authoritative server; administrative state mutation cannot substitute for those operations. A successful build or source inspection is not runtime acceptance.
 
 Keep test dependencies out of production artifacts and leave ordinary build/test free of the E2E runtime requirement. Use loopback-only disposable offline environments, bounded waits and cleanup restricted to owned processes. Record unavailable artifacts, loader/build-JDK differences and unexecuted checks explicitly. Phase 0 findings and the proposed implementation sequence are in docs/e2e-phase0.md. This proposal does not authorize production changes, a loader upgrade, CI schedules or mandatory status checks.
+
+Phase 1 uses a checksum-verified source archive and loader/JDK/build-condition keyed artifact cache. JDK 21 builds MCTest separately; Java 17 runs ABS. Existing ABS loader and Loom versions stay unchanged. Export launch configurations during preparation, wait for Gradle and its descendants to end, then launch Minecraft directly. Fabric consumes the upstream named development artifact rather than bypassing the newer-Loom guard on the distribution artifact. A test-only server main observes actual Server thread termination before exiting the JVM; forced cleanup always fails the run. Node 24 built-in tests cover runner faults without launching Minecraft. See [the runner guide](e2e-testing.md) and [Phase 1 evidence](e2e-phase1-verification.md).
