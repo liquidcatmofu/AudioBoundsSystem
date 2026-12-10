@@ -24,7 +24,11 @@ export function harness({server,a,b,signal,record,assertRunning,serverDir,client
     const dir=clientDirs[client===a?'a':'b'],nonce=randomUUID();await writeFile(join(dir,'runtime-probe.request'),nonce);
     return wait(async()=>{try{const p=JSON.parse(await readFile(join(dir,'runtime-probe.json'),'utf8'));if(p.nonce!==nonce)return false;assert(!p.error,JSON.stringify(p));return p;}catch(error){if(error.code==='ENOENT'||error instanceof SyntaxError)return false;throw error;}},'read-only client observation');
   }
-  async function open(client,pos,active){await client.call('useOn',{...pos,face:'south'});return wait(async()=>{const s=await client.call('snapshot');if(!s.widgets.some(w=>w.text==='Save'&&w.active===active))return false;const observed=await clientObservation(client);return observed.accessReady&&observed.canConfigure===active&&observed.screen===s.screen.simpleName?s:false;},`received GUI access active=${active}`);}
+  async function closeScreens(client) {
+    for(let depth=0;depth<8;depth++){if((await client.call('snapshot')).screen===null)return;await client.call('closeScreen');}
+    throw Error('GUI parent chain did not return to the world');
+  }
+  async function open(client,pos,active){await closeScreens(client);await client.call('useOn',{...pos,face:'south'});return wait(async()=>{const s=await client.call('snapshot');if(!s.widgets.some(w=>w.text==='Save'&&w.active===active))return false;const observed=await clientObservation(client);return observed.accessReady&&observed.canConfigure===active&&observed.screen===s.screen.simpleName?s:false;},`received GUI access active=${active}`);}
   async function visible(client,text){return wait(async()=>{let s=await client.call('snapshot');const w=s.widgets.find(w=>w.text===text&&w.visible);if(w)return w;await client.call('scroll',{amount:-1,x:s.guiWidth/2,y:s.guiHeight/2});return false;},`visible ${text}`);}
   async function save(client,pos,value) {
     const before=await open(client,pos,true);const controller=before.screen.simpleName==='AudioControllerConfigScreen';
