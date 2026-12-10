@@ -79,7 +79,16 @@ try {await withRunLock(join(stateRoot,'run.lock'),async()=>{
         const vanillaJvm=vanilla.arguments.jvm.filter(x=>typeof x==='string');
         await start('client',['-Xms128M','-Xmx1536M','-Dmctest.port=25699',...vanillaJvm.map(replace),...client.jvm.map(replace)],'abs.e2e.ClientLauncher',[client.main,...client.args.map(replace),'--width','960','--height','540'],clientDir,25699);
         // No connection retry, even in a smoke check.
-        await rpc.client.call('connect',{address:'127.0.0.1:25665'},{timeoutMs:45000});
+        let connectionDiagnostic;
+        const connectionTimer=setTimeout(()=>{
+          record({connectionDiagnostic:{afterMs:10000}});
+          connectionDiagnostic=(async()=>{for(const [side,child] of Object.entries(managed))if(!child.closed)try{
+            const dump=await exec(javaBin(java,'jcmd'),[String(child.pid),'Thread.print'],{timeout:10000,maxBuffer:8*1024*1024,windowsHide:true});
+            await writeFile(join(base,side+'-connect-pending-threads.txt'),dump.stdout);
+          }catch(error){record({diagnosticError:error.message,side});}})();
+        },10000).unref();
+        try{await rpc.client.call('connect',{address:'127.0.0.1:25665'},{timeoutMs:45000});}
+        finally{clearTimeout(connectionTimer);await connectionDiagnostic;}
         const players=(await rpc.server.call('players')).players;assert.equal(players.length,1);assert.equal(players[0].op,false);
         for(const block of ['speaker','audio_controller']) {
           const result=await rpc.server.call('command',{command:`setblock 0 -60 0 abs:${block}`,ticks:2});assert.equal(result.success,true);assert.equal((await rpc.server.call('block',{x:0,y:-60,z:0})).id,'abs:'+block);
