@@ -8,6 +8,24 @@ architectury {
     minecraft = project.minecraft_version
 }
 
+// Heavy Minecraft checks are orchestrated by `node e2e/verify.mjs` so no
+// outer Gradle JVM or build lock remains while the standalone games run.
+tasks.register('test') {
+    group = 'verification'
+    description = 'Runs the unit tests in every module; no Node or MCTest required.'
+    dependsOn subprojects.collect { "${it.path}:test" }
+}
+
+tasks.register('gameTest') {
+    group = 'verification'
+    description = 'Runs the existing Forge GameTests (Java 17 only).'
+    if (providers.gradleProperty('loader').getOrElse('forge') != 'forge') {
+        doFirst { throw new GradleException('GameTest exists only for Forge. Use -Ploader=forge.') }
+    } else {
+        dependsOn ':forge:runGameTestServer'
+    }
+}
+
 allprojects {
     group = rootProject.maven_group
     version = rootProject.mod_version

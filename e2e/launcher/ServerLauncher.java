@@ -1,0 +1,90 @@
+package abs.e2e;
+
+import java.lang.reflect.InvocationTargetException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.*;
+
+/** Test-only main. Unknown leaks fail, even after the Minecraft server stops. */
+public final class ServerLauncher {
+    private static final AtomicReference<Thread> server = new AtomicReference<>();
+    private static final AtomicReference<Throwable> failure = new AtomicReference<>();
+    private static boolean returned, ended, requested;
+    private static List<String> unknown = new ArrayList<>();
+    private static List<Long> known = new ArrayList<>();
+    private static String quote(String value) {
+        if (value == null) return "null";
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\"";
+    }
+    private static void finish(int code) throws Exception {
+        Files.writeString(Path.of("server-lifecycle.json"), "{\"pid\":" + ProcessHandle.current().pid()
+            + ",\"normalStopRequested\":" + requested + ",\"serverThreadEnded\":" + ended
+            + ",\"delegateReturned\":" + returned + ",\"exitCode\":" + code
+            + ",\"failure\":" + quote(failure.get() == null ? null : failure.get().toString())
+            + ",\"knownTransformerThreadIds\":" + known + ",\"unknownThreads\":["
+            + String.join(",", unknown.stream().map(ServerLauncher::quote).toList()) + "]}\n");
+        System.out.println("ABS E2E: server lifecycle exit=" + code + " unknownThreads=" + unknown);
+        System.exit(code);
+    }
+    public static void main(String[] args) throws Exception {
+        if (args.length == 0) throw new IllegalArgumentException("Missing delegate main class");
+        try (Recording recording = new Recording()) {
+            recording.enable("jdk.ThreadStart").withStackTrace();
+            recording.setMaxSize(16 * 1024 * 1024); recording.start();
+            long deadline = System.nanoTime() + Long.getLong("abs.e2e.startupTimeoutMillis", 120_000L) * 1_000_000L;
+            Thread observer = new Thread(() -> {
+                while (server.get() == null && System.nanoTime() < deadline) {
+                    for (Thread thread : Thread.getAllStackTraces().keySet()) if (thread.getName().equals("Server thread")) {
+                        Thread.UncaughtExceptionHandler previous = thread.getUncaughtExceptionHandler();
+                        thread.setUncaughtExceptionHandler((failed,error) -> {failure.set(error); if(previous!=null) previous.uncaughtException(failed,error);});
+                        if(server.compareAndSet(null,thread)) RuntimeProbe.start(thread);
+                    }
+                    try { Thread.sleep(5); } catch (InterruptedException error) { return; }
+                }
+            }, "e2e-server-observer");
+            observer.setDaemon(true); observer.start();
+            try {
+                Class.forName(args[0]).getMethod("main",String[].class).invoke(null,(Object)Arrays.copyOfRange(args,1,args.length));
+                returned = true;
+            } catch (InvocationTargetException error) {failure.set(error.getCause()); error.getCause().printStackTrace(); finish(1);}
+            while(server.get()==null && System.nanoTime()<deadline) Thread.sleep(5);
+            if(server.get()==null) {finish(1); return;}
+            server.get().join(Long.getLong("abs.e2e.maxServerMillis",600_000L));
+            ended=!server.get().isAlive();
+            if(!ended) {finish(124); return;}
+            Path marker=Path.of("stop-requested");
+            requested=Files.exists(marker) && Files.readString(marker).trim().equals(Long.toString(ProcessHandle.current().pid()));
+            recording.stop(); recording.dump(Path.of("thread-origins.jfr"));
+            Map<Long,List<String>> origins=new HashMap<>();
+            for(RecordedEvent event:RecordingFile.readAllEvents(Path.of("thread-origins.jfr"))) {
+                if(!event.getEventType().getName().equals("jdk.ThreadStart")) continue;
+                RecordedThread thread=event.getThread("thread");RecordedStackTrace trace=event.getStackTrace();
+                if(thread==null||trace==null||trace.isTruncated()) continue;
+                origins.put(thread.getJavaThreadId(),trace.getFrames().stream().map(f->f.getMethod().getType().getName()+"."+f.getMethod().getName()).toList());
+            }
+            StringBuilder dump=new StringBuilder("Server thread terminated; delegate main returned.\n");
+            for(var entry:Thread.getAllStackTraces().entrySet()) {
+                Thread thread=entry.getKey(); if(thread==Thread.currentThread()) continue;
+                List<String> origin=origins.getOrDefault(thread.getId(),List.of());
+                String creator=origin.stream().filter(f->!f.startsWith("java.")&&!f.startsWith("jdk.")&&!f.startsWith("sun.")&&!f.startsWith("com.sun.")).findFirst().orElse("");
+                boolean absOwned=creator.startsWith("io.github.liquidcatmofu.abs.")
+                    || Arrays.stream(entry.getValue()).anyMatch(f->f.getClassName().startsWith("io.github.liquidcatmofu.abs."))
+                    || thread.getName().toLowerCase(Locale.ROOT).startsWith("abs-");
+                if(thread.isDaemon()&&!absOwned) {dump.append("RUNTIME_DAEMON ").append(thread.getName()).append(" creator=").append(creator).append('\n');continue;}
+                boolean transformer=!absOwned && (origin.contains("dev.architectury.transformer.transformers.classpath.ReadClasspathProviderImpl.read")
+                    || (origin.contains("dev.architectury.transformer.shadowed.impl.dev.architectury.tinyremapper.TinyRemapper.readClassAsync")
+                        && origin.contains("dev.architectury.transformer.handler.TinyRemapperPreparedTransformerHandler.prepare")))
+                    && Arrays.stream(entry.getValue()).anyMatch(f->f.getClassName().equals("java.util.concurrent.ThreadPoolExecutor")&&f.getMethodName().equals("getTask"));
+                if(transformer) known.add(thread.getId()); else unknown.add(thread.getName()+"#"+thread.getId());
+                dump.append(transformer?"KNOWN_TRANSFORMER ":"UNKNOWN ").append(thread.getName()).append(" daemon=").append(thread.isDaemon()).append('\n');
+                for(var frame:entry.getValue()) dump.append("  ").append(frame).append('\n');
+                dump.append("  CREATION: ").append(origin).append('\n');
+            }
+            Files.writeString(Path.of("post-server-threads.txt"),dump);
+            finish(requested && returned && ended && failure.get()==null && unknown.isEmpty()?0:1);
+        }
+    }
+}

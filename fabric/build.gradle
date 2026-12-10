@@ -51,7 +51,6 @@ dependencies {
 
     modImplementation "dev.architectury:architectury-fabric:$rootProject.architectury_api_version"
     implementation "com.electronwill.night-config:toml:3.6.7"
-    shadowBundle "com.electronwill.night-config:toml:3.6.7"
 
     common(project(path: ':common', configuration: 'namedElements')) { transitive false }
     shadowBundle(project(path: ':common', configuration: 'transformProductionFabric')) { transitive false }
@@ -79,3 +78,5 @@ shadowJar {
 remapJar {
     input.set shadowJar.archiveFile
 }
+
+apply from: rootProject.file('gradle/nightconfig.gradle')

@@ -27,7 +27,7 @@ dependencies {
     modImplementation "dev.architectury:architectury-forge:$rootProject.architectury_api_version"
 
     common(project(path: ':tts-addon', configuration: 'namedElements')) { transitive false }
-    shadowBundle project(path: ':tts-addon', configuration: 'transformProductionForge')
+    shadowBundle(project(path: ':tts-addon', configuration: 'transformProductionForge')) { transitive = false }
 }
 
 processResources {
@@ -46,3 +46,5 @@ shadowJar {
 remapJar {
     input.set shadowJar.archiveFile
 }
+
+apply from: rootProject.file('gradle/nightconfig.gradle')

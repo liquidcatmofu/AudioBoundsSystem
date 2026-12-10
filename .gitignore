@@ -26,3 +26,6 @@ hs_err_pid*
 
 # Tool-specific
 .serena
+
+# Isolated real-client E2E caches, worlds and evidence
+.e2e/

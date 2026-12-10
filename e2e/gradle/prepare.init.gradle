@@ -1,0 +1,88 @@
+import groovy.json.JsonOutput
+
+// Applied only by e2e/runner.mjs. Existing development run directories are untouched.
+gradle.beforeProject { p ->
+    if (p.name != p.rootProject.findProperty('e2eLoader')) return
+    p.plugins.withId('dev.architectury.loom') {
+        def tool = p.rootProject.file(p.rootProject.property('e2eMCTestJar'))
+        if (!tool.isFile()) throw new GradleException("Missing verified MCTest jar: $tool")
+        // Fabric uses upstream's named dev artifact. Do not remove/falsify the
+        // production jar's Loom version marker to bypass its compatibility guard.
+        p.dependencies.add(p.name == 'fabric' ? 'runtimeOnly' : 'modRuntimeOnly', p.files(tool))
+    }
+    p.afterEvaluate {
+        def session = p.rootProject.file(p.rootProject.property('e2eSession'))
+        def runRoot = new File(session, 'instances')
+        def launcherDir = new File(session, 'launcher')
+        def compileLauncher = p.tasks.register('compileE2eLauncher', JavaCompile) {
+            source p.rootProject.files('e2e/launcher/ServerLauncher.java', 'e2e/launcher/ClientLauncher.java', 'e2e/launcher/ArgFileWriter.java', 'e2e/launcher/RuntimeProbe.java')
+            classpath = p.files()
+            destinationDirectory.set(launcherDir)
+            options.release = 17
+            options.encoding = 'UTF-8'
+            javaCompiler = p.javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(17) }
+        }
+        def settings = [server:['server',25698,1024], clientOne:['client-a',25699,1536], clientTwo:['client-b',25700,1536]]
+        settings.each { name, values ->
+            def run = p.loom.runs.getByName(name)
+            run.runDir p.relativePath(new File(runRoot, values[0]))
+            run.vmArgs '-Xms128M', "-Xmx${p.rootProject.findProperty('e2e' + (name=='server'?'Server':'Client') + 'Heap') ?: values[2]}M"
+            run.vmArg "-Dabs.e2e.runId=${session.name}"
+            if (name == 'server') {
+                run.vmArgs '-Dmctest.autoOp=false', "-Dmctest.serverPort=${values[1]}"
+            } else {
+                run.vmArg "-Dmctest.port=${values[1]}"
+                run.programArgs '--width','960','--height','540'
+            }
+        }
+        def runtimeTasks = ['runServer', 'runClientOne', 'runClientTwo'].collect { p.tasks.named(it).get() }
+        def preparation = runtimeTasks.collectMany { it.taskDependencies.getDependencies(it) }.toSet()
+        p.tasks.register('exportE2eLaunch') {
+            dependsOn preparation, compileLauncher
+            doLast {
+                session.mkdirs()
+                def configClass = p.loom.class.classLoader.loadClass('net.fabricmc.loom.configuration.ide.RunConfig')
+                def exported = [:]
+                settings.each { name, values ->
+                    def run = p.loom.runs.getByName(name)
+                    def task = p.tasks.getByName('run' + name.capitalize())
+                    task.classpath.from(launcherDir)
+                    def config = configClass.runConfig(p, run)
+                    def jvm = task.jvmArguments.get() + task.allJvmArgs
+                    if (name == 'server') {
+                        // E2E owns exit classification. The product development main
+                        // calls System.exit itself and would bypass the observer.
+                        jvm = jvm.collect { it == '-Dfabric.dli.main=io.github.liquidcatmofu.abs.forge.ForgeDevelopmentLauncher'
+                            ? '-Dfabric.dli.main=cpw.mods.bootstraplauncher.BootstrapLauncher' : it }
+                    }
+                    // Loom emits a classpath @file lazily; keep a session-owned copy
+                    // so the launch never depends on a Gradle process or its temp files.
+                    jvm = jvm.collectMany { arg ->
+                        if (arg.startsWith('@')) {
+                            def dest = new File(session, "${values[0]}-classpath.args")
+                            dest.bytes = new File(arg.substring(1)).bytes
+                            // Java does not expand nested @files. The Node runner
+                            // writes one outer argument file, so export the already
+                            // resolved public classpath as ordinary arguments.
+                            return ['-classpath', task.classpath.asPath]
+                        }
+                        [arg]
+                    }
+                    def main = task.mainClass.get()
+                    def args = (task.args ?: []) + task.argumentProviders.collectMany { it.asArguments() }
+                    if (name == 'server' && p.rootProject.findProperty('e2eRawServer') != 'true') {
+                        args = [main] + args
+                        main = 'abs.e2e.ServerLauncher'
+                    } else if (name != 'server') {
+                        args = [main] + args
+                        main = 'abs.e2e.ClientLauncher'
+                    }
+                    exported[values[0]] = [java:task.javaLauncher.get().executablePath.asFile.absolutePath,
+                        jvm:jvm, main:main, args:args, environment:config.environmentVariables,
+                        cwd:new File(runRoot,values[0]).absolutePath, port:values[1]]
+                }
+                new File(session, 'launch.json').text = JsonOutput.prettyPrint(JsonOutput.toJson(exported)) + '\n'
+            }
+        }
+    }
+}

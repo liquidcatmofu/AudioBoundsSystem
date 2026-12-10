@@ -1,0 +1,20 @@
+NightConfig core and toml 3.6.7, by TheElectronWill and contributors
+License: GNU Lesser General Public License, version 3
+Source: https://github.com/TheElectronWill/night-config/tree/da96a7762efd9086197a436a0aec75fe278c0560
+Upstream tag: v3.6.7
+Core source: https://repo.maven.apache.org/maven2/com/electronwill/night-config/core/3.6.7/core-3.6.7-sources.jar
+TOML source: https://repo.maven.apache.org/maven2/com/electronwill/night-config/toml/3.6.7/toml-3.6.7-sources.jar
+
+ABS distribution artifacts relocate these library packages to
+io.github.liquidcatmofu.abs.internal.nightconfig. TTS Addon artifacts use
+io.github.liquidcatmofu.abs.tts.internal.nightconfig. The library source and
+TOML format are unchanged. These library portions retain their LGPL license;
+the ABS project license does not replace it.
+
+To replace/rebuild the bundled library, obtain the upstream source above,
+build the core and toml modules, and change the two dependency coordinates
+in gradle/nightconfig.gradle to your replacement artifacts. Build this
+repository with Java 17 and the included Gradle wrapper; the remapJar tasks
+produce the loader distribution JARs. The public ABS/TTS bridge does not
+exchange NightConfig types. No restriction on debugging modifications to
+this library is added by this packaging.

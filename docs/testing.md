@@ -1,5 +1,21 @@
 # Testing Record and Strategy
 
+## Real-client E2E Phase 4 — 2026-12-10
+
+The approved primary entry is `node e2e/verify.mjs` with `test`, `gameTest`, `smokeTest`, `e2eTest` and `verifyAll`; Gradle retains lightweight `test` / `gameTest` aliases. The final Linux manual CI at `7b3e286` passes 276 unit tests, six actual Forge GameTests, 47 runner tests, four distribution-JAR combinations and 36 real-client assertion groups per loader. Earlier Linux runs accidentally discovered zero GameTests because of a source-directory case mismatch; they are excluded from overall acceptance and both entry points now reject zero tests. Windows has a prior complete successful run, but its latest full verification fails on Fabric distribution-client connection timeout, leaving later E2E stages explicitly unrun. This failure and the earlier unresolved Forge timeout remain visible. See [Phase 4 results, resources and limits](e2e-phase4-verification.md), [execution instructions](e2e-testing.md) and [the independently approved NightConfig packaging fix](nightconfig-packaging-verification.md).
+
+## Real-client E2E Phase 2–3 — 2026-12-10
+
+Both Windows loaders pass 36 named assertion groups covering isolated Clean/Persistence worlds, effective settings, ordinary Speaker/Controller operations, ownership transfer/cancellation, non-OP separation, server restart and client reconnection. Forge B→A completes in 261.0 seconds (5973.0 MiB sampled runtime RSS peak); Fabric A→B in 221.9 seconds (5233.5 MiB). Both verify three normal server exits without forced cleanup. A preceding Forge A→B run still timed out during connection; its cause remains unresolved and no automatic retry was added. At this historical checkpoint, Linux Minecraft and forged custom C2S payload rejection remained unverified. See [Phase 2–3 results and limits](e2e-phase2-3-verification.md). Subsequent Phase 4 approval and results are recorded above.
+
+## Real-client E2E Phase 1 — 2026-12-10
+
+Phase 1 is approved for pinned-source test-only MCTest builds. The dependency-free Node 24 runner prepares tools with JDK 21, exports ABS launch configurations with Java 17, ends Gradle, and directly starts isolated server/two-client processes. Node's built-in tests pass 34/34 on Windows and Linux, including cleanup RPC identity validation and stale process inventory. Both loaders' dependency preparation also succeeds from a clean Linux source extraction. The Windows Forge and Fabric minimum scenarios verify non-OP placement, GUI save/reopen, authoritative state, denial and permission-granted success, including normal process exit without forced cleanup. Fabric's raw shutdown failure was traced to Architectury Transformer's non-daemon classpath reader pool; a test-only main observes server termination before exiting the JVM. The Phase 0 Forge timeout root cause remains unresolved. Linux Minecraft and distribution-ABS runtime checks remain unverified. See [execution instructions](e2e-testing.md) and [the detailed evidence and limits](e2e-phase1-verification.md). This is the historical Phase 1 checkpoint; subsequent approval and results are recorded above.
+
+## Real-client E2E Phase 0 — 2026-12-09
+
+The merged main baseline (`01a8625`) passes the existing build, 276 rerun unit tests and all six Forge GameTests. An isolated Java 17 / Forge 47.4.10 PoC also verifies two non-OP clients, ordinary speaker placement, GUI save/reopen, authoritative NBT, another player's configuration/break denial and a successful save after granting access. This does not cover playback, transfers, restart persistence, distribution-JAR compatibility or Linux CI. At that stage, tool adoption and Phase 1 implementation required approval; the subsequent approval and results are recorded above. Exact tool source, commands, intermediate failures, resource measurements and the implementation proposal are in [the Phase 0 report](e2e-phase0.md).
+
 ## Authorization extraction final verification — 2026-12-07
 
 | Check | Result |
