@@ -1,0 +1,15 @@
+// Identical dependency isolation on both loaders. Public ABS/Addon bridges use
+// ABS/Java types, never NightConfig types. Keep the two private copies separate.
+dependencies {
+    shadowBundle('com.electronwill.night-config:core:3.6.7') { transitive = false }
+    shadowBundle('com.electronwill.night-config:toml:3.6.7') { transitive = false }
+}
+
+tasks.named('shadowJar') {
+    def owner = project.name.startsWith('tts-addon-') ? 'abs.tts' : 'abs'
+    relocate 'com.electronwill.nightconfig', "io.github.liquidcatmofu.${owner}.internal.nightconfig"
+    from(rootProject.file('licenses')) {
+        include 'nightconfig-3.6.7-*', 'GPL-3.0.txt'
+        into 'META-INF/licenses/nightconfig'
+    }
+}

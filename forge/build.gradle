@@ -158,7 +158,6 @@ dependencies {
         modRuntimeOnly "org.appliedenergistics:guideme:$rootProject.guideme_version"
     }
     implementation "com.electronwill.night-config:toml:3.6.7"
-    shadowBundle "com.electronwill.night-config:toml:3.6.7"
 
     common(project(path: ':common', configuration: 'namedElements')) { transitive false }
     shadowBundle(project(path: ':common', configuration: 'transformProductionForge')) { transitive false }
@@ -190,3 +189,5 @@ jar {
 sourcesJar {
     exclude 'io/github/liquidcatmofu/abs/forge/ForgeDevelopmentLauncher.java'
 }
+
+apply from: rootProject.file('gradle/nightconfig.gradle')
