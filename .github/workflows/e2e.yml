@@ -36,6 +36,15 @@ jobs:
       ABS_E2E_STATE_DIR: .e2e
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Require the E2E implementation before any environment preparation
+        shell: bash
+        run: |
+          for file in e2e/verify.mjs e2e/runner.mjs e2e/smoke.mjs e2e/distribution.mjs e2e/mctest.lock.json e2e/distribution.lock.json e2e/collect-evidence.mjs e2e/ci-resources.mjs; do
+            if [ ! -f "$file" ]; then
+              echo "::error::Missing $file. Dispatch the implementation branch (codex/e2e-phase4), not a workflow-only branch."
+              exit 1
+            fi
+          done
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         id: java21
         with:
@@ -95,10 +104,10 @@ jobs:
           trap 'kill "$observer" 2>/dev/null || true; wait "$observer" 2>/dev/null || true' EXIT
           xvfb-run -a -s '-screen 0 1280x720x24' node e2e/verify.mjs verifyAll --loader "$SELECTED_LOADER" --suite "$SELECTED_SUITE" --order "$SELECTED_ORDER"
       - name: Collect bounded diagnostics even after failure
-        if: always()
+        if: always() && hashFiles('e2e/collect-evidence.mjs') != ''
         run: node e2e/collect-evidence.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && hashFiles('.e2e/evidence/collection.json') != ''
         with:
           name: real-client-e2e-${{ github.run_id }}-${{ github.run_attempt }}
           path: .e2e/evidence
