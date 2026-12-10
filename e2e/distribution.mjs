@@ -90,7 +90,12 @@ export async function prepareDistribution(loader,{signal,onSample}={}) {
   const profileId=versionDirs.find(x=>x!=='1.20.1');if(!profileId)throw Error('Installer did not produce a client profile');
   const profile=await json(join(client,'versions',profileId,profileId+'.json'));
   const libraries=new Map();for(const lib of [...vanilla.libraries,...profile.libraries]){const parts=lib.name.split(':');libraries.set([parts[0],parts[1],parts[3]??''].join(':'),lib);}
-  const classpath=[join(client,'versions/1.20.1/1.20.1.jar')],natives=join(client,'natives');await mkdir(natives,{recursive:true});
+  // Forge's official profile excludes ${version_name}.jar from its module scan.
+  // Give the inherited vanilla bytes that launch-version filename, as a launcher
+  // does, rather than exposing an unintended second automatic Minecraft module.
+  const vanillaJar=join(client,'versions/1.20.1/1.20.1.jar'),mainJar=loader==='forge'?join(client,'versions',profileId,profileId+'.jar'):vanillaJar;
+  if(mainJar!==vanillaJar)await copyFile(vanillaJar,mainJar);
+  const classpath=[mainJar],natives=join(client,'natives');await mkdir(natives,{recursive:true});
   for(const lib of libraries.values()) {
     if(!allowed(lib.rules))continue;
     const artifact=lib.downloads?.artifact,relative=artifact?.path??mavenPath(lib.name),path=inside(client,join(client,'libraries',relative));
