@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {allowed,mavenPath,download} from '../distribution.mjs';
+import {inside} from '../lib/util.mjs';
 
 test('launcher rules exclude other OS natives and opt-in demo arguments',()=>{
   assert.equal(allowed(undefined,'linux'),true);
@@ -15,7 +16,7 @@ test('launcher rules exclude other OS natives and opt-in demo arguments',()=>{
 });
 
 test('concurrent downloads publish complete shared blobs and target files atomically',async t=>{
-  const dir=await mkdtemp(join(tmpdir(),'abs-shared-blob-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const dir=await mkdtemp(join(tmpdir(),'abs-shared-blob-'));t.after(()=>rm(inside(tmpdir(),dir),{recursive:true,force:true}));
   const bytes=Buffer.alloc(512*1024,123),sha256=createHash('sha256').update(bytes).digest('hex'),original=globalThis.fetch;
   globalThis.fetch=async()=>new Response(bytes);t.after(()=>{globalThis.fetch=original;});
   const paths=Array.from({length:12},(_,i)=>join(dir,`target-${i}.jar`));
@@ -28,5 +29,5 @@ test('Maven coordinates retain classified natives and reject escaping paths',()=
 });
 test('download cache corruption fails before network access',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'abs-distribution-'));
-  try{const file=join(dir,'artifact.jar');await writeFile(file,'corrupt');await assert.rejects(download(file,{url:'https://invalid.example/artifact.jar',sha256:'0'.repeat(64)}),/Corrupt cached artifact/);await assert.rejects(download(file,{url:'http://invalid.example',sha256:'0'.repeat(64)}),/HTTPS/);}finally{await rm(dir,{recursive:true,force:true});}
+  try{const file=join(dir,'artifact.jar');await writeFile(file,'corrupt');await assert.rejects(download(file,{url:'https://invalid.example/artifact.jar',sha256:'0'.repeat(64)}),/Corrupt cached artifact/);await assert.rejects(download(file,{url:'http://invalid.example',sha256:'0'.repeat(64)}),/HTTPS/);}finally{await rm(inside(tmpdir(),dir),{recursive:true,force:true});}
 });

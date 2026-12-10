@@ -1,4 +1,5 @@
-import {spawn} from 'node:child_process';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import {readdir,mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {root,stateRoot,requireNode,javaEnvironment,writeJson} from './lib/util.mjs';
@@ -7,6 +8,8 @@ import {withRunLock} from './lib/lock.mjs';
 import {installInterrupts,describeError} from './lib/lifecycle.mjs';
 import {jdk,wrapper} from './prepare.mjs';
 import {buildArtifacts} from './distribution.mjs';
+import {inputDigest,monitorInputs} from './lib/records.mjs';
+const exec=promisify(execFile);
 
 requireNode();const [task,...args]=process.argv.slice(2),options={loader:'all',suite:'all',order:'ab'};
 if(!['test','gameTest','smokeTest','e2eTest','verifyAll'].includes(task))throw Error('Usage: node e2e/verify.mjs test|gameTest|smokeTest|e2eTest|verifyAll [--loader all|forge|fabric] [--suite all|clean|persistence|minimal] [--order ab|ba]');
@@ -15,8 +18,11 @@ if(!['all','forge','fabric'].includes(options.loader)||!['all','clean','persiste
 const signals=installInterrupts();
 try {await withRunLock(join(stateRoot,'verification.lock'),async()=>{
   const started=Date.now(),dir=join(stateRoot,'verification',started.toString(36));await mkdir(dir,{recursive:true});const results=[];let failure;
+  const commit=await exec('git',['rev-parse','HEAD'],{cwd:root,windowsHide:true,timeout:5000}).then(x=>x.stdout.trim()).catch(()=>null);
+  const inputs=await inputDigest(),monitor=monitorInputs(inputs);
+  const validateInputs=async()=>{await monitor.flush();if(monitor.errors.length||monitor.changed.size||(await inputDigest()).sha256!==inputs.sha256)throw Error('Verification inputs changed during the aggregate run');};
   const run=async(label,exe,argv,env=process.env)=>{
-    const begin=Date.now();console.log(`Starting ${label}`);try {await command(exe,argv,{cwd:root,env,ipc:exe===process.execPath,signal:signals.signal,timeoutMs:90*60*1000,log:join(dir,label+'.log'),label,onSample:sample=>{results.find(x=>x.label===label).peakSampledRss=Math.max(results.find(x=>x.label===label).peakSampledRss,sample.totalRss);}});results.find(x=>x.label===label).ok=true;}
+    const begin=Date.now();console.log(`Starting ${label}`);try {await validateInputs();await command(exe,argv,{cwd:root,env,ipc:exe===process.execPath,signal:signals.signal,timeoutMs:90*60*1000,log:join(dir,label+'.log'),label,onSample:sample=>{results.find(x=>x.label===label).peakSampledRss=Math.max(results.find(x=>x.label===label).peakSampledRss,sample.totalRss);}});await validateInputs();results.find(x=>x.label===label).ok=true;}
     catch(error){results.find(x=>x.label===label).error=describeError(error);throw error;}
     finally{results.find(x=>x.label===label).elapsedMs=Date.now()-begin;console.log(`${label}: ${results.find(x=>x.label===label).ok?'passed':'failed'}`);}
   };
@@ -33,14 +39,17 @@ try {await withRunLock(join(stateRoot,'verification.lock'),async()=>{
     if(task==='verifyAll')await invoke('runner-tests',process.execPath,['--test',...(await readdir(join(root,'e2e/tests'))).filter(x=>x.endsWith('.test.mjs')).map(x=>join(root,'e2e/tests',x))]);
     if(['smokeTest','verifyAll'].includes(task)) {
       const entry={label:'distribution-build',ok:false,peakSampledRss:0},begin=Date.now();results.push(entry);console.log('Starting distribution-build');
-      try{await buildArtifacts({signal:signals.signal,log:join(dir,'distribution-build.log'),onSample:s=>{entry.peakSampledRss=Math.max(entry.peakSampledRss,s.totalRss);}});entry.ok=true;}
+      try{await validateInputs();await buildArtifacts({signal:signals.signal,log:join(dir,'distribution-build.log'),onSample:s=>{entry.peakSampledRss=Math.max(entry.peakSampledRss,s.totalRss);}});await validateInputs();entry.ok=true;}
       catch(error){entry.error=describeError(error);throw error;}
       finally{entry.elapsedMs=Date.now()-begin;console.log(`distribution-build: ${entry.ok?'passed':'failed'}`);}
       for(const loader of loaders)await invoke(`smoke-${loader}`,process.execPath,[join(root,'e2e/smoke.mjs'),'--loader',loader]);
     }
     if(['e2eTest','verifyAll'].includes(task))for(const loader of loaders)await invoke(`e2e-${loader}`,process.execPath,[join(root,'e2e/runner.mjs'),'--loader',loader,'--suite',options.suite,'--order',options.order]);
   } catch(error){failure=describeError(error);throw error;}
-  finally {const notRun=planned.filter(label=>!results.some(x=>x.label===label));await writeJson(join(dir,'result.json'),{ok:!failure&&!signals.signal.aborted&&notRun.length===0&&results.length>0&&results.every(x=>x.ok),error:failure,notRun,task,options,started,elapsedMs:Date.now()-started,results});console.log(`Verification evidence: ${dir}`);}
+  finally {
+    let inputError;try{await validateInputs();}catch(error){inputError=describeError(error);process.exitCode=signals.exitCode||1;}finally{monitor.close();}
+    const notRun=planned.filter(label=>!results.some(x=>x.label===label));await writeJson(join(dir,'result.json'),{ok:!failure&&!inputError&&!signals.signal.aborted&&notRun.length===0&&results.length>0&&results.every(x=>x.ok),error:failure,inputError,inputs,commit,node:process.version,platform:process.platform,notRun,task,options,started,elapsedMs:Date.now()-started,results});console.log(`Verification evidence: ${dir}`);
+  }
 },{signal:signals.signal});}
 catch(error){console.error(error);process.exitCode=signals.exitCode||1;}
 finally{signals.dispose();}

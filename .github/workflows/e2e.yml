@@ -78,13 +78,31 @@ jobs:
           sudo apt-get install --no-install-recommends -y xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-utils libopenal1 libasound2t64 libxrandr2 libxcursor1 libxi6 libxinerama1
           xvfb-run -a glxinfo -B | tee .e2e/ci/renderer.txt
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: tools-cache
+        id: mctest-cache
+        with:
+          path: .e2e/cache/mctest
+          key: e2e-mctest-${{ runner.os }}-${{ runner.arch }}-${{ steps.java17.outputs.version }}-${{ steps.java21.outputs.version }}-${{ hashFiles('e2e/mctest.lock.json', 'e2e/gradle/mctest.init.gradle') }}-${{ inputs.loader }}
+          restore-keys: e2e-mctest-${{ runner.os }}-${{ runner.arch }}-${{ steps.java17.outputs.version }}-${{ steps.java21.outputs.version }}-${{ hashFiles('e2e/mctest.lock.json', 'e2e/gradle/mctest.init.gradle') }}-
+      - name: Reuse the initial combined cache while transitioning to independent keys
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.mctest-cache.outputs.cache-hit != 'true'
         with:
           path: |
             .e2e/cache/mctest
             .e2e/cache/downloads
             .e2e/cache/distribution
           key: e2e-tools-${{ runner.os }}-${{ runner.arch }}-${{ steps.java17.outputs.version }}-${{ steps.java21.outputs.version }}-${{ inputs.loader }}-${{ hashFiles('e2e/mctest.lock.json', 'e2e/distribution.lock.json', 'e2e/gradle/mctest.init.gradle', 'e2e/distribution.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: downloads-cache
+        with:
+          path: .e2e/cache/downloads
+          key: e2e-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('e2e/distribution.lock.json') }}-${{ inputs.loader }}
+          restore-keys: e2e-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('e2e/distribution.lock.json') }}-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: runtime-cache
+        with:
+          path: .e2e/cache/distribution
+          key: e2e-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.java17.outputs.version }}-${{ inputs.loader }}-${{ hashFiles('e2e/distribution.lock.json', 'e2e/distribution.mjs') }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: gradle-cache
         with:
@@ -118,13 +136,22 @@ jobs:
           retention-days: 14
       - name: Preserve built tools even when a scenario fails
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: always() && !cancelled() && steps.tools-cache.outputs.cache-hit != 'true' && hashFiles('.e2e/cache/mctest/*/manifest.json') != ''
+        if: always() && !cancelled() && steps.mctest-cache.outputs.cache-hit != 'true' && hashFiles('.e2e/cache/mctest/*/manifest.json') != ''
         with:
-          path: |
-            .e2e/cache/mctest
-            .e2e/cache/downloads
-            .e2e/cache/distribution
-          key: ${{ steps.tools-cache.outputs.cache-primary-key }}
+          path: .e2e/cache/mctest
+          key: ${{ steps.mctest-cache.outputs.cache-primary-key }}
+      - name: Preserve immutable downloads independently of build recipes
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && !cancelled() && steps.downloads-cache.outputs.cache-hit != 'true' && steps.downloads-cache.outputs.cache-primary-key != '' && hashFiles('.e2e/cache/distribution/*/manifest.json') != ''
+        with:
+          path: .e2e/cache/downloads
+          key: ${{ steps.downloads-cache.outputs.cache-primary-key }}
+      - name: Preserve official runtime independently of MCTest
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && !cancelled() && steps.runtime-cache.outputs.cache-hit != 'true' && hashFiles('.e2e/cache/distribution/*/manifest.json') != ''
+        with:
+          path: .e2e/cache/distribution
+          key: ${{ steps.runtime-cache.outputs.cache-primary-key }}
       - name: Preserve dependency cache even when a scenario fails
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && !cancelled() && steps.gradle-cache.outputs.cache-hit != 'true' && steps.gradle-cache.outputs.cache-primary-key != ''
