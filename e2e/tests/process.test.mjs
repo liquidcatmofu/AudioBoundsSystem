@@ -5,6 +5,15 @@ import {executeSession} from '../lib/lifecycle.mjs';
 import {delay,until} from '../lib/util.mjs';
 const fixture=import.meta.dirname+'/fixtures/process.mjs';
 
+test('slow stale inventory is revalidated before claiming forced termination',async()=>{
+  let queries=0,kills=0;
+  const scope=new ProcessScope({snapshot:async()=>{await delay(10);return ++queries===1?[{pid:123,ppid:0,born:456,rss:0,peak:0,cpuMs:0}]:[];},kill:async()=>{kills++;}});
+  scope.roots.push({pid:123,identity:456,label:'already exited',closed:true,code:0,signal:null});
+  scope.known.set('123:456',{pid:123,born:456,label:'already exited'});
+  const result=await scope.finish({timeoutMs:1});
+  assert.equal(result.forced,false);assert.deepEqual(result.remaining,[]);assert.equal(kills,0);
+});
+
 test('failed process spawn is a failure, not an empty successful run',async()=>{
   const scope=new ProcessScope();
   await assert.rejects(scope.start('abs-e2e-command-does-not-exist-714',[]));

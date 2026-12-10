@@ -1,4 +1,11 @@
 import {abortError} from './util.mjs';
+import {resolve} from 'node:path';
+
+export function assertGameIdentity(status,managed,gameDir,owned) {
+  if(managed.closed||managed.identity==null||!owned.some(row=>row.pid===managed.pid&&row.born===managed.identity)
+    ||status?.pid!==managed.pid||typeof status.gameDir!=='string'||resolve(status.gameDir)!==resolve(gameDir))
+    throw new RpcError('RPC game identity mismatch; refusing to control unknown or exited game','identity');
+}
 
 export class RpcError extends Error {constructor(message,kind,remote){super(message);this.name='RpcError';this.kind=kind;this.remote=remote;}}
 export class RpcClient {

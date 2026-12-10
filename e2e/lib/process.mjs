@@ -119,6 +119,10 @@ export class ProcessScope {
     try {
       let remaining=await this.sample();
       while((this.roots.some(r=>!r.closed)||remaining.length)&&performance.now()<end){await delay(50);remaining=await this.sample();}
+      // An inventory query can outlive the deadline and return a process which
+      // exited while the query was running. Confirm it still exists before
+      // classifying cleanup as forced (the signal path revalidates again).
+      if(remaining.length&&performance.now()>=end)remaining=await this.sample();
       const forced=remaining.length>0;
       if(forced) {
         failures.push('normal shutdown timed out or left descendants');

@@ -1,7 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {RpcClient} from '../lib/rpc.mjs';
+import {RpcClient,assertGameIdentity} from '../lib/rpc.mjs';
 import {rpcServer} from './fixtures/rpc-server.mjs';
+
+test('RPC control rejects a different game directory, exited process and reused PID',()=>{
+  const managed={pid:123,identity:456,closed:false};const rows=[{pid:123,born:456}];
+  assert.doesNotThrow(()=>assertGameIdentity({pid:123,gameDir:'.'},managed,'.',rows));
+  for(const [status,root,owned] of [
+    [{pid:124,gameDir:'.'},managed,rows],
+    [{pid:123,gameDir:'other'},managed,rows],
+    [{pid:123},managed,rows],
+    [{pid:123,gameDir:'.'},{...managed,closed:true},rows],
+    [{pid:123,gameDir:'.'},managed,[{pid:123,born:789}]],
+    [{pid:123,gameDir:'.'},managed,[]],
+  ])assert.throws(()=>assertGameIdentity(status,root,'.',owned),{kind:'identity'});
+});
 
 async function withServer(t,handler,options={}) {
   const server=await rpcServer(handler);t.after(()=>server.close());

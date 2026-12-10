@@ -1,13 +1,13 @@
 import {mkdir,writeFile,readFile,readdir,open,unlink} from 'node:fs/promises';
 import {appendFileSync} from 'node:fs';
-import {resolve,join,dirname} from 'node:path';
+import {join,dirname} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import {createServer} from 'node:net';
 import {root,stateRoot,requireNode,writeJson,json,javaArg,javaEnvironment,until,delay} from './lib/util.mjs';
 import {ProcessScope} from './lib/process.mjs';
-import {RpcClient} from './lib/rpc.mjs';
+import {RpcClient,assertGameIdentity} from './lib/rpc.mjs';
 import {executeSession,installInterrupts,describeError} from './lib/lifecycle.mjs';
 import {prepareTool,prepareAbs,javaBin} from './prepare.mjs';
 import {minimalScenario} from './scenarios/minimal.mjs';
@@ -93,7 +93,7 @@ async function main() {
             const rpc=await RpcClient.connect(launch.port,{signal:signals.signal,timeoutMs:10000,onRecord:r=>record({side,...r})});
             const status=await rpc.call('status');
             if(!status.ready){rpc.close();return false;}
-            if(status.pid!==process.pid||resolve(status.gameDir)!==resolve(launch.cwd)){rpc.close();throw Error(`RPC identity mismatch for ${side}; refusing to control unknown game`);}
+            try{assertGameIdentity(status,process,launch.cwd,await scope.sample());}catch(error){rpc.close();throw error;}
             clients[side]=rpc;record({milestone:`${side}-ready`,elapsedMs:Date.now()-started,status});
             const flags=await exec(javaBin(globalThis.process.env.ABS_JAVA17_HOME??globalThis.process.env.JAVA_HOME,'jcmd'),[String(process.pid),'VM.flags'],{windowsHide:true,timeout:10000});
             await writeFile(join(session,`${side}-vm-flags.txt`),flags.stdout);
@@ -122,7 +122,7 @@ async function main() {
             try {
               // Cleanup may reconnect to an already-owned PID after a cancelled or
               // broken control socket. This never retries a failed gameplay action.
-              if(rpc.failure){failures.push(rpc.failure);temporary=await RpcClient.connect(prepared.launch[side].port,{connectMs:1500,timeoutMs:3000});const status=await temporary.call('status');if(status.pid!==managed[side].pid)throw Error('Cleanup RPC PID mismatch');rpc=temporary;}
+              if(rpc.failure){failures.push(rpc.failure);temporary=await RpcClient.connect(prepared.launch[side].port,{connectMs:1500,timeoutMs:3000});const status=await temporary.call('status');assertGameIdentity(status,managed[side],prepared.launch[side].cwd,await scope.sample());rpc=temporary;}
               await rpc.call(side==='server'?'stop':'quit',{}, {timeoutMs:5000});
             }catch(e){failures.push(e);}finally{temporary?.close();}
           }
