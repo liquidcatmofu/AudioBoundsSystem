@@ -28,3 +28,14 @@ test('parent interruption drains the owned IPC runner and releases its lock on b
   const result=JSON.parse(await readFile(join(dir,'result.json'),'utf8'));assert.equal(result.interrupted,true);assert.equal(result.ok,false);assert.equal(result.cleanup.forced,false);assert.deepEqual(result.cleanup.remaining,[]);
   await assert.rejects(stat(join(dir,'run.lock')),e=>e.code==='ENOENT');
 });
+
+test('late interruption at handler disposal overrides a previously successful exit',async()=>{
+  for(const [signal,code] of [['SIGINT',130],['SIGTERM',143]]) {
+    const scope=new ProcessScope();
+    try {
+      const child=await scope.start(process.execPath,[join(import.meta.dirname,'fixtures/late-interruption.mjs'),signal]);
+      await assert.rejects(scope.wait(child,{timeoutMs:10000}),/unsuccessfully/);assert.equal(child.code,code);
+      await assert.rejects(scope.finish({timeoutMs:100}),e=>e.details.remaining.length===0&&!e.details.forced);
+    }finally{await scope.finish({timeoutMs:0}).catch(()=>{});}
+  }
+});

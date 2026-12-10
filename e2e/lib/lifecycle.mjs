@@ -6,7 +6,7 @@ export function installInterrupts() {
   // Windows ChildProcess.kill('SIGINT') terminates the child without JS cleanup.
   const message=value=>{if(value?.type==='abs-e2e-interrupt'&&handlers.has(value.signal))handlers.get(value.signal)();};
   process.on('message',message);process.channel?.unref();
-  return {signal:controller.signal,get exitCode(){return exitCode;},dispose(){for(const [name,handler] of handlers)process.off(name,handler);process.off('message',message);}};
+  return {signal:controller.signal,get exitCode(){return exitCode;},dispose(){process.exitCode=exitCode||process.exitCode;for(const [name,handler] of handlers)process.off(name,handler);process.off('message',message);}};
 }
 export function describeError(error) {
   return {name:error.name,message:error.message,stack:error.stack,details:error.details,errors:error.errors?.map(describeError)};
