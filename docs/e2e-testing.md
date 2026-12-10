@@ -1,6 +1,6 @@
 # 実クライアントE2E — Clean / Persistenceランナー
 
-対象は専用サーバーと2人の非OPクライアントによる認可・所有権移転・再起動後の保持確認。Phase 2〜3は承認済み。Phase 4の公開Gradleタスク・CI、配布ABS JARのsmoke、音声検証、ディメンション移動バグの修正は含めない。導入前の結果は [Phase 0](e2e-phase0.md)、初期基盤は [Phase 1検証記録](e2e-phase1-verification.md)、現在の結果は [Phase 2〜3検証記録](e2e-phase2-3-verification.md) を参照。
+対象は専用サーバーと2人の非OPクライアントによる認可・所有権移転・再起動後の保持確認。Phase 4は承認済みで、統一入口・通常loaderでの配布JAR smoke・Linux・手動CIを含む。音声E2E、PCM測定、ディメンション移動バグの修正、製品機能追加は含めない。導入前の結果は [Phase 0](e2e-phase0.md)、初期基盤は [Phase 1検証記録](e2e-phase1-verification.md)、シナリオ結果は [Phase 2〜3検証記録](e2e-phase2-3-verification.md)、統合結果は [Phase 4検証記録](e2e-phase4-verification.md) を参照。
 
 ## 必要条件と新規チェックアウト
 
@@ -8,7 +8,7 @@
 - JDK 17: ABSのGradle 8.8、Minecraft、テスト用ランチャーの実行・コンパイルに使用。`java` / `javac` / `jar` / `jcmd` を含むJDKが必要。
 - JDK 21: MCTestをビルドするGradle 9.7.1だけに使用。ABSの実行用JDKを21へ変更しない。
 - Git、公開GitHub/Maven/Mojang/Gradle配布サイトへのHTTPSアクセス。初回はツール・Minecraft・アセット等の取得に時間とディスクを要する。
-- WindowsまたはLinux。Linuxの描画にはX11/OpenGL（Mesa等）とMinecraftのネイティブライブラリが必要。画面のない環境ではXvfbを別途用意する。音声エンジンは無効化しない。
+- WindowsまたはLinux。Linuxの描画にはX11/OpenGL（Mesa等）とMinecraftのネイティブライブラリが必要。画面のない環境ではXvfbを別途用意する。headless実行では `LIBGL_ALWAYS_SOFTWARE=true` と `ALSOFT_DRIVERS=null` を使用できる。OpenALの初期化は行うが、音声出力の検証にはならない。
 - 所有プロセスの一覧を取得できる権限。WindowsではCIMの `Win32_Process`、Linuxでは `/proc` を読む。制限環境で監視が拒否された場合は失敗し、残存確認を省略した成功へ変更しない。
 
 この変更を含むリビジョンをcheckoutし、リポジトリrootで以下を実行する。既存の `out/`、開発world、ユーザーのGradleキャッシュ、PoCのソース展開は不要。
@@ -19,8 +19,7 @@ Windows PowerShell:
 $env:ABS_JAVA17_HOME = 'C:\Java\jdk-17'
 $env:MCTEST_JAVA21_HOME = 'C:\Java\jdk-21'
 node --test e2e/tests/*.test.mjs
-node e2e/runner.mjs --loader forge
-node e2e/runner.mjs --loader fabric
+node e2e/verify.mjs verifyAll --loader all --suite all
 ```
 
 Linux:
@@ -29,17 +28,34 @@ Linux:
 export ABS_JAVA17_HOME=/opt/jdk-17
 export MCTEST_JAVA21_HOME=/opt/jdk-21
 node --test e2e/tests/*.test.mjs
-xvfb-run -a -s '-screen 0 960x540x24' node e2e/runner.mjs --loader forge
-xvfb-run -a -s '-screen 0 960x540x24' node e2e/runner.mjs --loader fabric
+export LIBGL_ALWAYS_SOFTWARE=true
+export ALSOFT_DRIVERS=null
+xvfb-run -a -s '-screen 0 1280x720x24' node e2e/verify.mjs verifyAll --loader all --suite all
 ```
 
 JDKのパスは実環境のものを指定する。LinuxとWindowsで同じcheckoutを共有する場合は、Linux側で `export ABS_E2E_STATE_DIR=.e2e/linux` としてキャッシュ・実行記録を分離し、重量級の実行を直列化する。既存WSLの設定やシステムパッケージをランナーが書き換えることはない。Linux内部テストとLinux Minecraftの実機検証は、検証記録上も区別する。
 
 WSLではLinux側のファイルシステムにcheckoutを置くことを推奨する。Windows共有ドライブ上のGradle classpath snapshotは多数の小さなJAR読み取りで遅くなる。既存環境の設定変更で回避せず、専用checkoutと専用キャッシュをLinux側へ分離する。
 
+## 統一入口
+
+|検証|コマンド|要件|
+|---|---|---|
+|単体|`node e2e/verify.mjs test`|Node 24、Java 17。Gradleのみなら `./gradlew test`|
+|GameTest|`node e2e/verify.mjs gameTest --loader forge`|既存のForge 6件。Gradleのみなら `./gradlew gameTest`|
+|配布起動|`node e2e/verify.mjs smokeTest --loader all`|Java 17/21、固定MCTest、描画環境。本体のみ/TTS併用を各loaderで実行|
+|実クライアント|`node e2e/verify.mjs e2eTest --loader all --suite all`|Clean/Persistence、専用serverと非OP 2 client|
+|全体|`node e2e/verify.mjs verifyAll --loader all --suite all`|通常test/build/GameTest、内部テスト、配布smoke、実E2Eを直列実行|
+
+`--loader` は `all|forge|fabric`、`--suite` は開発E2Eの `all|clean|persistence|minimal`、`--order` は `ab|ba`。GameTestはForgeだけに存在し、Fabricだけの空の成功は返さない。source directoryの大文字小文字を明示し、GradleとNode双方で実際の完了/成功が6件未満なら失敗する。verifyAllではloader選択にかかわらず既存Forge GameTestも維持する。
+
+全体のロックは `.e2e/verification.lock`、各実機runは `.e2e/run.lock`。中断は所有Node子へIPCで伝え、後片付けのため最大60秒待つ。これは接続リトライや接続期限延長ではない。停止失敗・強制終了は失敗のまま。
+
+配布smokeは公式installerのclient/serverとremap済みABS JARを使用する。各組合せで非OP接続、block登録、Addon有無、既存TOMLの読み書き、画面、正常停止を検証する。開発classpathによる36 groupのE2Eとは別の結果として `.e2e/smoke/` に保存する。
+
 ## 実行と判定
 
-`runner.mjs` は依存準備、ABSのビルド・起動情報出力、Gradle終了確認、Java 17の直接起動、RPCシナリオ、終了、残存確認の順に進む。MinecraftをGradleの子タスクとして保持しない。Node入口と内部のGradle準備タスクを使い、公開Gradle集約タスクの追加はPhase 4へ残す。通常の `build` / `test` はNodeやMCTestを要求しない。
+`runner.mjs` は依存準備、ABSのビルド・起動情報出力、Gradle終了確認、Java 17の直接起動、RPCシナリオ、終了、残存確認の順に進む。smoke/E2EのゲームはGradleの子タスクとして保持しない。既存GameTestは従来のGradle実行を使う。Gradle Execでは外側JVMが残るため、実測提示後のユーザー選択によりNodeを正規入口にする。通常の `build` / `test` はNodeやMCTestを要求しない。
 
 ```bash
 # 準備だけ。Minecraftは起動しない。
@@ -119,10 +135,18 @@ connectが10秒以上pendingなら所有JVMのthread dumpを採取する。接�
 
 RSSはプロセスごとの実測値と、同時点の管理対象+Nodeの合計を記録する。観測できるCIM・jcmd等のcontroller helperも集計するが、これらは終了操作対象には加えない。個別OS peakの和を同時peakとして扱わない。RSSには共有ページの重複があり、OS全体・GPU VRAMの使用量ではない。監視はサンプリングなので短命なhelperや短時間のピークを見逃し得る。Java Xmxは別途VM.flagsでも観測する。外側から起動したXvfb等の量はこの集計とは分けて考える。
 
-完了して全プロセスが消えたrunのみ、成功・失敗それぞれ直近5件を保持する。未完了・inventory不明・管理印のないディレクトリは自動削除しない。必要な証跡は次の実行前に別途保管する。
+開発E2Eの `.e2e/runs/` は、完了して全プロセスが消えたrunのみ、成功・失敗それぞれ直近5件を保持する。未完了・inventory不明・管理印のないディレクトリは自動削除しない。必要な証跡は次の実行前に別途保管する。
 
 エージェントの探索も同じ `RpcClient` と生RPCを使用できる。接続先は管理対象のport、PID、生成時刻、gameDirを照合すること。MCPやAIは自動実行には不要。シナリオは `scenarios/` の通常操作・観測の区別に従い、内部処理の異常系は `tests/` へ追加する。共通化はGUI、観測、assertion groupの通常の関数に留める。
 
 ## 制約
 
 RPCは127.0.0.1限定だが上流には認証・Origin検証がない。信頼できる隔離した開発/CI環境に限定し、実アカウント、実world、通常サーバーへ持ち込まない。サーバーもloopback/offline固定。テスト用Mod、権限バイパス、ランチャーを製品へ組み込まない。`.e2e/` は全て生成物でありGit管理しない。削除する場合はrun lockと所有プロセスの終了を確認し、このディレクトリ以外のユーザーデータに対象を広げない。
+
+## 手動GitHub Actions
+
+[Real-client E2E](../.github/workflows/e2e.yml) をActions画面のRun workflowから起動し、実装のあるrefとloader/suite/orderを選ぶ。CLIは `gh workflow run e2e.yml --ref codex/e2e-phase4 -f loader=all -f suite=all -f order=ab`。mainにworkflowだけがある場合は、E2Eスクリプトの存在確認で依存取得前に明示的に失敗する。
+
+workflow_dispatch以外のトリガー、定期実行、必須status checkは設定しない。Ubuntu runnerのメモリ/ディスクを事前確認し、Xvfb/Mesaを準備する。冷たい依存準備とcache hitを区別し、失敗時にも診断artifactを保存する。cache hitでhash/出自検証を省略しない。GitHubの制限やキャンセルでartifact収集自体が中断した場合も、未実行の検証を成功扱いしない。
+
+配布smokeと統一入口の記録は `.e2e/smoke/` / `.e2e/verification/` に保持し、自動削除しない。長期のローカル利用では、必要な証跡を保存後、両lockがなく、対象resultの全rootがclosed・remaining空であることを確認して、対象IDの生成ディレクトリだけを整理する。完了不明の記録やユーザーの通常worldを削除対象にしない。runtime cacheの旧recipeも自動修復・自動削除せず、manifestの出自と非使用を確認して整理する。CIでは生成物をjobとともに破棄し、cacheは条件ごとのkeyとGitHubの容量制限内で管理する。

@@ -1,8 +1,12 @@
 # Testing Record and Strategy
 
+## Real-client E2E Phase 4 — 2026-12-10
+
+The approved primary entry is `node e2e/verify.mjs` with `test`, `gameTest`, `smokeTest`, `e2eTest` and `verifyAll`; Gradle retains lightweight `test` / `gameTest` aliases. The final Linux manual CI at `7b3e286` passes 276 unit tests, six actual Forge GameTests, 47 runner tests, four distribution-JAR combinations and 36 real-client assertion groups per loader. Earlier Linux runs accidentally discovered zero GameTests because of a source-directory case mismatch; they are excluded from overall acceptance and both entry points now reject zero tests. Windows has a prior complete successful run, but its latest full verification fails on Fabric distribution-client connection timeout, leaving later E2E stages explicitly unrun. This failure and the earlier unresolved Forge timeout remain visible. See [Phase 4 results, resources and limits](e2e-phase4-verification.md), [execution instructions](e2e-testing.md) and [the independently approved NightConfig packaging fix](nightconfig-packaging-verification.md).
+
 ## Real-client E2E Phase 2–3 — 2026-12-10
 
-Both Windows loaders pass 36 named assertion groups covering isolated Clean/Persistence worlds, effective settings, ordinary Speaker/Controller operations, ownership transfer/cancellation, non-OP separation, server restart and client reconnection. Forge B→A completes in 261.0 seconds (5973.0 MiB sampled runtime RSS peak); Fabric A→B in 221.9 seconds (5233.5 MiB). Both verify three normal server exits without forced cleanup. A preceding Forge A→B run still timed out during connection; its cause remains unresolved and no automatic retry was added. Linux Minecraft and forged custom C2S payload rejection remain unverified. See [Phase 2–3 results and limits](e2e-phase2-3-verification.md). Phase 4 awaits approval.
+Both Windows loaders pass 36 named assertion groups covering isolated Clean/Persistence worlds, effective settings, ordinary Speaker/Controller operations, ownership transfer/cancellation, non-OP separation, server restart and client reconnection. Forge B→A completes in 261.0 seconds (5973.0 MiB sampled runtime RSS peak); Fabric A→B in 221.9 seconds (5233.5 MiB). Both verify three normal server exits without forced cleanup. A preceding Forge A→B run still timed out during connection; its cause remains unresolved and no automatic retry was added. At this historical checkpoint, Linux Minecraft and forged custom C2S payload rejection remained unverified. See [Phase 2–3 results and limits](e2e-phase2-3-verification.md). Subsequent Phase 4 approval and results are recorded above.
 
 ## Real-client E2E Phase 1 — 2026-12-10
 
