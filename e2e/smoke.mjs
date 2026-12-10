@@ -68,8 +68,11 @@ try {await withRunLock(join(stateRoot,'run.lock'),async()=>{
           jvm.push('-cp',launcher);delegate=lines[index];args=lines.slice(index+1).flatMap(x=>x.split(/\s+/));
         } else {jvm.push('-cp',[launcher,launch.server.jar].join(delimiter));delegate='net.fabricmc.loader.impl.launch.server.FabricServerLauncher';}
         await start('server',jvm,'abs.e2e.ServerLauncher',[delegate,...args,'nogui'],serverDir,25698);
-        const client=launch.client,replace=value=>String(value).replace(/\$\{([^}]+)\}/g,(_,key)=>{
-          const values={natives_directory:client.natives,launcher_name:'ABS-distribution-smoke',launcher_version:'1',classpath:[launcher,...client.classpath].join(delimiter),library_directory:join(distribution.dir,'client/libraries'),classpath_separator:delimiter,version_name:client.version,game_directory:clientDir,assets_root:client.assets,assets_index_name:client.assetIndex,auth_player_name:'PlayerOne',auth_uuid:'9fcfeca6a91530cab4d590473e8e3017',auth_access_token:'0',clientid:'',auth_xuid:'',user_type:'legacy',version_type:'release',user_properties:'{}'};
+        // LWJGL/JNA can extract additional flat DLL/SO files at runtime. These
+        // writes belong to the instance, never the verified immutable cache.
+        const client=launch.client,instanceNatives=join(clientDir,'natives');await cp(client.natives,instanceNatives,{recursive:true});
+        const replace=value=>String(value).replace(/\$\{([^}]+)\}/g,(_,key)=>{
+          const values={natives_directory:instanceNatives,launcher_name:'ABS-distribution-smoke',launcher_version:'1',classpath:[launcher,...client.classpath].join(delimiter),library_directory:join(distribution.dir,'client/libraries'),classpath_separator:delimiter,version_name:client.version,game_directory:clientDir,assets_root:client.assets,assets_index_name:client.assetIndex,auth_player_name:'PlayerOne',auth_uuid:'9fcfeca6a91530cab4d590473e8e3017',auth_access_token:'0',clientid:'',auth_xuid:'',user_type:'legacy',version_type:'release',user_properties:'{}'};
           if(!Object.hasOwn(values,key))throw Error(`Unknown official launcher variable ${key}`);return values[key];
         });
         const vanilla=await json(join(distribution.dir,'client/versions/1.20.1/1.20.1.json'));

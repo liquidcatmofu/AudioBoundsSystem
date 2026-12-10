@@ -66,7 +66,7 @@ export async function buildArtifacts({signal,onSample,log=join(stateRoot,'distri
 /** Official installers in a disposable directory; never a Loom launch classpath. */
 export async function prepareDistribution(loader,{signal,onSample}={}) {
   const lock=await json(join(root,'e2e/distribution.lock.json')),java=process.env.ABS_JAVA17_HOME??process.env.JAVA_HOME;
-  const runtimeJdk=await jdk(java,17),conditions={lock,loader,platform:process.platform,arch:process.arch,runtimeJdk,cacheRoot:join(stateRoot,'cache/distribution'),recipe:await fileHash(new URL(import.meta.url))};
+  const runtimeJdk=await jdk(java,17),conditions={lock,loader,platform:process.platform,arch:process.arch,runtimeJdk,nativeDirectoryPolicy:'immutable-seed-v1',cacheRoot:join(stateRoot,'cache/distribution'),recipe:await fileHash(new URL(import.meta.url))};
   const key=hash(JSON.stringify(conditions)),cache=join(stateRoot,'cache/distribution'),dir=join(cache,key);
   try {
     const manifest=await json(join(dir,'manifest.json'));
