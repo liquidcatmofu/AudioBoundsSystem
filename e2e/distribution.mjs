@@ -48,11 +48,11 @@ export async function download(path,{url,sha256,sha1},signal,blobRoot=join(state
 async function files(dir) {
   return (await Promise.all((await readdir(dir,{withFileTypes:true})).map(e=>{if(e.isSymbolicLink())throw Error(`Runtime cache symlink: ${dir}/${e.name}`);return e.isDirectory()?files(join(dir,e.name)):[join(dir,e.name)];}))).flat();
 }
-export async function buildArtifacts({signal,log=join(stateRoot,'distribution-build.log')}={}) {
+export async function buildArtifacts({signal,onSample,log=join(stateRoot,'distribution-build.log')}={}) {
   const java=process.env.ABS_JAVA17_HOME??process.env.JAVA_HOME;await jdk(java,17);
   const cache=join(stateRoot,'cache');const receipt=join(stateRoot,'distribution-artifacts.json');
   const [exe,args]=await wrapper(java,join(root,'gradle/wrapper/gradle-wrapper.jar'),await readFile(join(root,'gradle/wrapper/gradle-wrapper.properties'),'utf8')+'\ndistributionSha256Sum=a4b4158601f8636cdeeab09bd76afb640030bb5b144aafe261a5e8af027dc612\n',join(cache,'abs-wrapper'));
-  await command(exe,[...args,'-p',root,'exportDistributionArtifacts','--no-daemon','--console=plain','--max-workers=2','-Dorg.gradle.parallel=false','-Dorg.gradle.jvmargs=-Xms128M -Xmx1024M','-I',join(root,'e2e/gradle/artifacts.init.gradle'),`-PdistributionReceipt=${receipt}`,'--gradle-user-home',join(cache,'gradle-abs')],{cwd:root,env:javaEnvironment(java),signal,timeoutMs:1200000,log,label:'distribution-build'});
+  await command(exe,[...args,'-p',root,'exportDistributionArtifacts','--no-daemon','--console=plain','--max-workers=2','-Dorg.gradle.parallel=false','-Dorg.gradle.jvmargs=-Xms128M -Xmx1024M','-I',join(root,'e2e/gradle/artifacts.init.gradle'),`-PdistributionReceipt=${receipt}`,'--gradle-user-home',join(cache,'gradle-abs')],{cwd:root,env:javaEnvironment(java),signal,onSample,timeoutMs:1200000,log,label:'distribution-build'});
   const paths=await json(receipt),artifacts={};
   for(const [name,path] of Object.entries(paths)) {
     if(!path.endsWith('.jar')||/-(?:dev|sources|shadow)\.jar$/.test(path))throw Error(`Not a distribution artifact: ${path}`);
