@@ -1,6 +1,6 @@
-# 実クライアントE2E — Phase 1ランナー
+# 実クライアントE2E — Clean / Persistenceランナー
 
-対象は専用サーバーと2クライアントによる最小シナリオ。Phase 2以降の汎用fixture、移転・永続化スイート、配布ABS JARのsmoke test、CI統合は含めない。実測結果と残課題は [Phase 1検証記録](e2e-phase1-verification.md)、導入前の結果は [Phase 0](e2e-phase0.md) を参照。
+対象は専用サーバーと2人の非OPクライアントによる認可・所有権移転・再起動後の保持確認。Phase 2〜3は承認済み。Phase 4の公開Gradleタスク・CI、配布ABS JARのsmoke、音声検証、ディメンション移動バグの修正は含めない。導入前の結果は [Phase 0](e2e-phase0.md)、初期基盤は [Phase 1検証記録](e2e-phase1-verification.md)、現在の結果は [Phase 2〜3検証記録](e2e-phase2-3-verification.md) を参照。
 
 ## 必要条件と新規チェックアウト
 
@@ -39,7 +39,7 @@ WSLではLinux側のファイルシステムにcheckoutを置くことを推奨�
 
 ## 実行と判定
 
-`runner.mjs` は依存準備、ABSのビルド・起動情報出力、Gradle終了確認、Java 17の直接起動、RPCシナリオ、終了、残存確認の順に進む。MinecraftをGradleの子タスクとして保持しない。Phase 1ではこのNode入口と内部のGradle準備タスクを使い、公開Gradle集約タスクの追加はPhase 4へ残す。通常の `build` / `test` はNodeやMCTestを要求しない。
+`runner.mjs` は依存準備、ABSのビルド・起動情報出力、Gradle終了確認、Java 17の直接起動、RPCシナリオ、終了、残存確認の順に進む。MinecraftをGradleの子タスクとして保持しない。Node入口と内部のGradle準備タスクを使い、公開Gradle集約タスクの追加はPhase 4へ残す。通常の `build` / `test` はNodeやMCTestを要求しない。
 
 ```bash
 # 準備だけ。Minecraftは起動しない。
@@ -48,8 +48,12 @@ node e2e/runner.mjs --loader forge --prepare-only
 # 接続順を変える。失敗時の無条件リトライではなく、別の明示的な実行。
 node e2e/runner.mjs --loader forge --order ba
 
-# ヒープ削減の試行例。上限を大幅に増やすオプションは用意しない。
-node e2e/runner.mjs --loader fabric --server-heap 768 --client-heap 1280
+# 個別スイート。省略時の --suite all は両方を順番に実行する。
+node e2e/runner.mjs --loader fabric --suite clean
+node e2e/runner.mjs --loader fabric --suite persistence
+
+# 従来の最小シナリオだけを実行する。
+node e2e/runner.mjs --loader forge --suite minimal
 
 # サーバー終了問題の診断。rawはテスト専用終了ランチャーを使わない。
 node e2e/runner.mjs --loader fabric --server-only --raw-server
@@ -57,7 +61,21 @@ node e2e/runner.mjs --loader fabric --server-only --raw-server
 
 正常終了コード0は、操作のアサーションと全管理プロセスの正常終了に成功した場合だけ。アサーション、RPCの切断/不正応答/timeout、起動失敗、非ゼロ終了、終了timeout、強制終了、残存、監視失敗は非ゼロ。SIGINT/SIGTERMはcleanup後に130/143を返す。強制cleanupで残存0になっても成功へ変更しない。`--prepare-only` は準備だけの成功として記録し、操作テスト成功と混同しない。
 
-操作はA/B各1回の接続で実行する。RPCがまだlistenしていない起動待ちは期限付きで接続確認するが、ゲームへの参加失敗や認可操作を自動でやり直さない。GUI保存は、サーバー値、SAVE結果による画面終了、client NBT同期、再表示を別々に待つ。スクロールも可視widgetを確認するまで行い、画面外ボタンの直接呼び出しでは代替しない。
+各接続段階でA/Bはそれぞれ1回だけconnectする。Persistenceの再接続は、計画したサーバー停止・再起動後の別段階。RPC起動待ちは期限付きで接続確認するが、ゲームへの参加失敗や認可操作を自動でやり直さない。Forgeの過去の初回timeout原因は未確定のままとする。GUI保存は、サーバー値、SAVE結果による画面終了、client NBT同期、再表示を別々に待つ。親画面を持つ移転GUIは、ワールドへ戻るまで通常のclose操作で閉じてから次を開く。画面外ボタンの直接呼び出しは行わない。
+
+既定ヒープはserver 1024 MiB、client各1536 MiBを維持する。初回MCTestソースビルドと通常E2Eは別の資源測定として扱う。
+
+## 小さな隔離環境とシナリオ
+
+CleanとPersistenceは `fixtures/<suite>/instances/{server,client-a,client-b}` の別world・設定を使う。Persistenceは同じworldでサーバーだけを正常終了・再起動し、起動済みクライアントを再接続する。旧サーバーの終了コード、lifecycle記録、子孫消滅を確認してから再起動する。状態を他suiteへコピーしない。
+
+スーパーフラットのbiome・地層・構造物設定をJSONで明示する。server view-distanceは3、simulation-distanceは5、client renderDistanceは3、simulationDistanceは5。平和難易度・creativeでも両プレイヤーのOPはfalse。モブ、天候・時刻変化、火災、巡回、行商人、ファントム、random tickを抑える。地層・biome・mob不在はゲーム側から、gameruleは読み戻しで確認する。天候、時刻、生成器、構造物、距離設定は実行中サーバーを読み取り確認する。
+
+天候観測用の小さなpredicate datapackだけを配置する。巨大fixtureや汎用world構築DSLはない。Nether/Endを無効化せず、3ディメンションが存在することを観測するが、移動操作は今回の対象外。
+
+SpeakerとAudio Controllerを通常設置し、GUIから設定する。非OP間の拒否と権限付与、移転申請・取消、申請者自身の不正承認拒否、移転先のGUI承認、旧所有者と新所有者の設定権限を確認する。PersistenceではNBT・ID・ownership revision・組織/メンバー/移転状態を比較し、再接続したクライアントから再度GUI操作する。
+
+GUIのSave無効化はサーバー側の不正payload拒否の証明ではない。移転の不正承認は非OPクライアントの通常コマンドを実際にサーバーへ送り、拒否応答と状態不変を確認する。無効化されたボタンを強制実行したり、独自の不正C2S payload送信機能を追加したりはしない。
 
 固定port 25665/25698/25699/25700を使い、使用中なら起動前に失敗する。RPCのPID/gameDirが管理対象と一致しなければ操作しない。一度に1runとし、`.e2e/run.lock` が残った場合は記載された所有者の終了を確認してから扱う。ロックを理由に他のMinecraft/Javaを終了しない。
 
@@ -77,7 +95,13 @@ Fabricでは、上流ビルドが生成する**named開発用JAR**を既存Loom�
 
 Nodeが直接起動したroot PIDと生成時刻を保持し、WindowsはCIMの親子関係・生成時刻、Linuxは `/proc` と独立process groupで追跡する。終了時にinventoryを再確認し、PID再利用の異なるプロセスを対象にしない。Javaという名前やリポジトリ全体を条件に一括終了しない。監視情報を取得できない場合は、管理する直接childを終了しても「子孫が全て消えた」と断定せず失敗する。
 
-サーバー用の小さなJavaランチャーは `e2e/launcher/` にあり、Modのsource set/JARには入れない。MinecraftのServer threadが終了し、delegate mainが戻ったことを確認して、残る非daemonスレッドを記録したうえでJVMを終了する。Server thread未起動・例外・寿命超過は非ゼロ。OSからの強制終了を0へ読み替える仕組みではない。実際の原因と適用結果は検証記録に示す。
+小さなJavaランチャーは `e2e/launcher/` にあり、Modのsource set/JARには入れない。Forgeの既存開発mainによる `System.exit` はE2E起動設定内だけで迂回し、製品コードは変更しない。Server thread終了とdelegate main復帰、PID付きの停止要求、RPCの停止応答、OSの終了コード、クラッシュ情報を別々に記録・検証する。終了0だけでは合格しない。
+
+残存非daemonは、JFRのThreadStart生成元がTransformerのclasspath reader、またはそのshadowed TinyRemapper経路に一致し、停止時にThreadPoolExecutorの仕事待ちである場合だけ既知とする。名前だけの許可はしない。未知の非daemon、および直接の生成元・現在のスタック・名前からABS由来と識別したdaemonは失敗する。単にABSのクラスロード呼出元を含むForgeのdaemonをABS専用と誤認しない。その他のruntime daemonも分類をログへ残す。強制終了を0へ読み替えない。
+
+読み取り専用 `RuntimeProbe` はMCTestのserver/render threadへ観測処理だけをdispatchする。実行中の設定と、GUIがアクセス応答を受け取ったことを取得し、アクセス情報未着の一時的なSave無効化を拒否成功と扱わない。設置・保存・移転をこのヘルパーで代行しない。
+
+入力digestはE2Eだけでなく各モジュールの `src`（resources/testを含む）、Gradle設定・wrapperも含む。ファイル監視は内容hashで変更を確認し、観測できた編集は元へ戻しても記録する。atime等のメタデータ変化だけでは失敗させない。起動境界・終了時のdigest比較と合わせて実行を失敗させる。生成物 `build` / `.gradle` / `out` / `.e2e` は入力にしない。run lockは初期化を含む最外側finallyで所有ファイルだけを解放する。
 
 長い起動引数はJava argfileへ出力する。Loomの入れ子argfileは展開し、Java 17がWindowsで使うネイティブ文字コードへ小さなJDK helperで変換する。表現不能な文字は起動前に失敗させる。スペース・日本語を含む引数の実Javaテストも内部テストに含む。
 
@@ -85,17 +109,19 @@ Nodeが直接起動したroot PIDと生成時刻を保持し、WindowsはCIMの�
 
 runごとに `.e2e/runs/<id>/` を作る。server/client-a/client-bのworld・設定・ログ・クラッシュレポートは当該runだけに置く。最低限次を確認する。
 
-- `result.json`: 総合判定、エラー、cleanup判定、commit、Node/JDK、ツール出自、所要時間、メモリ集計。
+- `result.json`: 総合判定、エラー、cleanup判定、serverRunsの要求/応答/lifecycle、名前付きassertion groupの件数、commit、Node/JDK、ツール出自、所要時間、メモリ集計。
 - `events.jsonl`: port別のRPC要求/応答、ready、アサーション到達点。正常な`result`の有無だけで成功判定しない。
 - `preparation.log` / `preparation-resources.jsonl`: Gradleとその子プロセスを含む準備段階。
-- `server.log` / `client-a.log` / `client-b.log` / `runtime-resources.jsonl`: ゲームとNodeを含む実行段階。
-- `*-threads.txt`、`*-vm-flags.txt`、各instanceの `mctest/screenshots/`、`post-server-threads.txt`、`crash-reports/`。
+- `<suite>-<side>-<generation>.log` / `runtime-resources.jsonl`: ゲームとNodeを含む実行段階。
+- `*-lifecycle.json`、`*-thread-origins.jfr`、`*-post-server-threads.txt`、`*-threads.txt`、`*-vm-flags.txt`、各instanceの `mctest/screenshots/`、`crash-reports/`。
+
+connectが10秒以上pendingなら所有JVMのthread dumpを採取する。接続期限は変えず、自動再試行しない。シナリオ失敗時もスクリーンショットとthread dumpを可能な範囲で残し、診断の失敗で元のエラーを隠さない。
 
 RSSはプロセスごとの実測値と、同時点の管理対象+Nodeの合計を記録する。観測できるCIM・jcmd等のcontroller helperも集計するが、これらは終了操作対象には加えない。個別OS peakの和を同時peakとして扱わない。RSSには共有ページの重複があり、OS全体・GPU VRAMの使用量ではない。監視はサンプリングなので短命なhelperや短時間のピークを見逃し得る。Java Xmxは別途VM.flagsでも観測する。外側から起動したXvfb等の量はこの集計とは分けて考える。
 
 完了して全プロセスが消えたrunのみ、成功・失敗それぞれ直近5件を保持する。未完了・inventory不明・管理印のないディレクトリは自動削除しない。必要な証跡は次の実行前に別途保管する。
 
-エージェントの探索も同じ `RpcClient` と生RPCを使用できる。接続先は管理対象のportとPIDを照合すること。MCPやAIは自動実行には不要で、MCPのインストールもこの手順では行わない。新しいシナリオは `scenarios/minimal.mjs` の通常操作・観測の区別に従い、内部処理の異常系は `tests/` へ追加する。追加スイートや汎用world生成の設計は後続Phaseで判断する。
+エージェントの探索も同じ `RpcClient` と生RPCを使用できる。接続先は管理対象のport、PID、生成時刻、gameDirを照合すること。MCPやAIは自動実行には不要。シナリオは `scenarios/` の通常操作・観測の区別に従い、内部処理の異常系は `tests/` へ追加する。共通化はGUI、観測、assertion groupの通常の関数に留める。
 
 ## 制約
 
