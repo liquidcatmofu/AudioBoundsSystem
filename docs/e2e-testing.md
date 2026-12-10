@@ -47,6 +47,8 @@ WSLではLinux側のファイルシステムにcheckoutを置くことを推奨�
 |実クライアント|`node e2e/verify.mjs e2eTest --loader all --suite all`|Clean/Persistence、専用serverと非OP 2 client|
 |全体|`node e2e/verify.mjs verifyAll --loader all --suite all`|通常test/build/GameTest、内部テスト、配布smoke、実E2Eを直列実行|
 
+Phase 5A の音声観測 PoC は `node e2e/verify.mjs e2eTest --loader forge --suite audio-probe` で実行する。専用サーバーと 1 クライアントで、配信データのハッシュ、ABS の状態、Minecraft のチャンネル、OpenAL ソースの進行と停止を観測する。Linux の Null バックエンドを使う場合は上記の `ALSOFT_DRIVERS=null` を設定する。既定の `--suite all` は認可 E2E を実行する。[Phase 5A の判定条件と音源](e2e-phase5-verification.md)
+
 `--loader` は `all|forge|fabric`、`--suite` は開発E2Eの `all|clean|persistence|minimal`、`--order` は `ab|ba`。GameTestはForgeだけに存在し、Fabricだけの空の成功は返さない。source directoryの大文字小文字を明示し、GradleとNode双方で実際の完了/成功が6件未満なら失敗する。verifyAllではloader選択にかかわらず既存Forge GameTestも維持する。
 
 全体のロックは `.e2e/verification.lock`、各実機runは `.e2e/run.lock`。中断は所有Node子へIPCで伝え、後片付けのため最大60秒待つ。これは接続リトライや接続期限延長ではない。停止失敗・強制終了は失敗のまま。

@@ -13,6 +13,7 @@ import {executeSession,installInterrupts,describeError} from './lib/lifecycle.mj
 import {withRunLock} from './lib/lock.mjs';
 import {prepareTool,prepareAbs,javaBin} from './prepare.mjs';
 import {minimalScenario} from './scenarios/minimal.mjs';
+import {audioProbeScenario} from './scenarios/audio-probe.mjs';
 import {authorizationScenario,persistenceScenario} from './scenarios/authorization.mjs';
 import {harness,installWorldFiles,setEnvironment,verifyEnvironment} from './scenarios/support.mjs';
 import {inputDigest,monitorInputs,pruneRuns} from './lib/records.mjs';
@@ -27,7 +28,7 @@ function options(argv) {
     else if(['--prepare-only','--server-only','--raw-server'].includes(argv[i]))result[argv[i].slice(2)]=true;
     else throw Error(`Unknown argument: ${argv[i]}`);
   }
-  if(!['forge','fabric'].includes(result.loader)||!['ab','ba'].includes(result.order)||!['all','clean','persistence','minimal'].includes(result.suite))throw Error('Expected loader forge|fabric, order ab|ba, suite all|clean|persistence|minimal');
+  if(!['forge','fabric'].includes(result.loader)||!['ab','ba'].includes(result.order)||!['all','clean','persistence','minimal','audio-probe'].includes(result.suite))throw Error('Expected loader forge|fabric, order ab|ba, suite all|clean|persistence|minimal|audio-probe');
   result.serverHeap=Number(result.serverHeap);result.clientHeap=Number(result.clientHeap);
   if(result.serverHeap>1024||result.clientHeap>1536)throw Error('Heap budgets exceed approved limits');
   if(result['raw-server']&&!result['server-only'])throw Error('--raw-server requires --server-only');
@@ -127,7 +128,9 @@ async function run(args,signals) {
   }
   const context=()=>({server:clients.server,a:clients['client-a'],b:clients['client-b'],signal:signals.signal,record,assertRunning:()=>scope.assertRunning(),order:args.order,serverDir:managed.server.launch.cwd,clientDirs:{a:managed['client-a']?.launch.cwd,b:managed['client-b']?.launch.cwd}});
   try {
-    await validateInputs();for(const port of [25665,25698,25699,25700])await freePort(port);
+    await validateInputs();
+    const ports=args.suite==='audio-probe'?[25665,25698,25699]:[25665,25698,25699,25700];
+    for(const port of ports)await freePort(port);
     tool=await prepareTool(args.loader,{signal:signals.signal});record({toolCacheHit:tool.cacheHit,key:tool.key});
     console.log(`MCTest ${args.loader}: ${tool.cacheHit?'verified cache hit':'built and verified'} ${tool.key}`);
     prepared=await prepareAbs(args.loader,tool,session,{signal:signals.signal,rawServer:args['raw-server'],serverHeap:args.serverHeap,clientHeap:args.clientHeap});
@@ -139,8 +142,11 @@ async function run(args,signals) {
           fixture=names[index];stage='seed';fixtureDir=join(session,'fixtures',fixture);serverGeneration=0;await mkdir(fixtureDir,{recursive:true});
           await start('server');await setEnvironment(harness(context()));
           if(args['server-only']){await verifyEnvironment(harness(context()),false);return {serverOnly:true};}
-          await start('client-a');await start('client-b');const begin=Date.now();
-          const value=fixture==='minimal'?await minimalScenario(context()):await authorizationScenario(context());
+          await start('client-a');
+          if(fixture!=='audio-probe')await start('client-b');
+          const begin=Date.now();
+          const scenarios={minimal:minimalScenario,'audio-probe':audioProbeScenario};
+          const value=await (scenarios[fixture]??authorizationScenario)(context());
           const entry={name:fixture,value};fixtures.push(entry);
           if(fixture==='persistence') {
             await stopOne('server');const child=managed.server;await scope.wait(child,{timeoutMs:30000,signal:signals.signal});
