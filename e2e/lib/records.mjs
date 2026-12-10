@@ -1,4 +1,4 @@
-import {readFile,readdir,realpath,rm} from 'node:fs/promises';
+import {readFile,readdir,realpath,rm,stat} from 'node:fs/promises';
 import {join,relative,basename} from 'node:path';
 import {root,hash,fileHash,inside} from './util.mjs';
 import {watch} from 'node:fs';
@@ -21,18 +21,32 @@ export async function inputDigest(base=root) {
 }
 
 export function monitorInputs(inputs,base=root) {
-  const changed=new Set(),errors=[],watchers=[];
-  const files=new Set(inputs.files.map(f=>resolve(base,f.path)));
-  const directories=new Set([...files].map(dirname));
+  const changed=new Set(),errors=[],watchers=[],pending=new Map();let closed=false,fullCheck;
+  const files=new Map(inputs.files.map(f=>[resolve(base,f.path),f.sha256]));
+  const directories=new Set();
+  for(const file of files.keys())for(let dir=dirname(file);;dir=dirname(dir)){directories.add(dir);if(dir===resolve(base))break;}
+  function verify(path) {
+    if(closed||pending.has(path))return;
+    const check=(async()=>{
+      try {
+        const info=await stat(path);
+        // Windows/DrvFS can notify on directory atime or attributes while Gradle
+        // only reads inputs. Such an event is not a content mutation.
+        if(info.isDirectory()&&directories.has(path))return;
+        const different=files.has(path)?(await fileHash(path))!==files.get(path):await(fullCheck??=(inputDigest(base).then(next=>next.sha256!==inputs.sha256).finally(()=>{fullCheck=null;})));
+        if(different&&!closed)changed.add(relative(base,path).replaceAll('\\','/'));
+      }catch(error){if(!closed){if(error.code==='ENOENT')changed.add(relative(base,path));else errors.push(error.message);}}
+    })().finally(()=>pending.delete(path));pending.set(path,check);
+  }
   try {for(const dir of directories) {
     const watcher=watch(dir,(event,name)=>{
-      if(!name){changed.add(relative(base,dir));return;}
+      if(!name){verify(dir);return;}
       const path=resolve(dir,String(name)),rel=relative(base,path).replaceAll('\\','/');
-      if(files.has(path)||rel.startsWith('e2e/')||rel.startsWith('gradle/')||rel.includes('/src/'))changed.add(rel);
+      if(files.has(path)||directories.has(path)||rel.startsWith('e2e/')||rel.startsWith('gradle/')||rel.includes('/src/'))verify(path);
     });
     watcher.unref();watcher.on('error',error=>errors.push(error.message));watchers.push(watcher);
   }}catch(error){for(const watcher of watchers)watcher.close();throw error;}
-  return {changed,errors,close(){for(const watcher of watchers)watcher.close();}};
+  return {changed,errors,async flush(){await Promise.all([...pending.values()]);},close(){closed=true;for(const watcher of watchers)watcher.close();}};
 }
 
 // Delete only completed, marked, drained runs created by this runner. Unknown or

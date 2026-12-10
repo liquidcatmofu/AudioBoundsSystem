@@ -61,6 +61,7 @@ async function run(args,signals) {
     }catch(error){record({diagnosticError:error.message,pid:row.pid});}
   }
   async function validateInputs() {
+    await monitor.flush();
     signals.signal.throwIfAborted();
     if(monitor.errors.length||monitor.changed.size||(await inputDigest()).sha256!==inputs.sha256)throw Error(`Test inputs changed: ${[...monitor.changed].join(', ')} ${monitor.errors.join(', ')}`);
   }
@@ -87,7 +88,9 @@ async function run(args,signals) {
         const status=await rpc.call('status');if(!status.ready){rpc.close();return false;}
         assertGameIdentity(status,child,cwd,await scope.sample());clients[side]=rpc;record({milestone:`${side}-ready`,generation,elapsedMs:Date.now()-started,status});
         const flags=await exec(javaBin(process.env.ABS_JAVA17_HOME??process.env.JAVA_HOME,'jcmd'),[String(child.pid),'VM.flags'],{windowsHide:true,timeout:10000});
-        await writeFile(join(session,`${label}-vm-flags.txt`),flags.stdout);record({side,generation,observedMaxHeapBytes:Number(flags.stdout.match(/\bMaxHeapSize=(\d+)/)?.[1])});return rpc;
+        const heap=Number(flags.stdout.match(/\bMaxHeapSize=(\d+)/)?.[1]);
+        await writeFile(join(session,`${label}-vm-flags.txt`),flags.stdout);record({side,generation,observedMaxHeapBytes:heap});
+        assert.equal(heap,(side==='server'?args.serverHeap:args.clientHeap)*1024*1024,'effective JVM heap differs from requested budget');return rpc;
       }catch(error){rpc?.close();if(error.kind==='connect')return false;throw error;}
     },{timeoutMs:180000,intervalMs:250,signal:signals.signal,label:`${label} readiness`});
   }
@@ -160,7 +163,7 @@ async function run(args,signals) {
     try {
       const git=await exec('git',['rev-parse','HEAD'],{cwd:root,windowsHide:true,timeout:5000}).then(r=>r.stdout.trim()).catch(()=>null);
       const worktree=await exec('git',['status','--porcelain=v1'],{cwd:root,windowsHide:true,timeout:5000}).then(r=>r.stdout).catch(()=>null);
-      try{if(monitor.errors.length||monitor.changed.size||(await inputDigest()).sha256!==inputs.sha256)throw Error(`ABS/E2E source or build inputs changed: ${[...monitor.changed].join(', ')}`);}catch(error){result.ok=false;result.errors.push(describeError(error));}
+      try{await monitor.flush();if(monitor.errors.length||monitor.changed.size||(await inputDigest()).sha256!==inputs.sha256)throw Error(`ABS/E2E source or build inputs changed: ${[...monitor.changed].join(', ')}`);}catch(error){result.ok=false;result.errors.push(describeError(error));}
       await pruneRuns(join(stateRoot,'runs'),session);
       await writeJson(join(session,'result.json'),{...result,serverRuns,tests:{passed:tests.filter(t=>t.state==='passed').length,failed:tests.filter(t=>t.state==='failed').length,cases:tests},commit:git,worktree,inputs,node:process.version,platform:process.platform,args,started,finished:Date.now(),elapsedMs:Date.now()-started,tool:tool?{key:tool.key,manifest:tool.manifest,cacheHit:tool.cacheHit}:null,runtimeJdk:prepared?.runtimeJdk,resources:resourceSummary(scope.samples)});
     }finally{monitor.close();}
