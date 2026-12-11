@@ -8,7 +8,7 @@ import {observe, playingSource} from './audio-observation.mjs';
 const reference = 'lib:phase5a/audio/long';
 const subtitle = '音声観測テスト';
 
-export async function audioProbeScenario(context) {
+export async function audioProbeScenario(context, captureWindow) {
   const {a, command, wait, check, record, serverDir} = harness(context);
   const clientDir = context.clientDirs.a;
   let baseline, playing, progressed, released;
@@ -19,7 +19,7 @@ export async function audioProbeScenario(context) {
 
   await check('audio-probe-engine-ready', async () => {
     await a.call('connect', {address: '127.0.0.1:25665'}, {timeoutMs: 45000});
-    await command('tp PlayerOne 1.5 -60 2.5');
+    await command('tp PlayerOne 1.5 -60 2.5' + (captureWindow ? ' 0 0' : ''));
     baseline = await clientSnapshot();
     record({audioProbe: 'baseline', client: baseline});
     assert.equal(baseline.engineLoaded, true);
@@ -44,6 +44,7 @@ export async function audioProbeScenario(context) {
   await check('audio-probe-play-and-progress', async () => {
     await command(`setblock 0 -60 0 abs:speaker{AudioFile:"${reference}",SubtitleEnabled:1b,Subtitle:"${subtitle}"}`);
     await wait(async () => (await a.call('block', {x: 0, y: -60, z: 0, source: 'client'})).id === 'abs:speaker', 'speaker chunk on client');
+    await captureWindow?.('before');
     await command('setblock -1 -60 0 minecraft:redstone_block');
     let latest;
     try {
@@ -70,6 +71,8 @@ export async function audioProbeScenario(context) {
     assert.equal(playing.subtitle, subtitle);
     assert(playing.subtitleTicks > 0);
     assert.equal(await fileHash(downloaded), contentHash);
+    await captureWindow?.('playing');
+    if (captureWindow) assert(playingSource(await clientSnapshot(), target), 'Source stopped before the PCM window finished');
   });
 
   await check('audio-probe-stop-and-release', async () => {
@@ -91,6 +94,7 @@ export async function audioProbeScenario(context) {
     assert.equal(server.playing, false);
     assert.equal(server.activeTransfers, 0);
     assert.equal(server.outstandingTokens, 0);
+    await captureWindow?.('after');
   });
   return {baseline, playing, progressed, released, contentHash};
 }

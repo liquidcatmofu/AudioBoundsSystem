@@ -22,6 +22,7 @@ import {authorizationScenario,persistenceScenario} from './scenarios/authorizati
 import {harness,installWorldFiles,setEnvironment,verifyEnvironment} from './scenarios/support.mjs';
 import {inputDigest,monitorInputs,pruneRuns} from './lib/records.mjs';
 import {countAudioTransferReads} from './lib/audio-transfer-reads.mjs';
+import {assertWaveTone,configureWave,inspectWave,waveDevice,waveOptions,waveWindow} from './lib/wave-probe.mjs';
 const exec=promisify(execFile);
 
 function options(argv) {
@@ -33,7 +34,7 @@ function options(argv) {
     else if(['--prepare-only','--server-only','--raw-server'].includes(argv[i]))result[argv[i].slice(2)]=true;
     else throw Error(`Unknown argument: ${argv[i]}`);
   }
-  if(!['forge','fabric'].includes(result.loader)||!['ab','ba'].includes(result.order)||!['all','clean','persistence','minimal','audio-probe','audio','dimension','integration'].includes(result.suite))throw Error('Expected loader forge|fabric, order ab|ba, suite all|clean|persistence|minimal|audio-probe|audio|dimension|integration');
+  if(!['forge','fabric'].includes(result.loader)||!['ab','ba'].includes(result.order)||!['all','clean','persistence','minimal','audio-probe','acoustic-probe','audio','dimension','integration'].includes(result.suite))throw Error('Expected loader forge|fabric, order ab|ba, suite all|clean|persistence|minimal|audio-probe|acoustic-probe|audio|dimension|integration');
   result.serverHeap=Number(result.serverHeap);result.clientHeap=Number(result.clientHeap);
   if(result.serverHeap>1024||result.clientHeap>1536)throw Error('Heap budgets exceed approved limits');
   if(result['raw-server']&&!result['server-only'])throw Error('--raw-server requires --server-only');
@@ -87,7 +88,12 @@ async function run(args,signals) {
       if(fixture==='audio')launch.jvm.push('-Dabs.e2e.audioFileReads=true');
       if(generation===1){await writeFile(join(cwd,'eula.txt'),'eula=true\n');await writeFile(join(cwd,'server.properties'),await readFile(join(root,'e2e/config/server.properties')));await installWorldFiles(cwd);}
       for(const name of ['stop-requested','server-lifecycle.json','runtime-probe.request','runtime-probe.json','post-server-threads.txt','thread-origins.jfr'])try{await unlink(join(cwd,name));}catch(error){if(error.code!=='ENOENT')throw error;}
-    }else await writeFile(join(cwd,'options.txt'),await readFile(join(root,'e2e/config/options.txt')));
+    }else {
+      const clientOptions=await readFile(join(root,'e2e/config/options.txt'),'utf8');
+      const capture=fixture==='acoustic-probe';
+      await writeFile(join(cwd,'options.txt'),clientOptions+(capture?waveOptions:''));
+      if(capture)Object.assign(launch.environment,await configureWave(cwd));
+    }
     await writeJson(join(fixtureDir,`${side}-${generation}.launch.json`),launch);
     const argfile=join(fixtureDir,`${side}-${generation}.args`),utf8=argfile+'.utf8';await writeFile(utf8,[...launch.jvm,launch.main,...launch.args].map(javaArg).join('\n')+'\n');
     const environment={...javaEnvironment(dirname(dirname(launch.java))),...launch.environment};
@@ -132,8 +138,8 @@ async function run(args,signals) {
     const errors=[];for(const side of ['client-b','client-a','server'])try{await stopOne(side);}catch(error){errors.push(error);}
     if(errors.length)throw new AggregateError(errors,'Normal stop requests failed');
   }
-  let provider;
-  const singleClient=['audio-probe','integration'].includes(args.suite);
+  let provider, wave;
+  const singleClient=['audio-probe','acoustic-probe','integration'].includes(args.suite);
   const context=()=>({server:clients.server,a:clients['client-a'],b:clients['client-b'],signal:signals.signal,record,assertRunning:()=>scope.assertRunning(),order:args.order,serverDir:managed.server.launch.cwd,clientDirs:{a:managed['client-a']?.launch.cwd,b:managed['client-b']?.launch.cwd},provider});
   try {
     await validateInputs();
@@ -159,7 +165,16 @@ async function run(args,signals) {
           await start('client-a');
           if(!singleClient)await start('client-b');
           const begin=Date.now();
-          const scenarios={minimal:minimalScenario,'audio-probe':audioProbeScenario,audio:audioScenario,dimension:dimensionScenario,integration:integrationScenario};
+          const acousticProbe=async context=>{
+            const cwd=context.clientDirs.a;
+            wave={cwd,windows:{},device:await waveDevice(cwd)};
+            record({waveDevice:wave.device});
+            return audioProbeScenario(context,async name=>{
+              wave.windows[name]=await waveWindow(cwd,harness(context).wait);
+              record({waveWindow:name,...wave.windows[name]});
+            });
+          };
+          const scenarios={minimal:minimalScenario,'audio-probe':audioProbeScenario,'acoustic-probe':acousticProbe,audio:audioScenario,dimension:dimensionScenario,integration:integrationScenario};
           const value=await (scenarios[fixture]??authorizationScenario)(context());
           const entry={name:fixture,value};fixtures.push(entry);
           if(fixture==='persistence') {
@@ -184,6 +199,16 @@ async function run(args,signals) {
         throw error;
       }},stop:stopAll});
     if(!args['prepare-only']) {
+      if(wave&&Object.keys(wave.windows).length===3){
+        try {
+          await harness(context()).check('acoustic-probe-finalized-pcm',async()=>{
+            assert(result.cleanup?.roots.some(row=>row.label==='acoustic-probe-client-a-1'&&row.closed&&row.code===0)&&!result.cleanup.forced,'Missing normal client exit');
+            const measurement=await inspectWave(wave.cwd,wave.windows);
+            await writeJson(join(session,'acoustic-probe.json'),{device:wave.device,...measurement});
+            assertWaveTone(measurement);
+          });
+        }catch(error){result.ok=false;result.errors.push(describeError(error));}
+      }
       for(const run of serverRuns)try{await collectServer(run);}catch(error){result.ok=false;result.errors.push(describeError(error));}
       const windows=fixtures.find(entry=>entry.name==='audio')?.value.transferWindows;
       if(windows){
