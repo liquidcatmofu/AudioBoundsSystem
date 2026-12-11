@@ -11,7 +11,7 @@ on:
       suite:
         description: Development E2E scenario suite
         type: choice
-        options: [all, clean, persistence, minimal]
+        options: [all, clean, persistence, minimal, audio, dimension, integration, phase5]
         default: all
       order:
         description: Connection order (no automatic retry)
@@ -75,7 +75,7 @@ jobs:
       - name: Prepare software rendering and native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-utils libopenal1 libasound2t64 libxrandr2 libxcursor1 libxi6 libxinerama1
+          sudo apt-get install --no-install-recommends -y xvfb xauth ffmpeg libgl1-mesa-dri libglx-mesa0 mesa-utils libopenal1 libasound2t64 libxrandr2 libxcursor1 libxi6 libxinerama1
           xvfb-run -a glxinfo -B | tee .e2e/ci/renderer.txt
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: mctest-cache
@@ -122,7 +122,25 @@ jobs:
           node e2e/ci-resources.mjs .e2e/ci/system-resources.jsonl &
           observer=$!
           trap 'kill "$observer" 2>/dev/null || true; wait "$observer" 2>/dev/null || true' EXIT
-          xvfb-run -a -s '-screen 0 1280x720x24' node e2e/verify.mjs verifyAll --loader "$SELECTED_LOADER" --suite "$SELECTED_SUITE" --order "$SELECTED_ORDER"
+          verify() {
+            xvfb-run -a -s '-screen 0 1280x720x24' node e2e/verify.mjs "$1" --loader "$2" --suite "$3" --order "$SELECTED_ORDER"
+          }
+          if [[ "$SELECTED_SUITE" != phase5 ]]; then
+            verify verifyAll "$SELECTED_LOADER" "$SELECTED_SUITE"
+            exit
+          fi
+          loaders=("$SELECTED_LOADER")
+          if [[ "$SELECTED_LOADER" == all ]]; then
+            loaders=(forge fabric)
+          fi
+          status=0
+          verify verifyAll "$SELECTED_LOADER" all || status=1
+          for loader in "${loaders[@]}"; do
+            for suite in audio dimension integration; do
+              verify e2eTest "$loader" "$suite" || status=1
+            done
+          done
+          exit "$status"
       - name: Collect bounded diagnostics even after failure
         if: always() && hashFiles('e2e/collect-evidence.mjs') != ''
         run: node e2e/collect-evidence.mjs

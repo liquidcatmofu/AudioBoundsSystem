@@ -67,6 +67,11 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 
 public final class ABSNetwork {
+    public static final ResourceLocation PLAYBACK_HELLO = new ResourceLocation("abs", "playback_hello");
+    public static final ResourceLocation PLAYBACK_SCOPE = new ResourceLocation("abs", "playback_scope");
+    public static final ResourceLocation PLAYBACK_READY = new ResourceLocation("abs", "playback_ready");
+    public static final ResourceLocation PLAY_AUDIO_V2 = new ResourceLocation("abs", "play_audio_v2");
+    public static final ResourceLocation STOP_AUDIO_V2 = new ResourceLocation("abs", "stop_audio_v2");
     private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter
             .ofPattern("yyyy-MM-dd HH:mm:ss XXX")
             .withZone(ZoneId.systemDefault());
@@ -114,6 +119,23 @@ public final class ABSNetwork {
     private ABSNetwork() {}
 
     public static void registerServerHandlers() {
+        NetworkManager.registerReceiver(NetworkManager.Side.C2S, PLAYBACK_HELLO, (buf, ctx) -> {
+            if (buf.isReadable()) return;
+            ctx.queue(() -> {
+                if (ctx.getPlayer() instanceof ServerPlayer player) {
+                    io.github.liquidcatmofu.abs.server.SpeakerPlaybackDelivery.hello(player);
+                }
+            });
+        });
+        NetworkManager.registerReceiver(NetworkManager.Side.C2S, PLAYBACK_READY, (buf, ctx) -> {
+            PlaybackScope scope = PlaybackScope.read(buf);
+            if (buf.isReadable()) return;
+            ctx.queue(() -> {
+                if (ctx.getPlayer() instanceof ServerPlayer player) {
+                    io.github.liquidcatmofu.abs.server.SpeakerPlaybackDelivery.ready(player, scope);
+                }
+            });
+        });
         NetworkManager.registerReceiver(NetworkManager.Side.C2S, REQUEST_WORLD_OBJECT_ACCESS,
                 (buf, ctx) -> {
                     BlockPos pos = buf.readBlockPos();
@@ -476,18 +498,37 @@ public final class ABSNetwork {
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, OPEN_WEB_UI, (buf, ctx) ->
                 ctx.queue(() -> ClientWebServer.INSTANCE.open()));
 
+        NetworkManager.registerReceiver(NetworkManager.Side.S2C, PLAYBACK_SCOPE, (buf, ctx) -> {
+            PlaybackScope scope = PlaybackScope.read(buf);
+            boolean transition = buf.readBoolean();
+            io.github.liquidcatmofu.abs.client.ClientPacketHandler.queuePlayback(ctx,
+                    () -> io.github.liquidcatmofu.abs.client.ClientPlaybackScopes.INSTANCE.challenge(scope, transition));
+        });
+        NetworkManager.registerReceiver(NetworkManager.Side.S2C, PLAY_AUDIO_V2, (buf, ctx) -> {
+            PlaybackScope scope = PlaybackScope.read(buf);
+            long id = buf.readVarLong();
+            PlayAudioPacket packet = PlayAudioPacket.read(buf);
+            long receivedAtNanos = System.nanoTime();
+            io.github.liquidcatmofu.abs.client.ClientPacketHandler.queuePlayback(ctx,
+                    () -> io.github.liquidcatmofu.abs.client.ClientPlaybackScopes.INSTANCE.start(scope, id, packet, receivedAtNanos));
+        });
+        NetworkManager.registerReceiver(NetworkManager.Side.S2C, STOP_AUDIO_V2, (buf, ctx) -> {
+            PlaybackScope scope = PlaybackScope.read(buf);
+            long id = buf.readVarLong();
+            BlockPos pos = buf.readBlockPos();
+            io.github.liquidcatmofu.abs.client.ClientPacketHandler.queuePlayback(ctx,
+                    () -> io.github.liquidcatmofu.abs.client.ClientPlaybackScopes.INSTANCE.stop(scope, id, pos));
+        });
+
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, PLAY_AUDIO, (buf, ctx) -> {
             PlayAudioPacket packet = PlayAudioPacket.read(buf);
             long receivedAtNanos = System.nanoTime();
-            ctx.queue(() -> ClientPacketHandler.onPlayAudio(
-                    packet.pos(), packet.token(), packet.contentHash(), packet.trackTitle(),
-                    packet.subtitle(), packet.audioDurationTicks(), packet.playbackOffsetMillis(),
-                    packet.subtitleDurationTicks(), receivedAtNanos));
+            ClientPacketHandler.queuePlayback(ctx, () -> ClientPacketHandler.onLegacyPlay(packet, receivedAtNanos));
         });
 
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, STOP_AUDIO, (buf, ctx) -> {
             BlockPos pos = buf.readBlockPos();
-            ctx.queue(() -> ClientPacketHandler.onStopAudio(pos));
+            ClientPacketHandler.queuePlayback(ctx, () -> ClientPacketHandler.onLegacyStop(pos));
         });
 
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, AUDIO_TRANSFER_CHUNK, (buf, ctx) -> {

@@ -3,6 +3,8 @@ package abs.e2e;
 import java.nio.file.*;
 import java.util.concurrent.*;
 import java.util.Map;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -32,7 +34,14 @@ public final class RuntimeProbe {
         return field.get(owner instanceof Class<?>?null:owner);
     }
 
+    private record AudioSource(String renderJson, Object handle) {}
+
+    private static String position(Object pos) throws Exception {
+        return "["+call(pos,"getX")+","+call(pos,"getY")+","+call(pos,"getZ")+"]";
+    }
+
     private static CompletableFuture<String> clientAudio(Class<?> bridge,String nonce) throws Exception {
+        long renderSampleNanos=System.nanoTime();
         Object mc=bridge.getMethod("mc").invoke(null);
         ClassLoader loader=mc.getClass().getClassLoader();
         Object level=mc.getClass().getField("level").get(mc);
@@ -47,26 +56,46 @@ public final class RuntimeProbe {
         Map<?,?> channels=(Map<?,?>)field(engine,"instanceToChannel");
         Class<?> speakerClass=loader.loadClass(ABS+"client.sound.ABSSpeakerSoundInstance");
         Map<?,?> sources=(Map<?,?>)field(manager,"activeSources");
-        var absChannels=channels.entrySet().stream().filter(entry->speakerClass.isInstance(entry.getKey())).toList();
-        if(absChannels.size()>1 || sources.size()>1)throw new IllegalStateException("Audio PoC expects at most one speaker");
-        Object instance=sources.values().stream().findFirst().orElse(null);
-        Object resource=instance==null?null:call(instance,"getDynamicResourceLoc");
-        Object offset=resource==null?null:((Map<?,?>)field(store,"PLAYBACK_STARTS")).get(resource);
+        var active=new IdentityHashMap<Object,Boolean>();
+        sources.values().forEach(instance->active.put(instance,true));
+        int channelCount=0;
+        for(Object instance:channels.keySet())if(speakerClass.isInstance(instance)){
+            active.putIfAbsent(instance,false);
+            channelCount++;
+        }
+        var observed=new ArrayList<AudioSource>();
+        var isActive=soundManager.getClass().getMethod("isActive",loader.loadClass("net.minecraft.client.resources.sounds.SoundInstance"));
+        Map<?,?> offsets=(Map<?,?>)field(store,"PLAYBACK_STARTS");
+        Map<?,?> resources=(Map<?,?>)field(store,"STORE");
+        for(var entry:active.entrySet()){
+            if(observed.size()==16)break;
+            Object instance=entry.getKey(),resource=call(instance,"getDynamicResourceLoc");
+            Object offset=offsets.get(resource),handle=channels.get(instance);
+            byte[] bytes=(byte[])resources.get(resource);
+            String renderJson="{\"position\":"+position(call(instance,"getSpeakerPos"))
+                +",\"playbackId\":"+q(resource)+",\"managed\":"+entry.getValue()
+                +",\"soundManagerActive\":"+isActive.invoke(soundManager,instance)
+                +",\"channelAssigned\":"+(handle!=null)
+                +",\"startOffsetSeconds\":"+(offset==null?"null":field(offset,"offsetSeconds"))
+                +",\"dynamicBytes\":"+(bytes==null?"null":bytes.length)
+                +",\"gain\":"+call(instance,"getVolume");
+            observed.add(new AudioSource(renderJson,handle));
+        }
         boolean loaded=(boolean)field(engine,"loaded");
         String base="{\"nonce\":"+q(nonce)+",\"dimension\":"+(level==null?"null":q(call(call(level,"dimension"),"location")))
             +",\"engineLoaded\":"+loaded+",\"activeSources\":"+sources.size()
             +",\"downloads\":"+((Map<?,?>)field(manager,"downloads")).size()
             +",\"clientTransfers\":"+((Map<?,?>)field(manager,"transfers")).size()
-            +",\"dynamicResources\":"+((Map<?,?>)field(store,"STORE")).size()
-            +",\"channels\":"+absChannels.size()+",\"soundManagerActive\":"+(instance!=null && (boolean)soundManager.getClass().getMethod("isActive",loader.loadClass("net.minecraft.client.resources.sounds.SoundInstance")).invoke(soundManager,instance))
-            +",\"startOffsetSeconds\":"+(offset==null?"null":field(offset,"offsetSeconds"))
-            +",\"gain\":"+(instance==null?"null":call(instance,"getVolume"))
+            +",\"dynamicResources\":"+resources.size()
+            +",\"channels\":"+channelCount+",\"omittedSources\":"+(active.size()-observed.size())
             +",\"masterVolume\":"+volume.invoke(options,field(soundSource,"MASTER"))
             +",\"blocksVolume\":"+volume.invoke(options,field(soundSource,"BLOCKS"))
             +",\"subtitle\":"+q(call(subtitle,"getSubtitle"))+",\"subtitleTicks\":"+field(subtitle,"ticksRemaining");
-        if(!loaded)return CompletableFuture.completedFuture(base+"}");
+        if(!loaded){
+            String rows=String.join(",",observed.stream().map(s->s.renderJson()+",\"openAlSample\":\"engine-unavailable\",\"openAlState\":null,\"openAlBufferSeconds\":null}").toList());
+            return CompletableFuture.completedFuture(base+",\"sources\":["+rows+"],\"audioSampleDelayNanos\":null}");
+        }
         CompletableFuture<String> result=new CompletableFuture<>();
-        Object handle=absChannels.isEmpty()?null:absChannels.get(0).getValue();
         Object channelAccess=field(engine,"channelAccess");
         Object library=field(engine,"library");
         Class<?> al=loader.loadClass("org.lwjgl.openal.AL10");
@@ -75,17 +104,26 @@ public final class RuntimeProbe {
         // Run native queries and pool inspection on Minecraft's audio executor.
         channelAccess.getClass().getMethod("executeOnChannels",Consumer.class).invoke(channelAccess,(Consumer<Object>)ignored->{
             try {
-                Object channel=handle==null?null:field(handle,"channel");
-                Object state=null,seconds=null;
-                if(channel!=null){
-                    int source=(int)field(channel,"source");
-                    state=getInteger.invoke(null,source,0x1010); // AL_SOURCE_STATE
-                    seconds=getFloat.invoke(null,source,0x1024); // AL_SEC_OFFSET
+                long audioSampleDelayNanos=System.nanoTime()-renderSampleNanos;
+                var rows=new ArrayList<String>();
+                for(AudioSource observation:observed){
+                    Object handle=observation.handle();
+                    Object channel=handle==null?null:field(handle,"channel");
+                    Object state=null,seconds=null;
+                    String status=handle==null?"unassigned":"released";
+                    if(channel!=null){
+                        int source=(int)field(channel,"source");
+                        state=getInteger.invoke(null,source,0x1010); // AL_SOURCE_STATE
+                        seconds=getFloat.invoke(null,source,0x1024); // AL_SEC_OFFSET
+                        status="sampled";
+                    }
+                    rows.add(observation.renderJson()+",\"openAlState\":"+state+",\"openAlBufferSeconds\":"+seconds
+                        +",\"openAlSample\":"+q(status)+"}");
                 }
                 Object pool=field(library,"streamingChannels");
                 var used=pool.getClass().getMethod("getUsedCount");
                 used.setAccessible(true);
-                result.complete(base+",\"openAlState\":"+state+",\"openAlSeconds\":"+seconds
+                result.complete(base+",\"sources\":["+String.join(",",rows)+"],\"audioSampleDelayNanos\":"+audioSampleDelayNanos
                     +",\"audioDevice\":"+q(call(library,"getCurrentDeviceName"))
                     +",\"streamingChannelsUsed\":"+used.invoke(pool)+"}");
             } catch(Exception error) {result.completeExceptionally(error);}
@@ -93,24 +131,59 @@ public final class RuntimeProbe {
         return result;
     }
 
-    private static String serverAudio(Class<?> bridge,String nonce) throws Exception {
-        Object server=bridge.getMethod("server").invoke(null),level=call(server,"overworld");
+    private static String serverAudio(Class<?> bridge,String nonce,String[] request) throws Exception {
+        if(request.length!=6 || !request[2].matches("[a-z0-9_.-]+:[a-z0-9_./-]+"))throw new IllegalArgumentException("Expected audio dimension x y z");
+        Object server=bridge.getMethod("server").invoke(null);
+        Object level=null;
+        for(Object candidate:(Iterable<?>)call(server,"getAllLevels")){
+            if(request[2].equals(call(call(candidate,"dimension"),"location").toString())){
+                level=candidate;
+                break;
+            }
+        }
+        if(level==null)throw new IllegalArgumentException("Unknown dimension");
         ClassLoader loader=server.getClass().getClassLoader();
         Class<?> posType=loader.loadClass("net.minecraft.core.BlockPos");
-        Object pos=posType.getConstructor(int.class,int.class,int.class).newInstance(0,-60,0);
-        Object speaker=level.getClass().getMethod("getBlockEntity",posType).invoke(level,pos);
+        Object pos=posType.getConstructor(int.class,int.class,int.class)
+            .newInstance(Integer.parseInt(request[3]),Integer.parseInt(request[4]),Integer.parseInt(request[5]));
+        boolean loaded=(boolean)level.getClass().getMethod("hasChunkAt",posType).invoke(level,pos);
+        Object block=loaded?level.getClass().getMethod("getBlockEntity",posType).invoke(level,pos):null;
+        Object speaker=loader.loadClass(ABS+"blockentity.SpeakerBlockEntity").isInstance(block)?block:null;
         Object active=field(loader.loadClass(ABS+"server.AudioTransferService"),"activeTransfers");
         Object tokens=field(loader.loadClass(ABS+"server.TokenStore"),"store");
         int count;
         synchronized(active){count=((Map<?,?>)field(active,"byToken")).size();}
         long tick=(long)call(level,"getGameTime");
-        long end=speaker==null?-1L:(long)field(speaker,"playbackEndsAtTick");
-        return "{\"nonce\":"+q(nonce)+",\"dimension\":\"minecraft:overworld\",\"position\":[0,-60,0]"
-            +",\"playing\":"+(speaker!=null && (boolean)field(speaker,"playing"))
-            +",\"content\":"+(speaker==null?"null":q(call(speaker,"getAudioFile")))
-            +",\"startedAtNanos\":"+(speaker==null?-1L:field(speaker,"playbackStartedAtNanos"))
+        Object session=null;
+        boolean playing=speaker!=null && (boolean)call(speaker,"isPlaying");
+        boolean legacy=false;
+        if(playing){
+            try {session=field(speaker,"playback");}
+            catch(NoSuchFieldException previousVersion){legacy=true;}
+        }
+        long end=session!=null?(long)call(session,"endsAtTick"):legacy?(long)field(speaker,"playbackEndsAtTick"):-1L;
+        Object start=session!=null?call(session,"startedAtNanos"):legacy?field(speaker,"playbackStartedAtNanos"):-1L;
+        Object content=session!=null?call(session,"content"):speaker==null?null:call(speaker,"getAudioFile");
+        return "{\"nonce\":"+q(nonce)+",\"dimension\":"+q(request[2])+",\"position\":"+position(pos)
+            +",\"chunkLoaded\":"+loaded+",\"speakerPresent\":"+(speaker!=null)+",\"gameTick\":"+tick
+            +",\"playing\":"+playing
+            +",\"content\":"+(content==null?"null":q(content))
+            +",\"startedAtNanos\":"+start
             +",\"remainingTicks\":"+Math.max(0,end-tick)+",\"activeTransfers\":"+count
             +",\"outstandingTokens\":"+((Map<?,?>)tokens).size()+"}";
+    }
+
+    private static String localWebSession(Class<?> bridge,String nonce) throws Exception {
+        Object mc=bridge.getMethod("mc").invoke(null);
+        Class<?> type=mc.getClass().getClassLoader().loadClass(ABS+"client.web.ClientWebServer");
+        Object web=field(type,"INSTANCE");
+        synchronized(web){
+            Object server=field(web,"server"),token=field(web,"localToken");
+            if(server==null||token==null)return "{\"nonce\":"+q(nonce)+",\"ready\":false}";
+            var address=((com.sun.net.httpserver.HttpServer)server).getAddress();
+            if(!address.getAddress().isLoopbackAddress())throw new IllegalStateException("Expected loopback WebUI");
+            return "{\"nonce\":"+q(nonce)+",\"ready\":true,\"port\":"+address.getPort()+",\"token\":"+q(token)+"}";
+        }
     }
 
     private static void start(Thread serverThread,boolean client) {
@@ -120,16 +193,18 @@ public final class RuntimeProbe {
                 try {
                     Path request=Path.of("runtime-probe.request");
                     if(Files.exists(request)) {
-                        String requestText=Files.readString(request).trim();
-                        boolean audio=requestText.endsWith(" audio");
-                        String nonce=audio?requestText.substring(0,requestText.length()-6):requestText;
+                        String[] requestParts=Files.readString(request).trim().split("\\s+",7);
+                        boolean audio=requestParts.length>1 && requestParts[1].equals("audio");
+                        boolean web=client && requestParts.length==2 && requestParts[1].equals("web-session");
+                        String nonce=requestParts[0];
                         if(!nonce.equals(previous)) {
                             previous=nonce;String result;
                             try {
                                 Class<?> bridge=Class.forName(client?"com.coolerpromc.mctest.rpc.ClientThread":"com.coolerpromc.mctest.dedicated.ServerThread",true,serverThread.getContextClassLoader());
                                 Supplier<Object> read=()->{
                                     try {
-                                        if(audio)return client?clientAudio(bridge,nonce):serverAudio(bridge,nonce);
+                                        if(audio)return client?clientAudio(bridge,nonce):serverAudio(bridge,nonce,requestParts);
+                                        if(web)return localWebSession(bridge,nonce);
                                         if(client)return clientSnapshot(bridge,nonce);
                                         Object server=bridge.getMethod("server").invoke(null),players=call(server,"getPlayerList"),level=call(server,"overworld");
                                         StringBuilder dimensions=new StringBuilder();
@@ -144,7 +219,10 @@ public final class RuntimeProbe {
                                 if(snapshot instanceof CompletableFuture<?> pending)snapshot=pending.get(2,TimeUnit.SECONDS);
                                 result=String.valueOf(snapshot);
                             } catch(Exception error) {result="{\"nonce\":"+q(nonce)+",\"error\":"+q(error.toString())+"}";}
-                            Path temp=Path.of("runtime-probe.json.tmp");Files.writeString(temp,result+"\n");Files.move(temp,Path.of("runtime-probe.json"),StandardCopyOption.REPLACE_EXISTING);
+                            String response=(audio||web) && nonce.matches("[0-9a-f-]{36}")
+                                ?"runtime-probe-"+nonce+(web?".private":".json")
+                                :web?"runtime-probe.private":"runtime-probe.json";
+                            Path temp=Path.of(response+".tmp");Files.writeString(temp,result+"\n");Files.move(temp,Path.of(response),StandardCopyOption.REPLACE_EXISTING);
                         }
                     }
                     Thread.sleep(50);

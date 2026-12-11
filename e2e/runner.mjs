@@ -14,6 +14,10 @@ import {withRunLock} from './lib/lock.mjs';
 import {prepareTool,prepareAbs,javaBin} from './prepare.mjs';
 import {minimalScenario} from './scenarios/minimal.mjs';
 import {audioProbeScenario} from './scenarios/audio-probe.mjs';
+import {audioScenario} from './scenarios/audio.mjs';
+import {dimensionScenario} from './scenarios/dimension.mjs';
+import {integrationScenario} from './scenarios/integration.mjs';
+import {startFixedProvider} from './scenarios/fixed-voicevox.mjs';
 import {authorizationScenario,persistenceScenario} from './scenarios/authorization.mjs';
 import {harness,installWorldFiles,setEnvironment,verifyEnvironment} from './scenarios/support.mjs';
 import {inputDigest,monitorInputs,pruneRuns} from './lib/records.mjs';
@@ -28,7 +32,7 @@ function options(argv) {
     else if(['--prepare-only','--server-only','--raw-server'].includes(argv[i]))result[argv[i].slice(2)]=true;
     else throw Error(`Unknown argument: ${argv[i]}`);
   }
-  if(!['forge','fabric'].includes(result.loader)||!['ab','ba'].includes(result.order)||!['all','clean','persistence','minimal','audio-probe'].includes(result.suite))throw Error('Expected loader forge|fabric, order ab|ba, suite all|clean|persistence|minimal|audio-probe');
+  if(!['forge','fabric'].includes(result.loader)||!['ab','ba'].includes(result.order)||!['all','clean','persistence','minimal','audio-probe','audio','dimension','integration'].includes(result.suite))throw Error('Expected loader forge|fabric, order ab|ba, suite all|clean|persistence|minimal|audio-probe|audio|dimension|integration');
   result.serverHeap=Number(result.serverHeap);result.clientHeap=Number(result.clientHeap);
   if(result.serverHeap>1024||result.clientHeap>1536)throw Error('Heap budgets exceed approved limits');
   if(result['raw-server']&&!result['server-only'])throw Error('--raw-server requires --server-only');
@@ -79,6 +83,7 @@ async function run(args,signals) {
     const launch={...source,cwd,jvm:source.jvm.map(rewrite),args:source.args.map(rewrite),environment:Object.fromEntries(Object.entries(source.environment).map(([k,v])=>[k,rewrite(v)]))};
     await mkdir(cwd,{recursive:true});const generation=side==='server'?++serverGeneration:1,label=`${fixture}-${side}-${generation}`;
     if(side==='server') {
+      if(fixture==='audio')launch.jvm.push('-Dabs.e2e.audioFileReads=true');
       if(generation===1){await writeFile(join(cwd,'eula.txt'),'eula=true\n');await writeFile(join(cwd,'server.properties'),await readFile(join(root,'e2e/config/server.properties')));await installWorldFiles(cwd);}
       for(const name of ['stop-requested','server-lifecycle.json','runtime-probe.request','runtime-probe.json','post-server-threads.txt','thread-origins.jfr'])try{await unlink(join(cwd,name));}catch(error){if(error.code!=='ENOENT')throw error;}
     }else await writeFile(join(cwd,'options.txt'),await readFile(join(root,'e2e/config/options.txt')));
@@ -126,10 +131,12 @@ async function run(args,signals) {
     const errors=[];for(const side of ['client-b','client-a','server'])try{await stopOne(side);}catch(error){errors.push(error);}
     if(errors.length)throw new AggregateError(errors,'Normal stop requests failed');
   }
-  const context=()=>({server:clients.server,a:clients['client-a'],b:clients['client-b'],signal:signals.signal,record,assertRunning:()=>scope.assertRunning(),order:args.order,serverDir:managed.server.launch.cwd,clientDirs:{a:managed['client-a']?.launch.cwd,b:managed['client-b']?.launch.cwd}});
+  let provider;
+  const singleClient=['audio-probe','integration'].includes(args.suite);
+  const context=()=>({server:clients.server,a:clients['client-a'],b:clients['client-b'],signal:signals.signal,record,assertRunning:()=>scope.assertRunning(),order:args.order,serverDir:managed.server.launch.cwd,clientDirs:{a:managed['client-a']?.launch.cwd,b:managed['client-b']?.launch.cwd},provider});
   try {
     await validateInputs();
-    const ports=args.suite==='audio-probe'?[25665,25698,25699]:[25665,25698,25699,25700];
+    const ports=singleClient?[25665,25698,25699]:[25665,25698,25699,25700];
     for(const port of ports)await freePort(port);
     tool=await prepareTool(args.loader,{signal:signals.signal});record({toolCacheHit:tool.cacheHit,key:tool.key});
     console.log(`MCTest ${args.loader}: ${tool.cacheHit?'verified cache hit':'built and verified'} ${tool.key}`);
@@ -140,12 +147,18 @@ async function run(args,signals) {
         const names=args['server-only']?['diagnostic']:args.suite==='all'?['clean','persistence']:[args.suite];
         for(let index=0;index<names.length;index++) {
           fixture=names[index];stage='seed';fixtureDir=join(session,'fixtures',fixture);serverGeneration=0;await mkdir(fixtureDir,{recursive:true});
+          if(fixture==='integration'){
+            provider=await startFixedProvider();
+            const config=join(fixtureDir,'instances/server/config');
+            await mkdir(config,{recursive:true});
+            await writeFile(join(config,'abs-tts.toml'),provider.config);
+          }
           await start('server');await setEnvironment(harness(context()));
           if(args['server-only']){await verifyEnvironment(harness(context()),false);return {serverOnly:true};}
           await start('client-a');
-          if(fixture!=='audio-probe')await start('client-b');
+          if(!singleClient)await start('client-b');
           const begin=Date.now();
-          const scenarios={minimal:minimalScenario,'audio-probe':audioProbeScenario};
+          const scenarios={minimal:minimalScenario,'audio-probe':audioProbeScenario,audio:audioScenario,dimension:dimensionScenario,integration:integrationScenario};
           const value=await (scenarios[fixture]??authorizationScenario)(context());
           const entry={name:fixture,value};fixtures.push(entry);
           if(fixture==='persistence') {
@@ -171,12 +184,25 @@ async function run(args,signals) {
       }},stop:stopAll});
     if(!args['prepare-only']) {
       for(const run of serverRuns)try{await collectServer(run);}catch(error){result.ok=false;result.errors.push(describeError(error));}
+      const windows=fixtures.find(entry=>entry.name==='audio')?.value.transferWindows;
+      if(windows){
+        const audioRun=serverRuns.find(run=>run.fixture==='audio');
+        const reads=await json(join(audioRun.cwd,'audio-transfer-reads.json'));
+        for(const {label,from,until,file,bytes,expected} of windows){
+          const observed=reads.filter(read=>read.file===file&&read.at>=from&&read.at<until)
+            .reduce((total,read)=>total+read.bytes,0);
+          const failure=observed!==expected*bytes;
+          record({testCase:`audio-server-reads: ${label}`,state:failure?'failed':'passed',observed,expected:expected*bytes});
+          if(failure){result.ok=false;result.errors.push({name:'AudioTransferReads',message:`${label}: expected ${expected*bytes} transfer bytes, observed ${observed}`});}
+        }
+      }
       const crashes=(await filesBelow(join(session,'fixtures'))).filter(path=>path.includes('crash-reports')||/hs_err_pid/.test(path));
       if(crashes.length){result.ok=false;result.errors.push({name:'CrashReports',message:'Game crash information exists',files:crashes});}
     }
   }catch(error) {
     result={ok:false,errors:[describeError(error)]};try{await scope.finish({timeoutMs:0,diagnose});}catch(cleanup){result.errors.push(describeError(cleanup));result.cleanup=cleanup.details;}
   }finally{
+    if(provider)try{await provider.close();}catch(error){result.ok=false;result.errors.push(describeError(error));}
     for(const timer of connectionTimers.values())clearTimeout(timer);connectionTimers.clear();await Promise.allSettled([...diagnosticTasks]);
     for(const rpc of Object.values(clients))rpc.close();
     try {

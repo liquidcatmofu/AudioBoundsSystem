@@ -33,6 +33,7 @@ public final class ServerLauncher {
         if (args.length == 0) throw new IllegalArgumentException("Missing delegate main class");
         try (Recording recording = new Recording()) {
             recording.enable("jdk.ThreadStart").withStackTrace();
+            boolean audioReads=Boolean.getBoolean("abs.e2e.audioFileReads");
             recording.setMaxSize(16 * 1024 * 1024); recording.start();
             long deadline = System.nanoTime() + Long.getLong("abs.e2e.startupTimeoutMillis", 120_000L) * 1_000_000L;
             Thread observer = new Thread(() -> {
@@ -40,7 +41,10 @@ public final class ServerLauncher {
                     for (Thread thread : Thread.getAllStackTraces().keySet()) if (thread.getName().equals("Server thread")) {
                         Thread.UncaughtExceptionHandler previous = thread.getUncaughtExceptionHandler();
                         thread.setUncaughtExceptionHandler((failed,error) -> {failure.set(error); if(previous!=null) previous.uncaughtException(failed,error);});
-                        if(server.compareAndSet(null,thread)) RuntimeProbe.start(thread);
+                        if(server.compareAndSet(null,thread)){
+                            if(audioReads)recording.enable("jdk.FileRead").withThreshold(java.time.Duration.ZERO).withStackTrace();
+                            RuntimeProbe.start(thread);
+                        }
                     }
                     try { Thread.sleep(5); } catch (InterruptedException error) { return; }
                 }
@@ -59,12 +63,26 @@ public final class ServerLauncher {
             requested=Files.exists(marker) && Files.readString(marker).trim().equals(Long.toString(ProcessHandle.current().pid()));
             recording.stop(); recording.dump(Path.of("thread-origins.jfr"));
             Map<Long,List<String>> origins=new HashMap<>();
+            var transferReads=new ArrayList<String>();
             for(RecordedEvent event:RecordingFile.readAllEvents(Path.of("thread-origins.jfr"))) {
+                if(audioReads && event.getEventType().getName().equals("jdk.FileRead")){
+                    RecordedStackTrace trace=event.getStackTrace();
+                    if(event.getLong("bytesRead")>0 && trace!=null && trace.getFrames().stream().anyMatch(frame->
+                        frame.getMethod().getType().getName().equals("io.github.liquidcatmofu.abs.server.AudioTransferService")
+                            && frame.getMethod().getName().equals("readAudio"))){
+                        if(transferReads.size()>=256)throw new IllegalStateException("Too many audio transfer reads");
+                        String name=Path.of(event.getString("path")).getFileName().toString();
+                        transferReads.add("{\"file\":"+quote(name)+",\"at\":"+event.getStartTime().toEpochMilli()
+                            +",\"bytes\":"+event.getLong("bytesRead")+"}");
+                    }
+                    continue;
+                }
                 if(!event.getEventType().getName().equals("jdk.ThreadStart")) continue;
                 RecordedThread thread=event.getThread("thread");RecordedStackTrace trace=event.getStackTrace();
                 if(thread==null||trace==null||trace.isTruncated()) continue;
                 origins.put(thread.getJavaThreadId(),trace.getFrames().stream().map(f->f.getMethod().getType().getName()+"."+f.getMethod().getName()).toList());
             }
+            if(audioReads)Files.writeString(Path.of("audio-transfer-reads.json"),"["+String.join(",",transferReads)+"]\n");
             StringBuilder dump=new StringBuilder("Server thread terminated; delegate main returned.\n");
             for(var entry:Thread.getAllStackTraces().entrySet()) {
                 Thread thread=entry.getKey(); if(thread==Thread.currentThread()) continue;

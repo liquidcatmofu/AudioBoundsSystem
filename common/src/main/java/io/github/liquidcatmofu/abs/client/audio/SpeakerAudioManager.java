@@ -13,6 +13,7 @@ import io.netty.buffer.Unpooled;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
@@ -49,9 +50,10 @@ public final class SpeakerAudioManager {
 
     public void play(BlockPos pos, UUID token, String contentHash,
                      int audioDurationTicks, long playbackOffsetMillis, long receivedAtNanos) {
+        var level = Minecraft.getInstance().level;
         stopDownload(pos);
         String verifiedHash = ClientAudioCache.isValidHash(contentHash) ? contentHash : "";
-        DownloadOperation operation = new DownloadOperation(token, receivedAtNanos);
+        DownloadOperation operation = new DownloadOperation(token, receivedAtNanos, level);
         downloads.put(pos, operation);
         operation.setTask(downloadExecutor.submit(() -> {
             byte[] bytes = null;
@@ -64,7 +66,9 @@ public final class SpeakerAudioManager {
             byte[] completedBytes = bytes;
             Throwable completedError = error;
             Minecraft.getInstance().execute(() -> {
-                    if (downloads.get(pos) != operation) {
+                    if (!PlaybackSequence.acceptsCompletion(operation, downloads.get(pos), level,
+                            Minecraft.getInstance().level)) {
+                        downloads.remove(pos, operation);
                         transfers.remove(token, operation);
                         return;
                     }
@@ -161,6 +165,10 @@ public final class SpeakerAudioManager {
         stale.forEach(this::stop);
     }
 
+    public boolean hasPlayback(BlockPos pos) {
+        return activeSources.containsKey(pos) || downloads.containsKey(pos);
+    }
+
     public void stopAll() {
         for (DownloadOperation operation : new ArrayList<>(downloads.values())) {
             operation.cancel();
@@ -178,9 +186,9 @@ public final class SpeakerAudioManager {
     private byte[] requestAudioAttempt(UUID token, DownloadOperation operation)
             throws IOException, InterruptedException {
         CompletableFuture<byte[]> result = operation.beginAttempt();
-        transfers.put(token, operation);
         Minecraft.getInstance().execute(() -> {
-            if (operation.isCancelled()) return;
+            if (operation.isCancelled() || Minecraft.getInstance().level != operation.level || result.isDone()) return;
+            transfers.put(token, operation);
             FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
             new AudioTransferRequestPacket(token).write(buf);
             NetworkManager.sendToServer(ABSNetwork.REQUEST_AUDIO_TRANSFER, buf);
@@ -193,6 +201,7 @@ public final class SpeakerAudioManager {
             if (cause instanceof IOException io) throw io;
             throw new IOException("Audio transfer failed", cause);
         } catch (TimeoutException e) {
+            result.cancel(false);
             transfers.remove(token, operation);
             throw new IOException("Audio transfer timed out", e);
         }
@@ -226,8 +235,11 @@ public final class SpeakerAudioManager {
         }
     }
 
-    private void discardToken(UUID token) {
-        Minecraft.getInstance().execute(() -> {
+    public void discardToken(UUID token) {
+        var client = Minecraft.getInstance();
+        var connection = client.getConnection();
+        client.execute(() -> {
+            if (connection == null || client.getConnection() != connection) return;
             FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
             new AudioTransferRequestPacket(token).write(buf);
             NetworkManager.sendToServer(ABSNetwork.DISCARD_AUDIO_TRANSFER, buf);
@@ -239,6 +251,7 @@ public final class SpeakerAudioManager {
         if (operation != null) {
             transfers.remove(operation.token, operation);
             operation.cancel();
+            discardToken(operation.token);
         }
     }
 
@@ -259,12 +272,14 @@ public final class SpeakerAudioManager {
         private volatile CompletableFuture<byte[]> result = new CompletableFuture<>();
         private final UUID token;
         private final long startedAtNanos;
+        private final ClientLevel level;
         private volatile Future<?> task;
         private volatile boolean cancelled;
 
-        private DownloadOperation(UUID token, long startedAtNanos) {
+        private DownloadOperation(UUID token, long startedAtNanos, ClientLevel level) {
             this.token = token;
             this.startedAtNanos = startedAtNanos;
+            this.level = level;
         }
 
         private void setTask(Future<?> task) {

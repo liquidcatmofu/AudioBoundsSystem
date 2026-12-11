@@ -12,10 +12,11 @@ import {inputDigest,monitorInputs} from './lib/records.mjs';
 import {assertGameTestResult} from './lib/results.mjs';
 const exec=promisify(execFile);
 
-requireNode();const [task,...args]=process.argv.slice(2),options={loader:'all',suite:'all',order:'ab'};
-if(!['test','gameTest','smokeTest','e2eTest','verifyAll'].includes(task))throw Error('Usage: node e2e/verify.mjs test|gameTest|smokeTest|e2eTest|verifyAll [--loader all|forge|fabric] [--suite all|clean|persistence|minimal|audio-probe] [--order ab|ba]');
+requireNode();const [task,...args]=process.argv.slice(2),options={loader:'all',suite:'all',order:'ab','legacy-manifest':null};
+if(!['test','gameTest','smokeTest','e2eTest','verifyAll'].includes(task))throw Error('Usage: node e2e/verify.mjs test|gameTest|smokeTest|e2eTest|verifyAll [--loader all|forge|fabric] [--suite all|clean|persistence|minimal|audio-probe|audio|dimension|integration] [--order ab|ba] [smokeTest: --legacy-manifest path]');
 for(let i=0;i<args.length;i+=2){const key=args[i]?.replace(/^--/,'');if(!Object.hasOwn(options,key)||!args[i+1])throw Error(`Invalid option ${args[i]}`);options[key]=args[i+1];}
-if(!['all','forge','fabric'].includes(options.loader)||!['all','clean','persistence','minimal','audio-probe'].includes(options.suite)||!['ab','ba'].includes(options.order))throw Error('Invalid loader, suite or order');
+if(!['all','forge','fabric'].includes(options.loader)||!['all','clean','persistence','minimal','audio-probe','audio','dimension','integration'].includes(options.suite)||!['ab','ba'].includes(options.order))throw Error('Invalid loader, suite or order');
+if(options['legacy-manifest']&&task!=='smokeTest')throw Error('--legacy-manifest requires smokeTest');
 const signals=installInterrupts();
 try {await withRunLock(join(stateRoot,'verification.lock'),async()=>{
   const started=Date.now(),dir=join(stateRoot,'verification',started.toString(36));await mkdir(dir,{recursive:true});const results=[];let failure;
@@ -43,7 +44,8 @@ try {await withRunLock(join(stateRoot,'verification.lock'),async()=>{
       try{await validateInputs();await buildArtifacts({signal:signals.signal,log:join(dir,'distribution-build.log'),onSample:s=>{entry.peakSampledRss=Math.max(entry.peakSampledRss,s.totalRss);}});await validateInputs();entry.ok=true;}
       catch(error){entry.error=describeError(error);throw error;}
       finally{entry.elapsedMs=Date.now()-begin;console.log(`distribution-build: ${entry.ok?'passed':'failed'}`);}
-      for(const loader of loaders)await invoke(`smoke-${loader}`,process.execPath,[join(root,'e2e/smoke.mjs'),'--loader',loader]);
+      for(const loader of loaders)await invoke(`smoke-${loader}`,process.execPath,[join(root,'e2e/smoke.mjs'),'--loader',loader,
+        ...(options['legacy-manifest']?['--legacy-manifest',options['legacy-manifest']]:[])]);
     }
     if(['e2eTest','verifyAll'].includes(task))for(const loader of loaders)await invoke(`e2e-${loader}`,process.execPath,[join(root,'e2e/runner.mjs'),'--loader',loader,'--suite',options.suite,'--order',options.order]);
   } catch(error){failure=describeError(error);throw error;}
