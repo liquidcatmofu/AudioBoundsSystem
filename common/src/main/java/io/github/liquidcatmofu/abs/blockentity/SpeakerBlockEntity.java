@@ -1,25 +1,21 @@
 package io.github.liquidcatmofu.abs.blockentity;
 
-import dev.architectury.networking.NetworkManager;
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
 import io.github.liquidcatmofu.abs.audio.OggAudioDuration;
 import io.github.liquidcatmofu.abs.audio.AudioContent;
-import io.github.liquidcatmofu.abs.audio.PlaybackTiming;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectIdentity;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
 import io.github.liquidcatmofu.abs.data.AudioBounds;
 import io.github.liquidcatmofu.abs.data.FalloffCurve;
 import io.github.liquidcatmofu.abs.data.RedstoneMode;
 import io.github.liquidcatmofu.abs.init.ABSBlockEntities;
-import io.github.liquidcatmofu.abs.network.ABSNetwork;
-import io.github.liquidcatmofu.abs.network.PlayAudioPacket;
 import io.github.liquidcatmofu.abs.library.LibraryRef;
 import io.github.liquidcatmofu.abs.server.AudioTransferService;
+import io.github.liquidcatmofu.abs.server.SpeakerPlaybackDelivery;
+import io.github.liquidcatmofu.abs.server.SpeakerPlaybackSession;
 import io.github.liquidcatmofu.abs.server.SpeakerPlaybackTracker;
-import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -29,7 +25,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
 
@@ -58,10 +53,8 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
     private boolean needsOwnershipReconciliation = true;
 
     // 再生状態はトランジェント（NBT 保存しない）
-    private boolean playing = false;
+    private SpeakerPlaybackSession playback;
     private boolean needsInitialRedstoneSync = true;
-    private long playbackEndsAtTick = -1L;
-    private long playbackStartedAtNanos = -1L;
 
     public SpeakerBlockEntity(BlockPos pos, BlockState state) {
         super(ABSBlockEntities.SPEAKER.get(), pos, state);
@@ -73,7 +66,11 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
     public String       getTrackTitle()  { return trackTitle;   }
     public String       getSubtitle()    { return subtitle;     }
     public boolean      isSubtitleEnabled() { return subtitleEnabled; }
-    public boolean      isPlaying()      { return playing;      }
+    public boolean      isPlaying()      { return playback != null; }
+    public long playbackId() { return playback == null ? 0 : playback.id(); }
+
+    /** The server is shutting down and can no longer deliver playback notifications. */
+    public void clearPlayback() { playback = null; }
     public boolean      isRedstonePowered() { return redstonePowered; }
     public RedstoneMode getRedstoneMode() { return redstoneMode; }
     public String       getDisplayName()      { return displayName;      }
@@ -186,7 +183,7 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
         boolean wasPowered = this.redstonePowered;
         this.redstonePowered = powered;
         switch (SpeakerSignalTransition.onSignalChange(
-                redstoneMode, wasPowered, powered, playing)) {
+                redstoneMode, wasPowered, powered, isPlaying())) {
             case START -> startPlaying(level);
             case STOP -> stopPlaying(level);
             case NONE -> {
@@ -221,73 +218,39 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
             return;
         }
 
-        playing = true;
-        playbackEndsAtTick = level.getGameTime() + durationTicks;
-        playbackStartedAtNanos = System.nanoTime();
+        stopPlaying(level);
+        playback = SpeakerPlaybackSession.start(audioFile, path, contentHash, durationTicks,
+                level.getGameTime(), System.nanoTime(), subtitleEnabled ? displayTrackTitle() : "",
+                subtitleEnabled ? subtitle : "");
         SpeakerPlaybackTracker.track(level, worldPosition);
 
         for (ServerPlayer player : level.players()) {
-            sendPlaybackTo(player, path, contentHash, durationTicks, 0L);
+            if (isWithinDeliveryRange(player)) SpeakerPlaybackDelivery.start(player, worldPosition, playback, 0L);
         }
     }
 
     /** Sends the currently playing audio to a player who joined after playback began. */
     public void syncPlaybackTo(ServerPlayer player) {
-        if (!playing || !(level instanceof ServerLevel serverLevel)
+        SpeakerPlaybackSession current = playback;
+        if (current == null || !(level instanceof ServerLevel serverLevel)
                 || player.serverLevel() != serverLevel || !isWithinDeliveryRange(player)) {
             return;
         }
-        LibraryRef.ResolvedAudio resolved = LibraryRef.resolveAudio(audioFile).orElse(null);
-        if (resolved == null) return;
-        long durationTicks;
-        try {
-            durationTicks = OggAudioDuration.readDurationTicks(resolved.path());
-        } catch (IOException e) {
-            AudioBoundsSystem.LOGGER.warn(
-                    "ABS: failed to sync active SpeakerBlock audio at {}: {}", worldPosition, resolved.path(), e);
-            return;
-        }
-        String contentHash = AudioContent.isSha256(resolved.contentHash()) ? resolved.contentHash() : "";
-        long playbackOffsetMillis = PlaybackTiming.offsetMillis(
-                durationTicks, playbackStartedAtNanos, System.nanoTime());
-        if (playbackOffsetMillis >= durationTicks * 50L) return;
-        sendPlaybackTo(player, resolved.path(), contentHash, durationTicks, playbackOffsetMillis);
+        long offsetMillis = current.offsetMillis(System.nanoTime());
+        if (serverLevel.getGameTime() >= current.endsAtTick() || offsetMillis >= current.durationTicks() * 50L) return;
+        SpeakerPlaybackDelivery.start(player, worldPosition, current, offsetMillis);
     }
 
     /** 範囲内の全プレイヤーへ StopAudioPacket を送信して再生を停止する。 */
     public void stopPlaying(ServerLevel level) {
-        playing = false;
-        playbackEndsAtTick = -1L;
-        playbackStartedAtNanos = -1L;
+        SpeakerPlaybackSession stopped = playback;
+        if (stopped == null) return;
+        playback = null;
         SpeakerPlaybackTracker.untrack(level, worldPosition);
-        Vec3 center = Vec3.atCenterOf(worldPosition);
-        double maxRange = getMaxRange() * 2;
 
         for (ServerPlayer player : level.players()) {
-            if (player.distanceToSqr(center) <= maxRange * maxRange) {
-                FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-                buf.writeBlockPos(worldPosition);
-                NetworkManager.sendToPlayer(player, ABSNetwork.STOP_AUDIO, buf);
-            }
+            if (isWithinDeliveryRange(player)) SpeakerPlaybackDelivery.stop(player, worldPosition, stopped);
         }
-    }
-
-    private void sendPlaybackTo(ServerPlayer player, Path path, String contentHash,
-                                long durationTicks, long playbackOffsetMillis) {
-        if (!isWithinDeliveryRange(player)) return;
-        UUID token = AudioTransferService.generateToken(path, player.getUUID());
-        int boundedDurationTicks = (int) Math.min(Integer.MAX_VALUE, durationTicks);
-        long boundedOffsetMillis = Math.min(boundedDurationTicks * 50L, playbackOffsetMillis);
-        int elapsedSubtitleTicks = (int) Math.min(
-                boundedDurationTicks, (boundedOffsetMillis + 49L) / 50L);
-        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-        new PlayAudioPacket(worldPosition, token, contentHash,
-                subtitleEnabled ? displayTrackTitle() : "",
-                subtitleEnabled ? subtitle : "",
-                boundedDurationTicks,
-                boundedOffsetMillis,
-                boundedDurationTicks - elapsedSubtitleTicks).write(buf);
-        NetworkManager.sendToPlayer(player, ABSNetwork.PLAY_AUDIO, buf);
     }
 
     private boolean isWithinDeliveryRange(ServerPlayer player) {
@@ -383,14 +346,10 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
             speaker.syncRedstoneState(serverLevel, serverLevel.hasNeighborSignal(pos));
         }
 
-        if (speaker.playing && speaker.playbackEndsAtTick >= 0L && serverLevel.getGameTime() >= speaker.playbackEndsAtTick) {
+        if (speaker.playback != null && serverLevel.getGameTime() >= speaker.playback.endsAtTick()) {
+            speaker.stopPlaying(serverLevel);
             if (speaker.redstoneMode == RedstoneMode.LEVEL && speaker.redstonePowered) {
                 speaker.startPlaying(serverLevel);
-            } else {
-                speaker.playing = false;
-                speaker.playbackEndsAtTick = -1L;
-                speaker.playbackStartedAtNanos = -1L;
-                SpeakerPlaybackTracker.untrack(serverLevel, pos);
             }
         }
     }
@@ -398,7 +357,7 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
     @Override
     public void setRemoved() {
         if (level instanceof ServerLevel serverLevel) {
-            SpeakerPlaybackTracker.untrack(serverLevel, worldPosition);
+            stopPlaying(serverLevel);
         }
         super.setRemoved();
     }

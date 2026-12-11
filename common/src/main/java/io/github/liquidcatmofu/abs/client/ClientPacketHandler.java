@@ -1,9 +1,11 @@
 package io.github.liquidcatmofu.abs.client;
 
+import dev.architectury.networking.NetworkManager;
 import io.github.liquidcatmofu.abs.client.audio.SpeakerAudioManager;
 import io.github.liquidcatmofu.abs.client.gui.LibraryBrowserScreen;
 import io.github.liquidcatmofu.abs.client.gui.WorldObjectOperationScreen;
 import io.github.liquidcatmofu.abs.client.subtitle.SubtitleOverlayManager;
+import io.github.liquidcatmofu.abs.network.PlayAudioPacket;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.Minecraft;
@@ -16,10 +18,29 @@ import java.util.UUID;
 public final class ClientPacketHandler {
     private ClientPacketHandler() {}
 
+    public static void queuePlayback(NetworkManager.PacketContext context, Runnable action) {
+        Minecraft client = Minecraft.getInstance();
+        var connection = client.getConnection();
+        context.queue(() -> {
+            if (connection != null && connection == client.getConnection()) action.run();
+        });
+    }
+
+    public static void onLegacyPlay(PlayAudioPacket packet, long receivedAtNanos) {
+        if (!ClientPlaybackScopes.INSTANCE.acceptsLegacy(Minecraft.getInstance())) return;
+        onPlayAudio(packet.pos(), packet.token(), packet.contentHash(), packet.trackTitle(), packet.subtitle(),
+                packet.audioDurationTicks(), packet.playbackOffsetMillis(), packet.subtitleDurationTicks(), receivedAtNanos);
+    }
+
+    public static void onLegacyStop(BlockPos pos) {
+        if (ClientPlaybackScopes.INSTANCE.acceptsLegacy(Minecraft.getInstance())) onStopAudio(pos);
+    }
+
     public static void onPlayAudio(BlockPos pos, UUID token, String contentHash,
                                    String trackTitle, String subtitle, int audioDurationTicks,
                                    long playbackOffsetMillis, int subtitleDurationTicks,
                                    long receivedAtNanos) {
+        ClientPlaybackScopes.INSTANCE.refresh(Minecraft.getInstance());
         SpeakerAudioManager.INSTANCE.play(
                 pos, token, contentHash, audioDurationTicks, playbackOffsetMillis, receivedAtNanos);
         long queuedNanos = Math.max(0L, System.nanoTime() - receivedAtNanos);

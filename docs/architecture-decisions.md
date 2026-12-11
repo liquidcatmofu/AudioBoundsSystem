@@ -322,6 +322,10 @@ The first Forge development GameTest exposed a split-package class lookup failur
 
 verifyIsolation is part of each pure module's check task. Java 17 builds, pure-module-only compile/test, legacy/new exact-decision comparison, safe race regressions, v1 JSON fixture/reopen and artifact inspection are recorded in docs/authorization-extraction-verification.md. GUI/multiplayer/client runtime acceptance remains separate from automated Forge GameTest. External providers, independent Mod distribution and physical store separation are deferred.
 
+## Dimension-scoped audio delivery
+
+The server snapshots the content and timing when playback starts. Scoped playback uses a connection capability handshake, a dimension and transition generation, and a playback ID. The existing audio start and stop layouts remain available for older connections. [Protocol and compatibility evidence](e2e-phase5d-verification.md)
+
 ## ADR-032: Gate real-client E2E adoption on an isolated runtime PoC
 
 Status: Accepted for pinned-source test-only MCTest builds, Node 24 and Phase 1–4 (2026-12-10); scheduled/required CI, audio E2E and dimension fixes require further approval

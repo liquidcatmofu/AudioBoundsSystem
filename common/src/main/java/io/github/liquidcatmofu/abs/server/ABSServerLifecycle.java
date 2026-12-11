@@ -63,7 +63,11 @@ public class ABSServerLifecycle {
             return EventResult.pass();
         });
         PlayerEvent.PLAYER_JOIN.register(SpeakerPlaybackTracker::syncPlayer);
+        PlayerEvent.CHANGE_DIMENSION.register((player, from, to) -> SpeakerPlaybackDelivery.transition(player, to));
+        PlayerEvent.PLAYER_RESPAWN.register((player, conqueredEnd) ->
+                SpeakerPlaybackDelivery.transition(player, player.serverLevel().dimension()));
         PlayerEvent.PLAYER_QUIT.register(player -> {
+            SpeakerPlaybackDelivery.disconnected(player);
             AudioTransferService.playerDisconnected(player.getUUID());
             WorldObjectPlacementSelections.playerDisconnected(player.getUUID());
             WebRpcService.playerDisconnected(player);
@@ -100,7 +104,8 @@ public class ABSServerLifecycle {
             WebRpcService.stop();
             FfmpegSupport.stop();
             WebSessionStore.clear();
-            SpeakerPlaybackTracker.clear();
+            SpeakerPlaybackDelivery.clear();
+            SpeakerPlaybackTracker.stopAll(server);
             SpeechAuthorizationServiceRegistry.clear(authorizationService);
             WorldObjectPlacementSelections.stop();
             WorldOwnershipConfig.reset();

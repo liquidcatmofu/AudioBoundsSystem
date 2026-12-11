@@ -69,6 +69,7 @@ public final class AudioTransferService {
 
     public static void discard(UUID token, UUID playerUuid) {
         TokenStore.discard(token, playerUuid);
+        activeTransfers.finish(token, playerUuid);
     }
 
     public static void playerDisconnected(UUID playerUuid) {

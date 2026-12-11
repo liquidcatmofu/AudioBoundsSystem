@@ -47,6 +47,14 @@ WSLではLinux側のファイルシステムにcheckoutを置くことを推奨�
 |実クライアント|`node e2e/verify.mjs e2eTest --loader all --suite all`|Clean/Persistence、専用serverと非OP 2 client|
 |全体|`node e2e/verify.mjs verifyAll --loader all --suite all`|通常test/build/GameTest、内部テスト、配布smoke、実E2Eを直列実行|
 
+Phase 5A の音声観測 PoC は `node e2e/verify.mjs e2eTest --loader forge --suite audio-probe` で実行する。専用サーバーと 1 クライアントで、配信データのハッシュ、ABS の状態、Minecraft のチャンネル、OpenAL ソースの進行と停止を観測する。Linux の Null バックエンドを使う場合は上記の `ALSOFT_DRIVERS=null` を設定する。既定の `--suite all` は認可 E2E を実行する。[Phase 5A の判定条件と音源](e2e-phase5-verification.md)
+
+Phase 5B〜5C の `node e2e/verify.mjs e2eTest --loader fabric --suite audio` は FFmpeg と実クライアント 2 台を使用し、音声登録、GUI 設定、再生、字幕、キャッシュ、Controller を検証する。次元移動による同期不具合は修正前に `--suite dimension` で再現した。[Phase 5B〜5C の結果と修正前再現](e2e-phase5bc-verification.md)
+
+Phase 5D 修正後の `--suite dimension` は、修正前からの到着時同期の判定に加え、同じ座標の音源がある次元への往復と離脱時の解放を確認する。配布の互換性試験は `smokeTest --legacy-manifest` で旧版 JAR と現行 JAR の4組み合わせを起動する。[Phase 5D の実装と配布試験](e2e-phase5d-verification.md)
+
+`node e2e/verify.mjs e2eTest --loader fabric --suite integration` は、実クライアント 1 台でローカル WebUI の認証と接続終了時の無効化、固定応答の VOICEVOX 互換 HTTP サーバーを使った TTS 生成・配信・再生を確認する。実行には FFmpeg が必要。Forge では `--loader forge` を指定する。GitHub Actions の Real-client E2E で `suite=phase5` を選ぶと、通常の認可・配布回帰に続けて `audio`、`dimension`、`integration` を実行する。[Phase 5E〜5F の検証記録](e2e-phase5ef-verification.md)
+
 `--loader` は `all|forge|fabric`、`--suite` は開発E2Eの `all|clean|persistence|minimal`、`--order` は `ab|ba`。GameTestはForgeだけに存在し、Fabricだけの空の成功は返さない。source directoryの大文字小文字を明示し、GradleとNode双方で実際の完了/成功が6件未満なら失敗する。verifyAllではloader選択にかかわらず既存Forge GameTestも維持する。
 
 全体のロックは `.e2e/verification.lock`、各実機runは `.e2e/run.lock`。中断は所有Node子へIPCで伝え、後片付けのため最大60秒待つ。これは接続リトライや接続期限延長ではない。停止失敗・強制終了は失敗のまま。

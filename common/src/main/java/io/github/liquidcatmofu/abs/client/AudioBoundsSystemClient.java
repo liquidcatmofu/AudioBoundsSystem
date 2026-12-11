@@ -30,10 +30,11 @@ public final class AudioBoundsSystemClient {
         ClientGuiEvent.RENDER_HUD.register(SubtitleHudRenderer::render);
         ClientTickEvent.CLIENT_POST.register(client -> {
             SpeakerAudioManager.INSTANCE.tick(client);
+            ClientPlaybackScopes.INSTANCE.tick(client);
             SubtitleOverlayManager.INSTANCE.tick();
         });
         ClientPlayerEvent.CLIENT_PLAYER_QUIT.register(player -> {
-            SpeakerAudioManager.INSTANCE.stopAll();
+            ClientPlaybackScopes.INSTANCE.disconnected();
             WebRpcClient.INSTANCE.clear();
             ClientWebServer.INSTANCE.stop();
             SubtitleOverlayManager.INSTANCE.clear();
