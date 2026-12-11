@@ -188,6 +188,10 @@ Ownership-transfer UI now separates creation from processing. The upper section,
 
 Remaining gaps are authenticated organization administration WebUI and static Audio Library ownership enforcement. Public grants now have an OP-only, time-bounded command surface for Player, Automation and Integration actors, restricted to speech/pronunciation/Catalog/job permissions and recorded in the atomic audit snapshot. Catalog and pronunciation entries now carry the latest reviewer actor, authorization scope, timestamp and optional reason, with atomic persistence and OP WebUI serialization that does not expose player UUIDs. Milestone 2.5 is therefore not yet a complete multiplayer authorization feature.
 
+## Audio playback synchronization
+
+Playback synchronization uses the audio selected at start, including Controller playback. A compatible client entering a dimension can receive active speaker sessions, and obsolete downloads are invalidated on transition. [Verification and remaining coverage](e2e-phase5ef-verification.md)
+
 ## Build and modules
 
 - Target: Minecraft 1.20.1, Architectury 9.2.14, Forge 47.4.10, Fabric Loader 0.19.3.

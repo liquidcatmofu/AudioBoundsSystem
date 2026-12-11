@@ -53,7 +53,7 @@ Phase 5B〜5C の `node e2e/verify.mjs e2eTest --loader fabric --suite audio` �
 
 Phase 5D 修正後の `--suite dimension` は、修正前からの到着時同期の判定に加え、同じ座標の音源がある次元への往復と離脱時の解放を確認する。配布の互換性試験は `smokeTest --legacy-manifest` で旧版 JAR と現行 JAR の4組み合わせを起動する。[Phase 5D の実装と配布試験](e2e-phase5d-verification.md)
 
-`node e2e/verify.mjs e2eTest --loader fabric --suite integration` は、実クライアント 1 台でローカル WebUI の認証と接続終了時の無効化、固定応答の VOICEVOX 互換 HTTP サーバーを使った TTS 生成・配信・再生を確認する。実行には FFmpeg が必要。Forge では `--loader forge` を指定する。GitHub Actions の Real-client E2E で `suite=phase5` を選ぶと、通常の認可・配布回帰に続けて `audio`、`dimension`、`integration` を実行する。
+`node e2e/verify.mjs e2eTest --loader fabric --suite integration` は、実クライアント 1 台でローカル WebUI の認証と接続終了時の無効化、固定応答の VOICEVOX 互換 HTTP サーバーを使った TTS 生成・配信・再生を確認する。実行には FFmpeg が必要。Forge では `--loader forge` を指定する。GitHub Actions の Real-client E2E で `suite=phase5` を選ぶと、通常の認可・配布回帰に続けて `audio`、`dimension`、`integration` を実行する。[Phase 5E〜5F の検証記録](e2e-phase5ef-verification.md)
 
 `--loader` は `all|forge|fabric`、`--suite` は開発E2Eの `all|clean|persistence|minimal`、`--order` は `ab|ba`。GameTestはForgeだけに存在し、Fabricだけの空の成功は返さない。source directoryの大文字小文字を明示し、GradleとNode双方で実際の完了/成功が6件未満なら失敗する。verifyAllではloader選択にかかわらず既存Forge GameTestも維持する。
 

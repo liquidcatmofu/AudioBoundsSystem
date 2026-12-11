@@ -962,6 +962,10 @@ Sequence expansion is similarly isolated in `ControllerQueuePlan`. Tests verify 
 
 `AudioBoundsTest` covers normalized distances for sphere, box, cylinder and hemisphere bounds, including the hemisphere base. It also verifies every falloff curve is monotonic and exactly silent at and outside the configured boundary. This hard cutoff is required because dynamic speaker sounds use `Attenuation.NONE`; without it, the inverse-square curve remained audible everywhere at 10% volume.
 
+## Real-client audio and integration E2E
+
+The `audio`, `dimension`, and `integration` suites observe ABS playback, Minecraft SoundEngine, and OpenAL. The integration suite calls the production WebUI and TTS adapter through a local fixed-response HTTP server. [Commands and evidence](e2e-phase5ef-verification.md)
+
 ## Web session lifetime
 
 `WebSessionStoreTest` uses an injected clock to verify the exact eight-hour validity boundary and rejection immediately afterward. It also covers per-session invalidation, server-wide clearing, unknown tokens and null input without waiting or launching Minecraft.

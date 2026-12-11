@@ -67,6 +67,8 @@ public server.
 
 ## Playback behavior
 
+- [ ] Run Real-client E2E with `suite=phase5` for Forge and Fabric and record the outcome. [Phase 5 verification](e2e-phase5ef-verification.md)
+
 - [ ] Listener movement reaches silence at and outside every configured bounds shape.
 - [ ] LEVEL mode starts and stops with redstone state.
 - [ ] PULSE mode triggers only on a rising edge.
