@@ -91,7 +91,13 @@ public final class ServerLauncher {
                 boolean absOwned=creator.startsWith("io.github.liquidcatmofu.abs.")
                     || Arrays.stream(entry.getValue()).anyMatch(f->f.getClassName().startsWith("io.github.liquidcatmofu.abs."))
                     || thread.getName().toLowerCase(Locale.ROOT).startsWith("abs-");
-                if(thread.isDaemon()&&!absOwned) {dump.append("RUNTIME_DAEMON ").append(thread.getName()).append(" creator=").append(creator).append('\n');continue;}
+                var stack=Arrays.asList(entry.getValue());
+                boolean idleJdkService=thread.isDaemon() && (
+                    (origin.contains("sun.net.www.http.KeepAliveCache.put") && stack.stream().anyMatch(f->
+                        f.getClassName().equals("sun.net.www.http.KeepAliveCache") && f.getMethodName().equals("run")))
+                    || (origin.contains("java.lang.ProcessHandleImpl.completion") && stack.stream().anyMatch(f->
+                        f.getClassName().equals("java.util.concurrent.ThreadPoolExecutor") && f.getMethodName().equals("getTask"))));
+                if(thread.isDaemon()&&(!absOwned||idleJdkService)) {dump.append("RUNTIME_DAEMON ").append(thread.getName()).append(" creator=").append(creator).append('\n');continue;}
                 boolean transformer=!absOwned && (origin.contains("dev.architectury.transformer.transformers.classpath.ReadClasspathProviderImpl.read")
                     || (origin.contains("dev.architectury.transformer.shadowed.impl.dev.architectury.tinyremapper.TinyRemapper.readClassAsync")
                         && origin.contains("dev.architectury.transformer.handler.TinyRemapperPreparedTransformerHandler.prepare")))

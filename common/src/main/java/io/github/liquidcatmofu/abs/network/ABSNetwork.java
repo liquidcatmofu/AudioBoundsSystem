@@ -523,7 +523,8 @@ public final class ABSNetwork {
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, PLAY_AUDIO, (buf, ctx) -> {
             PlayAudioPacket packet = PlayAudioPacket.read(buf);
             long receivedAtNanos = System.nanoTime();
-            ClientPacketHandler.queuePlayback(ctx, () -> ClientPacketHandler.onLegacyPlay(packet, receivedAtNanos));
+            // Login catch-up can arrive before Forge publishes the new client player.
+            ctx.queue(() -> ClientPacketHandler.onLegacyPlay(packet, receivedAtNanos));
         });
 
         NetworkManager.registerReceiver(NetworkManager.Side.S2C, STOP_AUDIO, (buf, ctx) -> {
