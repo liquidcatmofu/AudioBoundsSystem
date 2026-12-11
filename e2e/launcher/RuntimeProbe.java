@@ -196,6 +196,7 @@ public final class RuntimeProbe {
                         String[] requestParts=Files.readString(request).trim().split("\\s+",7);
                         boolean audio=requestParts.length>1 && requestParts[1].equals("audio");
                         boolean web=client && requestParts.length==2 && requestParts[1].equals("web-session");
+                        boolean boundary=!client && requestParts.length>1 && requestParts[1].equals("audio-boundary");
                         String nonce=requestParts[0];
                         if(!nonce.equals(previous)) {
                             previous=nonce;String result;
@@ -205,6 +206,11 @@ public final class RuntimeProbe {
                                     try {
                                         if(audio)return client?clientAudio(bridge,nonce):serverAudio(bridge,nonce,requestParts);
                                         if(web)return localWebSession(bridge,nonce);
+                                        if(boundary){
+                                            if(requestParts.length!=4)throw new IllegalArgumentException("Expected boundary phase and window");
+                                            ServerLauncher.markAudioTransferBoundary(requestParts[3],requestParts[2]);
+                                            return "{\"nonce\":"+q(nonce)+",\"phase\":"+q(requestParts[2])+",\"window\":"+q(requestParts[3])+"}";
+                                        }
                                         if(client)return clientSnapshot(bridge,nonce);
                                         Object server=bridge.getMethod("server").invoke(null),players=call(server,"getPlayerList"),level=call(server,"overworld");
                                         StringBuilder dimensions=new StringBuilder();
@@ -219,7 +225,7 @@ public final class RuntimeProbe {
                                 if(snapshot instanceof CompletableFuture<?> pending)snapshot=pending.get(2,TimeUnit.SECONDS);
                                 result=String.valueOf(snapshot);
                             } catch(Exception error) {result="{\"nonce\":"+q(nonce)+",\"error\":"+q(error.toString())+"}";}
-                            String response=(audio||web) && nonce.matches("[0-9a-f-]{36}")
+                            String response=(audio||web||boundary) && nonce.matches("[0-9a-f-]{36}")
                                 ?"runtime-probe-"+nonce+(web?".private":".json")
                                 :web?"runtime-probe.private":"runtime-probe.json";
                             Path temp=Path.of(response+".tmp");Files.writeString(temp,result+"\n");Files.move(temp,Path.of(response),StandardCopyOption.REPLACE_EXISTING);

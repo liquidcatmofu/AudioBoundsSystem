@@ -21,6 +21,7 @@ import {startFixedProvider} from './scenarios/fixed-voicevox.mjs';
 import {authorizationScenario,persistenceScenario} from './scenarios/authorization.mjs';
 import {harness,installWorldFiles,setEnvironment,verifyEnvironment} from './scenarios/support.mjs';
 import {inputDigest,monitorInputs,pruneRuns} from './lib/records.mjs';
+import {countAudioTransferReads} from './lib/audio-transfer-reads.mjs';
 const exec=promisify(execFile);
 
 function options(argv) {
@@ -187,13 +188,20 @@ async function run(args,signals) {
       const windows=fixtures.find(entry=>entry.name==='audio')?.value.transferWindows;
       if(windows){
         const audioRun=serverRuns.find(run=>run.fixture==='audio');
-        const reads=await json(join(audioRun.cwd,'audio-transfer-reads.json'));
-        for(const {label,from,until,file,bytes,expected} of windows){
-          const observed=reads.filter(read=>read.file===file&&read.at>=from&&read.at<until)
-            .reduce((total,read)=>total+read.bytes,0);
-          const failure=observed!==expected*bytes;
-          record({testCase:`audio-server-reads: ${label}`,state:failure?'failed':'passed',observed,expected:expected*bytes});
-          if(failure){result.ok=false;result.errors.push({name:'AudioTransferReads',message:`${label}: expected ${expected*bytes} transfer bytes, observed ${observed}`});}
+        try {
+          const capture=await json(join(audioRun.cwd,'audio-transfer-reads.json'));
+          for(const {id,files} of countAudioTransferReads(capture,windows)){
+            const mismatches=files.filter(({expected,observed})=>observed!==expected);
+            record({testCase:`audio-server-reads: ${id}`,state:mismatches.length?'failed':'passed',files});
+            for(const {file,expected,observed} of mismatches){
+              result.ok=false;
+              result.errors.push({name:'AudioTransferReads',message:`${id}/${file}: expected ${expected} transfer bytes, observed ${observed}`});
+            }
+          }
+        } catch(error) {
+          record({testCase:'audio-server-reads: JFR boundaries',state:'failed',error:error.message});
+          result.ok=false;
+          result.errors.push(describeError(error));
         }
       }
       const crashes=(await filesBelow(join(session,'fixtures'))).filter(path=>path.includes('crash-reports')||/hs_err_pid/.test(path));

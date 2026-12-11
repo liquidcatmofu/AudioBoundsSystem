@@ -3,7 +3,7 @@ import {access, readFile, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileHash, root} from '../lib/util.mjs';
 import {harness} from './support.mjs';
-import {observe, playingSource} from './audio-observation.mjs';
+import {markAudioBoundary, observe, playingSource} from './audio-observation.mjs';
 import {openWebUi} from './web-session.mjs';
 
 const primary = {dimension: 'minecraft:overworld', x: 0, y: -60, z: 0};
@@ -138,10 +138,15 @@ export async function audioScenario(context) {
     await h.b.call('closeScreen');
   });
   const windows = [];
-  async function transferWindow(label, expected, fn) {
-    const from = Date.now();
+  async function transferWindow(id, count, fn, additional = []) {
+    await markAudioBoundary(h.serverDir, h.wait, 'begin', id);
     await fn();
-    windows.push({label, from, until:Date.now(), file:long.cacheFile, bytes:long.bytes, expected});
+    await h.wait(async () => {
+      const state = await serverSnapshot(primary);
+      return !state.playing && state.activeTransfers === 0 && state.outstandingTokens === 0;
+    }, 'server released playback, transfers and tokens before the JFR boundary');
+    await markAudioBoundary(h.serverDir, h.wait, 'end', id);
+    windows.push({id, files:[{file:long.cacheFile, expected:count*long.bytes}, ...additional]});
   }
   await h.check('audio-two-client-cold-playback', () => transferWindow('cold', 2, async () => {
     for (const dir of dirs)await assert.rejects(access(cache(dir,long)), {code:'ENOENT'});
@@ -170,14 +175,14 @@ export async function audioScenario(context) {
     await switchSignal(secondary,false);
     await switchSignal(primary,false);
     await waitForStop();
-  }));
+  }, [{file:alternate.cacheFile, expected:2*alternate.bytes}]));
   await h.check('audio-cache-hit-both-clients', () => transferWindow('warm', 0, async () => {
     await switchSignal(primary,true);
     await waitForPlayback(primary);
     await switchSignal(primary,false);
     await waitForStop();
   }));
-  await h.check('audio-corrupt-cache-recovery', () => transferWindow('corrupt client A', 1, async () => {
+  await h.check('audio-corrupt-cache-recovery', () => transferWindow('corrupt-client-a', 1, async () => {
     await writeFile(cache(context.clientDirs.a,long), await readFile(fixture('invalid')));
     await switchSignal(primary,true);
     await waitForPlayback(primary);
@@ -185,7 +190,7 @@ export async function audioScenario(context) {
     await switchSignal(primary,false);
     await waitForStop();
   }));
-  await h.check('audio-late-join-and-cache-reuse', () => transferWindow('late join', 0, async () => {
+  await h.check('audio-late-join-and-cache-reuse', () => transferWindow('late-join', 0, async () => {
     await switchSignal(primary,true);
     const [initial]=await waitForPlayback(primary);
     const first=playingSource(initial,primary);

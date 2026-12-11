@@ -3,14 +3,24 @@ import {randomUUID} from 'node:crypto';
 import {readFile, rename, unlink, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-export async function observe(dir, wait, kind, target) {
+export function observe(dir, wait, kind, target) {
+  const parameters = target ? [target.dimension, target.x, target.y, target.z] : [];
+  return probeRequest(dir, wait, kind, parameters);
+}
+
+export async function markAudioBoundary(dir, wait, phase, window) {
+  const response = await probeRequest(dir, wait, 'audio-boundary', [phase, window]);
+  assert.equal(response.phase, phase);
+  assert.equal(response.window, window);
+}
+
+async function probeRequest(dir, wait, kind, parameters) {
   const nonce = randomUUID();
   const request = join(dir, 'runtime-probe.request');
   const temporary = request + '.audio-tmp';
   const privateResponse = kind === 'web-session';
   const response = join(dir, `runtime-probe-${nonce}.${privateResponse ? 'private' : 'json'}`);
-  const parameters = target ? ` ${target.dimension} ${target.x} ${target.y} ${target.z}` : '';
-  await writeFile(temporary, `${nonce} ${kind}${parameters}`, {mode: 0o600});
+  await writeFile(temporary, [nonce, kind, ...parameters].join(' '), {mode: 0o600});
   try {
     await wait(async () => {
       try {

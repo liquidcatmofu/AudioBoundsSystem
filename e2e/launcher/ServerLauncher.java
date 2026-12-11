@@ -3,13 +3,39 @@ package abs.e2e;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
+import jdk.jfr.Event;
+import jdk.jfr.Name;
 import jdk.jfr.Recording;
+import jdk.jfr.StackTrace;
 import jdk.jfr.consumer.*;
 
 /** Test-only main. Unknown leaks fail, even after the Minecraft server stops. */
 public final class ServerLauncher {
+    @Name("abs.e2e.AudioTransferBoundary")
+    @StackTrace(false)
+    static final class AudioTransferBoundary extends Event {
+        String window;
+        String phase;
+    }
+
+    static void markAudioTransferBoundary(String window, String phase) {
+        if (!window.matches("[a-z][a-z0-9-]{0,31}") || !Set.of("begin", "end").contains(phase)) {
+            throw new IllegalArgumentException("Invalid audio transfer boundary");
+        }
+        var marker = new AudioTransferBoundary();
+        if (!marker.isEnabled()) throw new IllegalStateException("Audio transfer recording is disabled");
+        marker.window = window;
+        marker.phase = phase;
+        marker.commit();
+    }
+
+    private static String eventTime(Instant time) {
+        return quote(Long.toString(Math.addExact(Math.multiplyExact(time.getEpochSecond(), 1_000_000_000L), time.getNano())));
+    }
+
     private static final AtomicReference<Thread> server = new AtomicReference<>();
     private static final AtomicReference<Throwable> failure = new AtomicReference<>();
     private static boolean returned, ended, requested;
@@ -34,6 +60,7 @@ public final class ServerLauncher {
         try (Recording recording = new Recording()) {
             recording.enable("jdk.ThreadStart").withStackTrace();
             boolean audioReads=Boolean.getBoolean("abs.e2e.audioFileReads");
+            if(audioReads)recording.enable(AudioTransferBoundary.class).withoutThreshold();
             recording.setMaxSize(16 * 1024 * 1024); recording.start();
             long deadline = System.nanoTime() + Long.getLong("abs.e2e.startupTimeoutMillis", 120_000L) * 1_000_000L;
             Thread observer = new Thread(() -> {
@@ -64,7 +91,14 @@ public final class ServerLauncher {
             recording.stop(); recording.dump(Path.of("thread-origins.jfr"));
             Map<Long,List<String>> origins=new HashMap<>();
             var transferReads=new ArrayList<String>();
+            var transferBoundaries=new ArrayList<String>();
             for(RecordedEvent event:RecordingFile.readAllEvents(Path.of("thread-origins.jfr"))) {
+                if(audioReads && event.getEventType().getName().equals("abs.e2e.AudioTransferBoundary")){
+                    if(transferBoundaries.size()>=32)throw new IllegalStateException("Too many audio transfer boundaries");
+                    transferBoundaries.add("{\"window\":"+quote(event.getString("window"))+",\"phase\":"
+                        +quote(event.getString("phase"))+",\"at\":"+eventTime(event.getStartTime())+"}");
+                    continue;
+                }
                 if(audioReads && event.getEventType().getName().equals("jdk.FileRead")){
                     RecordedStackTrace trace=event.getStackTrace();
                     if(event.getLong("bytesRead")>0 && trace!=null && trace.getFrames().stream().anyMatch(frame->
@@ -72,8 +106,8 @@ public final class ServerLauncher {
                             && frame.getMethod().getName().equals("readAudio"))){
                         if(transferReads.size()>=256)throw new IllegalStateException("Too many audio transfer reads");
                         String name=Path.of(event.getString("path")).getFileName().toString();
-                        transferReads.add("{\"file\":"+quote(name)+",\"at\":"+event.getStartTime().toEpochMilli()
-                            +",\"bytes\":"+event.getLong("bytesRead")+"}");
+                        transferReads.add("{\"file\":"+quote(name)+",\"start\":"+eventTime(event.getStartTime())
+                            +",\"end\":"+eventTime(event.getEndTime())+",\"bytes\":"+event.getLong("bytesRead")+"}");
                     }
                     continue;
                 }
@@ -82,7 +116,8 @@ public final class ServerLauncher {
                 if(thread==null||trace==null||trace.isTruncated()) continue;
                 origins.put(thread.getJavaThreadId(),trace.getFrames().stream().map(f->f.getMethod().getType().getName()+"."+f.getMethod().getName()).toList());
             }
-            if(audioReads)Files.writeString(Path.of("audio-transfer-reads.json"),"["+String.join(",",transferReads)+"]\n");
+            if(audioReads)Files.writeString(Path.of("audio-transfer-reads.json"),
+                "{\"boundaries\":["+String.join(",",transferBoundaries)+"],\"reads\":["+String.join(",",transferReads)+"]}\n");
             StringBuilder dump=new StringBuilder("Server thread terminated; delegate main returned.\n");
             for(var entry:Thread.getAllStackTraces().entrySet()) {
                 Thread thread=entry.getKey(); if(thread==Thread.currentThread()) continue;
