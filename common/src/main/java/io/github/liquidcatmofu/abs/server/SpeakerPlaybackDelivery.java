@@ -60,7 +60,16 @@ public final class SpeakerPlaybackDelivery {
 
     public static void start(ServerPlayer player, BlockPos pos, SpeakerPlaybackSession session, long offsetMillis) {
         State state = connections.get(player.connection);
-        if (waitingForDestination(state)) return;
+        if (state != null) {
+            var level = player.serverLevel();
+            StartRoute route = state.routeStart(level.dimension().location(), level.getServer().getTickCount());
+            if (route == StartRoute.RENEW && current(player)) {
+                // A live, eligible start can replace an expired challenge. The accepted
+                // READY catches up from the active sessions, including this start.
+                openScope(player, level.dimension(), true);
+            }
+            if (route != StartRoute.SEND) return;
+        }
         FriendlyByteBuf buf = buffer();
         boolean scoped = scoped(state, session);
         if (scoped) {
@@ -73,7 +82,7 @@ public final class SpeakerPlaybackDelivery {
 
     public static void stop(ServerPlayer player, BlockPos pos, SpeakerPlaybackSession session) {
         State state = connections.get(player.connection);
-        if (waitingForDestination(state)) return;
+        if (state != null && state.waitingForDestination()) return;
         FriendlyByteBuf buf = buffer();
         boolean scoped = scoped(state, session);
         if (scoped) {
@@ -92,10 +101,6 @@ public final class SpeakerPlaybackDelivery {
         connections.clear();
     }
 
-    private static boolean waitingForDestination(State state) {
-        return state != null && state.transition && !state.ready;
-    }
-
     private static boolean scoped(State state, SpeakerPlaybackSession session) {
         return state != null && state.ready && session.id() > state.lastLegacyId;
     }
@@ -107,6 +112,8 @@ public final class SpeakerPlaybackDelivery {
     private static FriendlyByteBuf buffer() {
         return new FriendlyByteBuf(Unpooled.buffer());
     }
+
+    enum StartRoute { SEND, WAIT, RENEW }
 
     static final class State {
         private final PlaybackScope scope;
@@ -122,9 +129,22 @@ public final class SpeakerPlaybackDelivery {
         }
 
         boolean accept(PlaybackScope received, ResourceLocation dimension, int tick) {
-            if (ready || !scope.equals(received) || !scope.dimension().equals(dimension) || deadline - tick < 0) return false;
+            if (ready || !scope.equals(received) || !scope.dimension().equals(dimension) || expired(tick)) return false;
             ready = true;
             return true;
+        }
+
+        StartRoute routeStart(ResourceLocation dimension, int tick) {
+            if (!waitingForDestination()) return StartRoute.SEND;
+            return expired(tick) && scope.dimension().equals(dimension) ? StartRoute.RENEW : StartRoute.WAIT;
+        }
+
+        private boolean waitingForDestination() {
+            return transition && !ready;
+        }
+
+        private boolean expired(int tick) {
+            return deadline - tick < 0;
         }
     }
 }
