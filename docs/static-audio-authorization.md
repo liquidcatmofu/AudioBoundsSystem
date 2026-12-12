@@ -1,6 +1,6 @@
 # 静的 Audio Library の資源ベース認可
 
-Milestone 2.5 の確定仕様。ADR-034 と S1〜S10 は承認済み。A・B1・B2 レビュー後の実装範囲は C・D1・D2。D3 以降は未承認。C〜F・M が揃うまで通常サーバーの静的 Library は利用停止とする。旧版の開発ワールドをこの段階で運用しない。
+Milestone 2.5 の確定仕様。ADR-034 と S1〜S10 は承認済み。C・D1 の基本実装と D2 の制限は承認済み。D3 は純粋な判定まで実装し、[ルート管理と保存・復旧](static-library-d3-design.md) は設計レビュー待ち。C〜F・M が揃うまで通常サーバーの静的 Library は利用停止とする。旧版の開発ワールドをこの段階で運用しない。
 
 ## 1. 確定した契約
 
@@ -123,6 +123,10 @@ WRITE のみなら作成・編集の応答は成功の通知だけとする。�
 対象は同一サーバープロセスの標準管理サービスと Library の更新経路。外部ファイル編集や別プロセス、複数ファイルの電源断時の一括復旧は保証しない。未参照の再生ファイルは残り得る。静的キャッシュ GC は停止中。
 
 ### D2　管理と削除
+
+既知 ID の GET /api/library/{id}/permissions は CONFIGURE のみで利用できる。返すのは revision、organization、others、permissions、accessClass のみ。通常一覧、フォルダー詳細、項目と試聴には引き続き READ が必要。WRITE 単独の登録と編集にこの GET は不要。現行 WebUI の一覧は READ を持つ範囲に限られ、既知 ID を直接入力する管理画面は未実装。
+
+音源の DELETE は CONFIGURE を再確認し、項目 JSON の削除で登録解除を確定する。対象 ID に対応しない元ファイル名や非対応フォルダーは確定前に拒否する。元ファイルは排他区間外で通常ファイルだけを掃除し、削除例外は警告として記録する。掃除失敗でも登録解除の成功応答は変えず、自動再試行や静的キャッシュの削除はしない。
 
 権限変更は PATCH /api/library/{id}/permissions で revision と organization、others の権限名配列を指定する。Others への CONFIGURE 追加は confirmOthersConfigure、操作主体の権限縮小は confirmSelfLoss の明示確認を必要とする。既存の子に設定は伝播しない。Owner と組織 ID はこの操作では変更できない。
 

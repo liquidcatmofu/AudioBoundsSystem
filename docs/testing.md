@@ -1000,6 +1000,10 @@ BlockEntity NBT is the sole automatic restore source for Speakers and Audio Cont
 - `ABSLibraryAccessTest` checks all 64 masks, independent and combined operations, precedence, overlapping memberships, roles, departure, missing organization data and archive behavior. `LibraryFolderMetadataTest` covers all masks on disk, child copies, stale revisions, missing and malformed fields, version rejection, non-destructive legacy refusal, cache retention and the publication barrier. Existing authorization compatibility, organization and transfer suites ran unchanged.
 - `node --test e2e/tests/*.test.mjs` passed all 60 runner tests. Changed JavaScript files passed `node --check`. These are not real-client results. Phase 5 and PCM suites are deferred until normal Library access is authorized and wired. No release acceptance is claimed.
 
+## Static Library D3 policy review
+
+Windows, 2026-12-13. `gradlew.bat test build :forge:runGameTestServer --rerun-tasks` passed 319 unit tests (authorization-api 3, authorization-core 7, common 272, tts-addon 37) and six required Forge GameTests. The added cases cover the CONFIGURE-only projection, cleanup I/O failure after deregistration, preservation of unsupported data, bilateral approvals, stale requests, lost rights, association and unlink. WRITE-only and RBAC tests ran in the same suite. The HTTP tests use the existing isolated dispatch path. No real-client E2E, durable transfer, recovery or OP audit verification is claimed.
+
 ## Static Library C/D1/D2 review
 
 Local changes based on `ed5ef94724ed34997030ee92e92e9fe7097dc454` on `docs/post-phase6-audit`. Windows, Java 17. [Staged permissions and limitations](static-audio-authorization.md).

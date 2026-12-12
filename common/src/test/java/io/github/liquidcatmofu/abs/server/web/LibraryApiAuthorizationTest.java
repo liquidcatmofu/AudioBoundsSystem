@@ -1,18 +1,22 @@
 package io.github.liquidcatmofu.abs.server.web;
 
 import com.google.gson.JsonParser;
+import io.github.liquidcatmofu.abs.authorization.ManagementState;
 import io.github.liquidcatmofu.abs.library.*;
 import io.github.liquidcatmofu.abs.server.ServerAudioCache;
 import io.github.liquidcatmofu.abs.ttsbridge.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -175,6 +179,75 @@ class LibraryApiAuthorizationTest {
         call(guestSession, "DELETE", path, "", 200);
         assertFalse(Files.exists(metadata));
         assertEquals("OggS", Files.readString(cache));
+    }
+
+    @Test void configureOnlyReadsOnlyThePermissionProjectionForAKnownId() throws Exception {
+        String path = "/" + child + "/permissions";
+        call(ownerSession, "POST", "/" + child + "/tts", tts("secret"), 201);
+        configure(ownerSession, child, 0, "\"WRITE\"", "", 200);
+        call(guestSession, "GET", path, "", 404);
+        configure(ownerSession, child, 1, "\"CONFIGURE\"", ",\"confirmOthersConfigure\":true", 200);
+        var json = JsonParser.parseString(call(guestSession, "GET", path, "", 200)).getAsJsonObject();
+        assertEquals(Set.of("revision", "organization", "others", "permissions", "accessClass"), json.keySet());
+        assertEquals("OTHERS", json.get("accessClass").getAsString());
+        assertEquals("[]", json.get("organization").toString());
+        assertEquals("[\"CONFIGURE\"]", json.get("others").toString());
+        assertEquals(json.get("others"), json.get("permissions"));
+        assertFalse(call(guestSession, "GET", "", "", 200).contains(child));
+        for (String suffix : List.of("", "/audio", "/sequences", "/tts", "/permissions/extra"))
+            call(guestSession, "GET", "/" + child + suffix, "", 404);
+        configure(guestSession, child, json.get("revision").getAsLong(), "\"READ\"", ",\"confirmSelfLoss\":true", 200);
+        call(guestSession, "GET", path, "", 404);
+    }
+
+    @Test void cleanupFailureAfterUnregisterDoesNotReportFailedDeletion() throws Exception {
+        Path dir = ABSLibrary.getRoot().resolve(child).resolve("audio");
+        Path metadata = Files.writeString(dir.resolve("tone.json"), "{\"id\":\"tone\",\"srcFile\":\"tone.src.wav\"}");
+        Path source = Files.writeString(dir.resolve("tone.src.wav"), "original");
+        AtomicBoolean attempted = new AtomicBoolean();
+        var failing = new LibraryApiHandler(id -> new LibraryApiHandler.Identity("Player", false), path -> {
+            assertEquals(source, path);
+            assertFalse(Thread.holdsLock(ManagementState.class));
+            assertFalse(Thread.holdsLock(ABSLibrary.class));
+            assertFalse(Files.exists(metadata));
+            attempted.set(true);
+            throw new IOException("injected cleanup failure");
+        });
+        String path = "/" + child + "/audio/tone";
+        var exchange = request(ownerSession, "DELETE", path, "");
+        failing.dispatch(exchange, true);
+        assertTrue(attempted.get());
+        assertEquals(200, exchange.getResponseCode());
+        assertEquals("{\"deleted\":true}", new String(exchange.responseBytes(), StandardCharsets.UTF_8));
+        ABSLibrary.init(world);
+        assertTrue(LibraryAudio.load(child, "tone").isEmpty());
+        call(ownerSession, "DELETE", path, "", 404);
+        assertEquals("original", Files.readString(source));
+    }
+
+    @Test void rejectedDeletionLeavesMetadataAndUnrecognizedFilesIntact() throws Exception {
+        Path dir = ABSLibrary.getRoot().resolve(child).resolve("audio");
+        Path source = Files.writeString(dir.resolve("tone.src.wav"), "original");
+        Path metadata = dir.resolve("tone.json");
+        String path = "/" + child + "/audio/tone";
+        for (String data : List.of("broken", "{\"id\":\"other\"}", "{\"id\":\"tone\",\"srcFile\":\"tone.src.x/../tone.src.wav\"}")) {
+            Files.writeString(metadata, data);
+            call(ownerSession, "DELETE", path, "", 404);
+            assertEquals(data, Files.readString(metadata));
+            assertEquals("original", Files.readString(source));
+        }
+        Files.writeString(metadata, "{\"id\":\"tone\",\"srcFile\":\"tone.src.wav\"}");
+        Path folder = dir.getParent().resolve("meta.json");
+        String supported = Files.readString(folder);
+        Files.writeString(folder, "{\"schemaVersion\":99}");
+        call(ownerSession, "DELETE", path, "", 404);
+        assertEquals("{\"schemaVersion\":99}", Files.readString(folder));
+        assertTrue(Files.exists(metadata));
+        assertTrue(Files.exists(source));
+        Files.writeString(folder, supported);
+        call(ownerSession, "DELETE", path, "", 200);
+        assertFalse(Files.exists(metadata));
+        assertFalse(Files.exists(source));
     }
 
     @Test void configureOnlyCanDeleteAnEmptyLeafButCannotDeleteItsParent() throws Exception {

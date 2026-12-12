@@ -122,32 +122,24 @@ public final class LibraryAudio {
         }
     }
 
-    public static boolean delete(String folderId, String audioId) throws IOException {
-        AudioEntry entry = load(folderId, audioId).orElse(null);
-        if (entry == null) return false;
+    /** Commit under LibraryAccess.locked. Only the original upload may be cleaned up afterwards. */
+    public static Optional<Path> unregister(String folderId, String audioId) throws IOException {
+        AudioEntry entry = load(folderId, audioId).orElseThrow(LibraryAccess.Denied::new);
         Path dir = audioDir(folderId);
-        // Unpublish first. Cache files may still be in use by an active playback session.
-        Files.delete(dir.resolve(audioId + ".json"));
-        if (entry.srcFile != null && entry.srcFile.startsWith(audioId + ".src.")) {
-            Optional<Path> source = resolveDirectChild(dir, entry.srcFile);
-            if (source.isPresent()) Files.deleteIfExists(source.get());
+        Optional<Path> source = Optional.empty();
+        if (entry.srcFile != null) {
+            String prefix = audioId + ".src.";
+            if (!entry.srcFile.startsWith(prefix) || !entry.srcFile.substring(prefix.length()).matches("[a-z0-9]+")) {
+                throw new LibraryAccess.Denied();
+            }
+            source = Optional.of(dir.resolve(entry.srcFile));
         }
-        return true;
+        Files.delete(dir.resolve(audioId + ".json"));
+        return source;
     }
 
     public static Optional<Path> cacheFilePath(AudioEntry entry) {
         return entry == null ? Optional.empty() : ServerAudioCache.resolve(entry.cacheFile);
-    }
-
-    private static Optional<Path> resolveDirectChild(Path directory, String fileName) {
-        if (directory == null || fileName == null || fileName.isBlank()) return Optional.empty();
-        try {
-            Path root = directory.toAbsolutePath().normalize();
-            Path resolved = root.resolve(fileName).normalize();
-            return root.equals(resolved.getParent()) ? Optional.of(resolved) : Optional.empty();
-        } catch (RuntimeException e) {
-            return Optional.empty();
-        }
     }
 
     // ── helpers ────────────────────────────────────────

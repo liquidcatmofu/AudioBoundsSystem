@@ -40,6 +40,10 @@ public final class LibraryApiHandler implements HttpHandler {
     private final Semaphore synthesisSlots = new Semaphore(2);
     private final Function<UUID, Identity> online;
 
+    @FunctionalInterface
+    interface SourceCleaner { void delete(Path path) throws IOException; }
+    private final SourceCleaner cleaner;
+
     record Identity(String name, boolean operator) {}
 
     public LibraryApiHandler(MinecraftServer server) {
@@ -51,6 +55,11 @@ public final class LibraryApiHandler implements HttpHandler {
     }
 
     LibraryApiHandler(Function<UUID, Identity> online) {
+        this(online, Files::deleteIfExists);
+    }
+
+    LibraryApiHandler(Function<UUID, Identity> online, SourceCleaner cleaner) {
+        this.cleaner = cleaner;
         this.online = online;
     }
 
@@ -149,7 +158,7 @@ public final class LibraryApiHandler implements HttpHandler {
     private static Object folderJson(LibraryAccess.View view, String id) {
         var ticket = view.require(id, READ);
         var folder = view.visible(id);
-        JsonObject json = new JsonObject();
+        JsonObject json = permissionJson(ticket);
         json.addProperty("id", id);
         json.addProperty("displayName", folder.displayName());
         json.addProperty("parentId", folder.parentId());
@@ -159,6 +168,12 @@ public final class LibraryApiHandler implements HttpHandler {
             json.addProperty("ownerName", folder.ownerName());
             json.addProperty("ownerUuid", folder.ownerUuid().toString());
         }
+        return json;
+    }
+
+    private static JsonObject permissionJson(LibraryAccess.Ticket ticket) {
+        var folder = ticket.folder();
+        JsonObject json = new JsonObject();
         json.addProperty("revision", folder.revision());
         json.add("permissions", GSON.toJsonTree(names(ticket.access().permissions())));
         json.addProperty("accessClass", ticket.access().kind().name());
@@ -217,6 +232,10 @@ public final class LibraryApiHandler implements HttpHandler {
 
     private void read(HttpExchange exchange, LibraryAccess actor, String folder, String type,
                       String id, boolean preview) throws IOException {
+        if (type.equals("permissions") && id == null) {
+            respond(exchange, 200, permissionJson(actor.begin(folder, CONFIGURE)));
+            return;
+        }
         var view = actor.viewForRead();
         view.require(folder, READ);
         if (preview) {
@@ -332,19 +351,30 @@ public final class LibraryApiHandler implements HttpHandler {
             actor.deleteEmptyFolder(plan);
         } else {
             if (id == null) throw new IllegalArgumentException();
-            actor.locked(v -> {
+            Optional<Path> source = actor.locked(v -> {
                 v.require(folder, CONFIGURE);
+                if (type.equals("audio")) return LibraryAudio.unregister(folder, id);
                 boolean deleted = switch (type) {
-                    case "audio" -> LibraryAudio.delete(folder, id);
                     case "tts" -> LibraryTts.delete(folder, id);
                     case "sequences" -> LibrarySequence.delete(folder, id);
                     default -> false;
                 };
                 if (!deleted) throw new LibraryAccess.Denied();
-                return null;
+                return Optional.empty();
             });
+            source.ifPresent(this::cleanSource);
         }
         respond(exchange, 200, Map.of("deleted", true));
+    }
+
+    private void cleanSource(Path path) {
+        try {
+            if (Files.isSymbolicLink(path.getParent()) || Files.isSymbolicLink(path.getParent().getParent())
+                    || !Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+            cleaner.delete(path);
+        } catch (IOException | SecurityException failure) {
+            AudioBoundsSystem.LOGGER.warn("ABS: audio unregistered, could not remove source {}", path, failure);
+        }
     }
 
     private static void respond(HttpExchange exchange, int status, Object result) throws IOException {
