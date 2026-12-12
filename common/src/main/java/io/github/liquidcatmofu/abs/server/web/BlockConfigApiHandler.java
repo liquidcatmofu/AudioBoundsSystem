@@ -11,9 +11,8 @@ import io.github.liquidcatmofu.abs.blockentity.AudioControllerBlockEntity;
 import io.github.liquidcatmofu.abs.blockentity.SpeakerBlockEntity;
 import io.github.liquidcatmofu.abs.config.SpeakerTomlConfig;
 import io.github.liquidcatmofu.abs.library.ABSLibrary;
-import io.github.liquidcatmofu.abs.library.LibraryAudio;
+import io.github.liquidcatmofu.abs.library.LibraryAccess;
 import io.github.liquidcatmofu.abs.library.LibraryRef;
-import io.github.liquidcatmofu.abs.library.LibraryTts;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -75,11 +74,11 @@ public class BlockConfigApiHandler implements HttpHandler {
         try {
             switch (sub) {
                 case "/speakers", "/speakers/" -> {
-                    if ("GET".equals(method)) handleListSpeakers(exchange);
+                    if ("GET".equals(method)) handleListSpeakers(exchange, playerUuid);
                     else WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
                 }
                 case "/speakers/assign" -> {
-                    if ("POST".equals(method)) handleAssignSpeaker(exchange);
+                    if ("POST".equals(method)) handleAssignSpeaker(exchange, playerUuid);
                     else WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
                 }
                 case "/speakers/rename" -> {
@@ -106,7 +105,7 @@ public class BlockConfigApiHandler implements HttpHandler {
 
     // ── Speakers ──────────────────────────────────────────────────────────────
 
-    private void handleListSpeakers(HttpExchange exchange) throws IOException {
+    private void handleListSpeakers(HttpExchange exchange, UUID playerUuid) throws IOException {
         Path speakersRoot = speakersRoot();
         List<JsonObject> result = new ArrayList<>();
 
@@ -115,7 +114,7 @@ public class BlockConfigApiHandler implements HttpHandler {
                 stream.filter(p -> p.toString().endsWith(".toml"))
                       .sorted()
                       .forEach(toml -> {
-                          JsonObject entry = parseSpeakerToml(speakersRoot, toml);
+                          JsonObject entry = parseSpeakerToml(speakersRoot, toml, playerUuid);
                           if (entry != null) result.add(entry);
                       });
             }
@@ -124,7 +123,7 @@ public class BlockConfigApiHandler implements HttpHandler {
         WebAuthHelper.sendJson(exchange, 200, GSON.toJson(result));
     }
 
-    private JsonObject parseSpeakerToml(Path speakersRoot, Path toml) {
+    private JsonObject parseSpeakerToml(Path speakersRoot, Path toml, UUID playerUuid) {
         try {
             // 相対パス構造: {namespace}/{dimPath}/{x}_{y}_{z}.toml
             Path rel = speakersRoot.relativize(toml);
@@ -155,7 +154,7 @@ public class BlockConfigApiHandler implements HttpHandler {
             }
 
             // audioRef から表示名を解決
-            String audioDisplayName = resolveAudioDisplayName(audioRef);
+            String audioDisplayName = resolveAudioDisplayName(audioRef, playerUuid);
 
             JsonObject obj = new JsonObject();
             obj.addProperty("dim", dim);
@@ -175,20 +174,16 @@ public class BlockConfigApiHandler implements HttpHandler {
     }
 
     /** lib: 参照から音声エントリの displayName を取得する。解決できなければ空文字を返す。 */
-    private static String resolveAudioDisplayName(String ref) {
-        if (ref == null || ref.isBlank() || !LibraryRef.isLibRef(ref)) return "";
-        String body  = ref.substring(LibraryRef.PREFIX.length());
-        String[] parts = body.split("/", 3);
-        if (parts.length != 3 || !ABSLibrary.canResolve(parts[0])) return "";
-        String folderId = parts[0], type = parts[1], entryId = parts[2];
-        return switch (type) {
-            case "audio" -> LibraryAudio.load(folderId, entryId).map(e -> e.displayName).orElse("");
-            case "tts"   -> LibraryTts.load(folderId, entryId).map(e -> e.displayName).orElse("");
-            default -> "";
-        };
+    private String resolveAudioDisplayName(String ref, UUID playerUuid) {
+        if (!ABSLibrary.isPublished() || !LibraryRef.isLibRef(ref)) return "";
+        try {
+            return new LibraryAccess(playerUuid, () -> isOp(playerUuid)).viewForRead().displayName(ref);
+        } catch (LibraryAccess.Denied hidden) {
+            return "";
+        }
     }
 
-    private void handleAssignSpeaker(HttpExchange exchange) throws IOException {
+    private void handleAssignSpeaker(HttpExchange exchange, UUID playerUuid) throws IOException {
         JsonObject body = readJson(exchange);
         if (body == null || !body.has("dim") || !body.has("x") || !body.has("y") || !body.has("z") || !body.has("audioRef")) {
             WebAuthHelper.sendError(exchange, 400, "Missing dim/x/y/z/audioRef");
@@ -241,7 +236,7 @@ public class BlockConfigApiHandler implements HttpHandler {
         // 解決した audioDisplayName を含めてレスポンスを返す
         JsonObject resp = new JsonObject();
         resp.addProperty("ok", true);
-        resp.addProperty("audioDisplayName", resolveAudioDisplayName(audioRef));
+        resp.addProperty("audioDisplayName", resolveAudioDisplayName(audioRef, playerUuid));
         WebAuthHelper.sendJson(exchange, 200, GSON.toJson(resp));
     }
 

@@ -40,7 +40,7 @@ public final class ABSLibrary {
         }
     }
 
-    /** B2 review barrier. Remove only after every operation enforces the resource policy. */
+    /** C/D review barrier. Remove only after every operation enforces the resource policy. */
     public static boolean isPublished() {
         return false;
     }
@@ -71,7 +71,11 @@ public final class ABSLibrary {
     }
 
     static LibraryFolder readFolder(String id) throws IOException {
-        return LibraryFolderMetadata.read(directory(id).resolve("meta.json"), id);
+        Path dir = directory(id);
+        for (String category : List.of("audio", "tts", "sequences")) {
+            if (Files.isSymbolicLink(dir.resolve(category))) throw new IOException("Linked entry directory");
+        }
+        return LibraryFolderMetadata.read(dir.resolve("meta.json"), id);
     }
 
     public static Optional<LibraryFolder> loadFolder(String id) {
@@ -129,12 +133,21 @@ public final class ABSLibrary {
         return saveFolder(folder.renamed(name));
     }
 
-    // No player-facing decisions or listings before C. In particular OP does not bypass staging.
     public static FolderAccess access(LibraryFolder folder, UUID player, boolean operator) {
-        return FolderAccess.DENIED;
+        if (!isPublished() || folder == null || player == null) return FolderAccess.DENIED;
+        try {
+            return new LibraryAccess(player, () -> operator).begin(folder.id(), FolderAccess.Permission.READ).access();
+        } catch (IOException | LibraryAccess.Denied unavailable) {
+            return FolderAccess.DENIED;
+        }
     }
 
     public static List<LibraryFolder> listAccessible(UUID player, boolean operator) {
-        return List.of();
+        if (!isPublished() || player == null) return List.of();
+        try {
+            return new LibraryAccess(player, () -> operator).list();
+        } catch (IOException | LibraryAccess.Denied unavailable) {
+            return List.of();
+        }
     }
 }

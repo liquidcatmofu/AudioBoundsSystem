@@ -1,8 +1,12 @@
 # ABS / TTS Addon Implementation Status
 
-## Static Library B2 review — 2026-12-13
+## Static Library C/D1/D2 review
 
-A, B1 and B2 implement the [approved resource contract](static-audio-authorization.md) through pure class selection and versioned folder storage. C and later stages await approval. **This intermediate build is not for normal Library use.** Authenticated Library HTTP requests return 503, in-game Library listings are empty, and normal servers cannot resolve static playback. Only the isolated Forge GameTest server can resolve versioned fixtures. Opening the dashboard no longer creates a folder. The legacy sharing editor and route have been removed.
+READ, WRITE and CONFIGURE are implemented behind the existing publication barrier. Normal servers still return 503 for authenticated Library requests and expose no static listing or playback. There is no static GC. Permissions use the existing directory snapshot and the ABS folder policy. Media publication is ordered with management transactions. Only empty leaf folders can be detached. Recursive deletion remains disabled because multi-directory recovery is unresolved. See [the staged behavior and limits](static-audio-authorization.md) and [verification](testing.md#static-library-cd1d2-review). D3, E, F and M remain pending.
+
+## Static Library B2 review — 2026-12-13 (historical)
+
+A, B1 and B2 implement the [approved resource contract](static-audio-authorization.md) through pure class selection and versioned folder storage. This checkpoint preceded C/D1/D2 approval. **This intermediate build is not for normal Library use.** Authenticated Library HTTP requests return 503, in-game Library listings are empty, and normal servers cannot resolve static playback. Only the isolated Forge GameTest server can resolve versioned fixtures. Opening the dashboard no longer creates a folder. The legacy sharing editor and route have been removed.
 
 Unversioned folders, allowedPlayers and unknown versions are rejected with diagnostics. There is no migration. Root-level static cache sweeping is suspended to avoid deleting files referenced by rejected folders. Dynamic Speech asset maintenance remains separate. The earlier feature inventory and Phase 5/6 playback results describe the pre-B2 baseline. See the [B2 verification record](testing.md#static-library-b2-review) for current coverage.
 

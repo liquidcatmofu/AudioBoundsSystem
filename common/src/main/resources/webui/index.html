@@ -78,9 +78,18 @@
         </div>
       </div>
 
+      <div class="card" id="permission-card" hidden>
+        <h3>フォルダーの権限</h3>
+        <p>直下の音源・TTS・シーケンスに適用します。既存の子フォルダーには反映されません。</p>
+        <p class="hint">READ は閲覧・試聴、WRITE は作成・編集、CONFIGURE は削除・権限管理を許可します。</p>
+        <div id="permission-fields"></div>
+        <p id="permission-warning" class="error-msg" role="alert" hidden></p>
+        <button id="save-permissions" class="btn btn-primary">権限を保存</button>
+      </div>
+
       <div class="card danger-zone" id="delete-card">
         <h3>危険な操作</h3>
-        <button id="btn-delete-folder" class="btn btn-danger">このフォルダを削除</button>
+        <button id="btn-delete-folder" class="btn btn-danger">空のフォルダーを削除</button>
       </div>
     </section>
   </main>

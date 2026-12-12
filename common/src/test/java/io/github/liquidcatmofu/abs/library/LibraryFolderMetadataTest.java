@@ -115,8 +115,11 @@ class LibraryFolderMetadataTest {
         assertTrue(LibrarySequence.load(owner.toString(), "legacy").isEmpty());
         assertFalse(LibrarySequence.delete(owner.toString(), "legacy"));
         assertThrows(IOException.class, () -> LibrarySequence.create(owner.toString(), "New", List.of(), owner));
-        assertThrows(IOException.class, () -> LibraryAudio.importAudio(owner.toString(), new byte[0], "a", owner));
-        assertThrows(IOException.class, () -> LibraryTts.create(owner.toString(), "New", null, "", new byte[0], owner));
+        LibraryAccess actor = new LibraryAccess(owner, () -> true);
+        assertThrows(LibraryAccess.Denied.class, () -> LibraryAudio.importAudio(actor, owner.toString(),
+                new java.io.ByteArrayInputStream(new byte[0]), 10, "a"));
+        assertThrows(LibraryAccess.Denied.class, () -> LibraryTts.synthesize(actor, actor.begin(owner.toString(), FolderAccess.Permission.WRITE),
+                null, "New", null, "", null));
         assertEquals("{}", Files.readString(entry));
         assertFalse(Files.exists(metadata.resolveSibling("audio")));
         assertFalse(Files.exists(metadata.resolveSibling("tts")));

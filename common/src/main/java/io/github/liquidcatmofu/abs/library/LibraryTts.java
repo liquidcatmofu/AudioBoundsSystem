@@ -4,10 +4,9 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
 import io.github.liquidcatmofu.abs.audio.AudioContent;
-import io.github.liquidcatmofu.abs.audio.OggAudioDuration;
-import io.github.liquidcatmofu.abs.io.AtomicFiles;
 import io.github.liquidcatmofu.abs.server.ServerAudioCache;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSSynthesisRequest;
+import io.github.liquidcatmofu.abs.ttsbridge.TTSBridge;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -33,12 +32,13 @@ public final class LibraryTts {
         List<TtsEntry> result = new ArrayList<>();
         if (ABSLibrary.loadFolder(folderId).isEmpty()) return result;
         Path dir = ttsDir(folderId);
-        if (!Files.isDirectory(dir)) return result;
+        if (!Files.isDirectory(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return result;
         try (Stream<Path> files = Files.list(dir)) {
             files.filter(p -> p.getFileName().toString().endsWith(".json")).forEach(p -> {
                 try {
-                    result.add(GSON.fromJson(Files.readString(p, StandardCharsets.UTF_8), TtsEntry.class));
-                } catch (IOException | RuntimeException e) {
+                    String name = p.getFileName().toString();
+                    load(folderId, name.substring(0, name.length() - 5)).ifPresent(result::add);
+                } catch (RuntimeException e) {
                     AudioBoundsSystem.LOGGER.error("ABS: failed to read tts metadata {}", p, e);
                 }
             });
@@ -54,138 +54,70 @@ public final class LibraryTts {
             return Optional.empty();
         }
         Path meta = ttsDir(folderId).resolve(id + ".json");
-        if (!Files.exists(meta)) return Optional.empty();
+        if (Files.isSymbolicLink(meta.getParent()) || !Files.isRegularFile(meta, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
         try {
-            return Optional.ofNullable(GSON.fromJson(Files.readString(meta, StandardCharsets.UTF_8), TtsEntry.class));
+            return Optional.ofNullable(GSON.fromJson(Files.readString(meta, StandardCharsets.UTF_8), TtsEntry.class)).filter(entry -> id.equals(entry.id));
         } catch (IOException | RuntimeException e) {
             return Optional.empty();
         }
     }
 
-    /** 合成済みの ogg を保存し、メタデータ（スクリプト込み）を書き出す。 */
-    public static synchronized TtsEntry create(String folderId, String displayName, TTSSynthesisRequest req,
-                                               String speakerName, byte[] ogg, UUID creator) throws IOException {
-        ABSLibrary.readFolder(folderId);
-        Path dir = ttsDir(folderId);
-        Files.createDirectories(dir);
+    public record Synthesis(TtsEntry entry, boolean duplicate) {}
 
-        AudioContent.requireOgg(ogg);
-        TtsEntry duplicate = findByRequest(folderId, req).orElse(null);
-        if (duplicate != null) {
-            return duplicate;
-        }
-        String contentHash = AudioContent.sha256(ogg);
-
-        String id = UUID.randomUUID().toString();
-        String cacheFile = id + "-" + contentHash.substring(0, 16) + ".ogg";
-        Path cachePath = ServerAudioCache.getDirectory().resolve(cacheFile);
-        Path metadataPath = dir.resolve(id + ".json");
-        boolean committed = false;
-        try {
-            AtomicFiles.write(cachePath, ogg);
-
-            long durationTicks;
-            try {
-                durationTicks = OggAudioDuration.readDurationTicks(cachePath);
-            } catch (IOException e) {
-                durationTicks = 0;
+    /** Synthesis and media staging run outside both authorization monitors. */
+    public static Synthesis synthesize(LibraryAccess actor, LibraryAccess.Ticket ticket, String updateId,
+                                      String displayName, TTSSynthesisRequest req, String speakerName,
+                                      TTSBridge bridge) throws Exception {
+        String folder = ticket.folder().id();
+        boolean create = updateId == null;
+        TtsEntry previous = create ? null : load(folder, updateId).orElseThrow(LibraryAccess.Denied::new);
+        String expected = GSON.toJson(previous);
+        if (create && ticket.access().allows(FolderAccess.Permission.READ)) {
+            TtsEntry duplicate = findByRequest(folder, req).orElse(null);
+            if (duplicate != null) {
+                return new Synthesis(actor.publish(ticket, v -> load(folder, duplicate.id)
+                        .filter(e -> sameSynthesisRequest(e, req)).orElseThrow(LibraryAccess.Conflict::new)), true);
             }
-
-            TtsEntry entry = new TtsEntry();
+        }
+        String id = create ? UUID.randomUUID().toString() : updateId;
+        try (PreparedMedia media = PreparedMedia.stage(id, bridge.synthesize(req))) {
+            TtsEntry entry = create ? new TtsEntry() : previous;
             entry.id = id;
-            entry.displayName = (displayName == null || displayName.isBlank())
-                    ? trimForName(req.text) : displayName;
+            entry.displayName = displayName == null || displayName.isBlank() ? trimForName(req.text) : displayName;
             entry.engineId = req.engineId;
             entry.speakerId = req.speakerId;
             entry.speakerName = speakerName;
             entry.text = req.text;
             entry.params = req.params;
-            entry.cacheFile = cacheFile;
-            entry.contentHash = contentHash;
-            entry.durationTicks = durationTicks;
-            entry.createdBy = creator.toString();
-            entry.createdAt = System.currentTimeMillis();
-
-            AtomicFiles.writeString(metadataPath, GSON.toJson(entry), StandardCharsets.UTF_8);
-            committed = true;
-            return entry;
-        } finally {
-            if (!committed) {
-                Files.deleteIfExists(metadataPath);
-                Files.deleteIfExists(cachePath);
+            entry.cacheFile = media.fileName();
+            entry.contentHash = media.hash();
+            entry.durationTicks = media.duration();
+            if (create) {
+                entry.createdBy = actor.player().toString();
+                entry.createdAt = System.currentTimeMillis();
             }
-        }
-    }
-
-    /** 既存エントリを再合成して上書き保存する（ID・cacheFile は維持）。 */
-    public static synchronized TtsEntry update(String folderId, String id, String displayName,
-                                               TTSSynthesisRequest req, String speakerName, byte[] ogg) throws IOException {
-        if (!ABSLibrary.isSafeId(folderId) || !ABSLibrary.isSafeId(id)) {
-            throw new IOException("Invalid TTS entry path");
-        }
-        TtsEntry entry = load(folderId, id)
-                .orElseThrow(() -> new IOException("TTS entry not found: " + id));
-
-        AudioContent.requireOgg(ogg);
-        String contentHash = AudioContent.sha256(ogg);
-        String oldCacheFile = entry.cacheFile;
-        String newCacheFile = id + "-" + contentHash.substring(0, 16) + ".ogg";
-        Path cachePath = ServerAudioCache.getDirectory().resolve(newCacheFile);
-        AtomicFiles.write(cachePath, ogg);
-
-        long durationTicks;
-        try {
-            durationTicks = OggAudioDuration.readDurationTicks(cachePath);
-        } catch (IOException e) {
-            durationTicks = 0;
-        }
-
-        entry.engineId = req.engineId;
-        entry.speakerId = req.speakerId;
-        entry.speakerName = speakerName;
-        entry.text = req.text;
-        entry.params = req.params;
-        entry.cacheFile = newCacheFile;
-        entry.contentHash = contentHash;
-        entry.durationTicks = durationTicks;
-        if (displayName != null && !displayName.isBlank()) {
-            entry.displayName = displayName;
-        } else {
-            entry.displayName = trimForName(req.text);
-        }
-
-        try {
-            AtomicFiles.writeString(ttsDir(folderId).resolve(id + ".json"),
-                    GSON.toJson(entry), StandardCharsets.UTF_8);
-            if (oldCacheFile != null && !oldCacheFile.equals(newCacheFile)) {
-                Optional<Path> oldCachePath = ServerAudioCache.resolve(oldCacheFile);
-                if (oldCachePath.isPresent()) Files.deleteIfExists(oldCachePath.get());
+            // Serialize only final deduplication among TTS writers. The directory scan and Ogg
+            // header reads must not block membership changes or other Library operations.
+            synchronized (LibraryTts.class) {
+                TtsEntry duplicate = create ? findByRequest(folder, req).orElse(null) : null;
+                return actor.publish(ticket, v -> {
+                    if (duplicate != null) {
+                        return new Synthesis(load(folder, duplicate.id).filter(e -> sameSynthesisRequest(e, req))
+                                .orElseThrow(LibraryAccess.Conflict::new), true);
+                    }
+                    if (!create && !expected.equals(GSON.toJson(load(folder, id).orElse(null)))) {
+                        throw new LibraryAccess.Conflict();
+                    }
+                    media.publish(ttsDir(folder).resolve(id + ".json"), GSON.toJson(entry));
+                    return new Synthesis(entry, false);
+                });
             }
-            return entry;
-        } catch (IOException e) {
-            if (!newCacheFile.equals(oldCacheFile)) {
-                Files.deleteIfExists(cachePath);
-            }
-            throw e;
         }
     }
 
     public static boolean delete(String folderId, String id) throws IOException {
-        TtsEntry entry = load(folderId, id).orElse(null);
-        if (entry == null) return false;
-        Optional<Path> cachePath = cacheFilePath(entry);
-        if (cachePath.isPresent()) Files.deleteIfExists(cachePath.get());
-        Files.deleteIfExists(ttsDir(folderId).resolve(id + ".json"));
-        return true;
-    }
-
-    public static void purgeCacheForFolder(String folderId) {
-        for (TtsEntry entry : list(folderId)) {
-            try {
-                Optional<Path> cachePath = cacheFilePath(entry);
-                if (cachePath.isPresent()) Files.deleteIfExists(cachePath.get());
-            } catch (IOException ignored) {}
-        }
+        if (load(folderId, id).isEmpty()) return false;
+        return Files.deleteIfExists(ttsDir(folderId).resolve(id + ".json"));
     }
 
     public static Optional<Path> cacheFilePath(TtsEntry entry) {

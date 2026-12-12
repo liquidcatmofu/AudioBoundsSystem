@@ -33,9 +33,9 @@ import io.github.liquidcatmofu.abs.data.FalloffCurve;
 import io.github.liquidcatmofu.abs.data.RedstoneMode;
 import io.github.liquidcatmofu.abs.library.ABSLibrary;
 import io.github.liquidcatmofu.abs.library.AudioEntry;
-import io.github.liquidcatmofu.abs.library.FolderAccess;
 import io.github.liquidcatmofu.abs.library.LibraryAudio;
 import io.github.liquidcatmofu.abs.library.LibraryFolder;
+import io.github.liquidcatmofu.abs.library.LibraryAccess;
 import io.github.liquidcatmofu.abs.library.LibraryRef;
 import io.github.liquidcatmofu.abs.library.LibrarySequence;
 import io.github.liquidcatmofu.abs.library.LibraryTts;
@@ -401,13 +401,13 @@ public final class ABSNetwork {
                 Player player = ctx.getPlayer();
                 if (!(player instanceof ServerPlayer sp)) return;
                 boolean isOp = sp.getServer().getPlayerList().isOp(sp.getGameProfile());
-                LibraryFolder folder = ABSLibrary.loadFolder(folderId).orElse(null);
-                if (folder == null) return;
-                if (!ABSLibrary.access(folder, player.getUUID(), isOp).allows(FolderAccess.Permission.READ)) return;
+                if (!ABSLibrary.isPublished()) return;
+                LibraryAccess.View view = new LibraryAccess(player.getUUID(), () -> isOp).viewForRead();
+                if (!view.readable(folderId)) return;
 
                 List<AudioEntry> audioEntries = LibraryAudio.list(folderId);
                 List<TtsEntry> ttsEntries = LibraryTts.list(folderId);
-                List<SequenceEntry> seqEntries = LibrarySequence.list(folderId);
+                List<SequenceEntry> seqEntries = LibrarySequence.list(folderId).stream().filter(view::canReadSteps).toList();
 
                 FriendlyByteBuf resp = new FriendlyByteBuf(Unpooled.buffer());
                 resp.writeUtf(folderId, 128);

@@ -50,8 +50,11 @@ function childrenOf(parentId) {
 function topLevel() {
   return [...folders.values()].filter(f => f.parentId === null || !folders.has(f.parentId));
 }
+function permitted(folder, permission) {
+  return folder?.permissions?.includes(permission) === true;
+}
 function canManage(folder) {
-  return folder && (folder.ownerUuid === me.uuid || me.isOp);
+  return permitted(folder, 'CONFIGURE') || permitted(folder, 'WRITE');
 }
 function pathTo(id) {
   const chain = [];
@@ -82,7 +85,11 @@ function render() {
   } else {
     titleEl.textContent = current.displayName;
     const manage = canManage(current);
-    btnNew.hidden = !manage;
+    const writable = permitted(current, 'WRITE');
+    btnNew.hidden = !writable;
+    document.getElementById('audio-upload').closest('label').hidden = !writable;
+    document.getElementById('btn-new-tts').hidden = !writable;
+    document.getElementById('btn-new-seq').hidden = !writable;
     btnSet.hidden = !manage;
   }
   document.getElementById('btn-settings').textContent = settingsOpen ? '✕ 閉じる' : '⚙ 設定';
@@ -154,7 +161,9 @@ function renderSettings(current) {
   document.getElementById('input-display-name').value = current.displayName || '';
 
   // ルートは削除不可
-  document.getElementById('delete-card').hidden = current.parentId === null;
+  document.getElementById('input-display-name').closest('.card').hidden = !permitted(current, 'WRITE');
+  document.getElementById('delete-card').hidden = current.root || !permitted(current, 'CONFIGURE');
+  renderPermissions(current);
 
 }
 
@@ -206,6 +215,7 @@ function renderAudioList(entries, folderId) {
     audio.addEventListener('ended', () => { playBtn.textContent = '▶'; });
     row.querySelector('.copy').addEventListener('click', () => copyText('lib:' + folderId + '/audio/' + e.id));
     if (me.isOp) row.querySelector('.assign').addEventListener('click', () => openAssignDialog('lib:' + folderId + '/audio/' + e.id, e.displayName));
+    row.querySelector('.del').hidden = !permitted(folders.get(folderId), 'CONFIGURE');
     row.querySelector('.del').addEventListener('click', () => deleteAudio(folderId, e));
     list.appendChild(row);
   });
@@ -298,7 +308,7 @@ function renderTtsList(entries, folderId) {
   if (entries.length === 0) { empty.hidden = false; return; }
   empty.hidden = true;
 
-  const isOwner = canManage(folders.get(folderId));
+  const writable = permitted(folders.get(folderId), 'WRITE');
   entries.forEach(e => {
     const row = document.createElement('div');
     row.className = 'audio-row';
@@ -310,7 +320,7 @@ function renderTtsList(entries, folderId) {
       </div>
       <button class="btn-icon copy" title="ライブラリ参照をコピー">⧉</button>
       ${me.isOp ? '<button class="btn-icon assign" title="スピーカーに割り当て">📌</button>' : ''}
-      ${isOwner ? '<button class="btn-icon edit" title="編集・再合成">✎</button>' : ''}
+      ${writable ? '<button class="btn-icon edit" title="編集・再合成">✎</button>' : ''}
       <button class="btn-icon del" title="削除">✕</button>
       <audio preload="none" src="/api/library/${folderId}/tts/${e.id}/preview"></audio>`;
     const audio = row.querySelector('audio');
@@ -324,7 +334,8 @@ function renderTtsList(entries, folderId) {
     audio.addEventListener('ended', () => { playBtn.textContent = '▶'; });
     row.querySelector('.copy').addEventListener('click', () => copyText('lib:' + folderId + '/tts/' + e.id));
     if (me.isOp) row.querySelector('.assign').addEventListener('click', () => openAssignDialog('lib:' + folderId + '/tts/' + e.id, e.displayName));
-    if (isOwner) row.querySelector('.edit').addEventListener('click', () => openEditTtsDialog(e));
+    if (writable) row.querySelector('.edit').addEventListener('click', () => openEditTtsDialog(e));
+    row.querySelector('.del').hidden = !permitted(folders.get(folderId), 'CONFIGURE');
     row.querySelector('.del').addEventListener('click', () => deleteTts(folderId, e));
     list.appendChild(row);
   });
@@ -495,15 +506,72 @@ function navigate(id) {
 async function saveDisplayName() {
   const name = document.getElementById('input-display-name').value.trim();
   if (!name || !currentId) return;
-  const res = await api('PATCH', '/library/' + currentId, { displayName: name });
+  const res = await api('PATCH', '/library/' + currentId, { displayName: name, revision: folders.get(currentId).revision });
   if (res && res.ok) { folders.set(currentId, await res.json()); render(); }
 }
+
+function selectedPermissions(group) {
+  return [...document.querySelectorAll('#permission-fields input[name=' + group + ']:checked')].map(el => el.value);
+}
+
+function renderPermissions(folder) {
+  const card = document.getElementById('permission-card');
+  card.hidden = !permitted(folder, 'CONFIGURE');
+  if (card.hidden) return;
+  const fields = document.getElementById('permission-fields');
+  fields.replaceChildren();
+  for (const group of ['organization', 'others']) {
+    const row = document.createElement('fieldset');
+    const legend = document.createElement('legend');
+    legend.textContent = group === 'organization' ? 'Organization' : 'Others';
+    row.append(legend);
+    for (const permission of ['READ', 'WRITE', 'CONFIGURE']) {
+      const label = document.createElement('label');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.name = group;
+      box.value = permission;
+      box.checked = folder[group].includes(permission);
+      label.append(box, ' ' + permission + ' ');
+      row.append(label);
+    }
+    fields.append(row);
+  }
+  fields.onchange = () => {
+    const warning = document.getElementById('permission-warning');
+    const wider = selectedPermissions('others').filter(p => !selectedPermissions('organization').includes(p));
+    warning.hidden = !wider.length;
+    warning.textContent = 'Others の方が広い権限を持ちます。脱退時に増える可能性があります。' + wider.join('、');
+  };
+  fields.onchange();
+}
+
+document.getElementById('save-permissions').addEventListener('click', async () => {
+  const folder = folders.get(currentId);
+  if (!permitted(folder, 'CONFIGURE')) return;
+  const update = {revision: folder.revision, organization: selectedPermissions('organization'),
+    others: selectedPermissions('others')};
+  if (update.others.includes('CONFIGURE') && !folder.others.includes('CONFIGURE')) {
+    if (!confirm('Others に CONFIGURE を付与すると、削除や権限変更が可能になります。続行しますか？')) return;
+    update.confirmOthersConfigure = true;
+  }
+  const next = update[folder.accessClass.toLowerCase()];
+  const loss = next && folder.permissions.filter(p => !next.includes(p));
+  if (loss?.length) {
+    if (!confirm('自分が次の権限を失います。' + loss.join('、') + '。続行しますか？')) return;
+    update.confirmSelfLoss = true;
+  }
+  const response = await api('PATCH', '/library/' + folder.id + '/permissions', update);
+  if (!response?.ok) alert('保存できません。最新の権限と更新状態を確認してください。');
+  await reload();
+});
 
 async function deleteFolder() {
   const cur = folders.get(currentId);
   if (!cur) return;
-  if (!confirm(`「${cur.displayName}」とその中身をすべて削除しますか？\nこの操作は取り消せません。`)) return;
-  const res = await api('DELETE', '/library/' + currentId);
+  if (!confirm(`空のフォルダー「${cur.displayName}」を削除しますか？ 子や音源がある場合は削除できません。`)) return;
+  const res = await api('DELETE', '/library/' + currentId, { revision: cur.revision });
+  if (res && !res.ok) alert('削除できません。内容・権限・更新状態を確認してください。');
   if (res && res.ok) {
     const parent = cur.parentId;
     currentId = folders.has(parent) ? parent : null;
@@ -926,7 +994,7 @@ function renderSequenceList(entries, folderId) {
   if (entries.length === 0) { empty.hidden = false; return; }
   empty.hidden = true;
 
-  const isOwner = canManage(folders.get(folderId));
+  const writable = permitted(folders.get(folderId), 'WRITE');
   entries.forEach(e => {
     const row = document.createElement('div');
     row.className = 'audio-row';
@@ -936,13 +1004,13 @@ function renderSequenceList(entries, folderId) {
         <div class="audio-name">${esc(e.displayName)}</div>
         <div class="audio-meta">${(e.steps || []).length} ステップ</div>
       </div>
-      ${isOwner ? '<button class="btn-icon edit" title="編集">✎</button>' : ''}
-      ${isOwner ? '<button class="btn-icon del" title="削除">✕</button>' : ''}`;
+      ${writable ? '<button class="btn-icon edit" title="編集">✎</button>' : ''}
+      ${permitted(folders.get(folderId), 'CONFIGURE') ? '<button class="btn-icon del" title="削除">✕</button>' : ''}`;
     const playBtn = row.querySelector('.seq-play');
     if (seqPlayingId === e.id) playBtn.textContent = '⏹';
     playBtn.addEventListener('click', () => previewSeq(folderId, e));
-    if (isOwner) row.querySelector('.edit').addEventListener('click', () => openSeqDialog(e));
-    if (isOwner) row.querySelector('.del').addEventListener('click', () => deleteSeq(folderId, e));
+    if (writable) row.querySelector('.edit').addEventListener('click', () => openSeqDialog(e));
+    if (permitted(folders.get(folderId), 'CONFIGURE')) row.querySelector('.del').addEventListener('click', () => deleteSeq(folderId, e));
     list.appendChild(row);
   });
 }

@@ -6,19 +6,13 @@ import com.google.gson.JsonObject;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
-import io.github.liquidcatmofu.abs.library.ABSLibrary;
-import io.github.liquidcatmofu.abs.library.AudioEntry;
-import io.github.liquidcatmofu.abs.library.FolderAccess;
-import io.github.liquidcatmofu.abs.library.LibraryAudio;
-import io.github.liquidcatmofu.abs.library.LibraryFolder;
-import io.github.liquidcatmofu.abs.library.LibraryTts;
-import io.github.liquidcatmofu.abs.library.TtsEntry;
+import io.github.liquidcatmofu.abs.io.AtomicFiles;
+import io.github.liquidcatmofu.abs.library.*;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSBridge;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSBridgeRegistry;
-import io.github.liquidcatmofu.abs.ttsbridge.TTSSynthesisRequest;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSSynthesisException;
+import io.github.liquidcatmofu.abs.ttsbridge.TTSSynthesisRequest;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerPlayer;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -26,436 +20,368 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import io.github.liquidcatmofu.abs.library.LibrarySequence;
-import io.github.liquidcatmofu.abs.library.SequenceEntry;
-import io.github.liquidcatmofu.abs.library.SequenceStep;
-
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.Semaphore;
+import java.util.function.Function;
 
-/**
- * /api/library/* — ネスト対応フォルダ CRUD（フラットストア + parentId）
- *
- * GET    /api/library            → 閲覧可能な全フォルダ（フラット、クライアントがツリー構成）
- * POST   /api/library            → サブフォルダ作成 {parentId, displayName}
- * GET    /api/library/{id}       → フォルダ詳細
- * PATCH  /api/library/{id}       → displayName 更新（WRITE）
- * DELETE /api/library/{id}       → フォルダ削除（CONFIGURE・ルート不可）
- */
-public class LibraryApiHandler implements HttpHandler {
-    private static final Gson GSON = new GsonBuilder().create();
-    private static final int MAX_TTS_TEXT_CHARS = 10_000;
-    private static final int MAX_CONCURRENT_SYNTHESES = 2;
-    private final MinecraftServer server;
-    private final Semaphore synthesisSlots = new Semaphore(MAX_CONCURRENT_SYNTHESES);
+import static io.github.liquidcatmofu.abs.library.FolderAccess.Permission.*;
+import static io.github.liquidcatmofu.abs.server.web.WebAuthHelper.sendError;
+
+/** Session identity, independent method permissions, and display-only projections. */
+public final class LibraryApiHandler implements HttpHandler {
+    private static final Gson GSON = new GsonBuilder().serializeNulls()
+            .addSerializationExclusionStrategy(new com.google.gson.ExclusionStrategy() {
+                public boolean shouldSkipClass(Class<?> type) { return false; }
+                public boolean shouldSkipField(com.google.gson.FieldAttributes field) {
+                    return field.getName().equals("createdBy") || field.getName().equals("uploadedBy");
+                }
+            }).create();
+    private static final int MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
+    private final Semaphore synthesisSlots = new Semaphore(2);
+    private final Function<UUID, Identity> online;
+
+    record Identity(String name, boolean operator) {}
 
     public LibraryApiHandler(MinecraftServer server) {
-        this.server = server;
+        this(id -> {
+            var player = server.getPlayerList().getPlayer(id);
+            if (player == null) throw new LibraryAccess.Denied();
+            return new Identity(player.getGameProfile().getName(), server.getPlayerList().isOp(player.getGameProfile()));
+        });
+    }
+
+    LibraryApiHandler(Function<UUID, Identity> online) {
+        this.online = online;
     }
 
     @Override
     public void handle(HttpExchange exchange) throws IOException {
-        UUID playerUuid = WebAuthHelper.extractSessionToken(exchange)
-                .flatMap(WebSessionStore::getPlayerUuid).orElse(null);
-        if (playerUuid == null) {
-            WebAuthHelper.sendError(exchange, 401, "Unauthorized");
-            return;
-        }
-        if (!WebAuthHelper.validateMutationHeader(exchange)) {
-            return;
-        }
-        if (!ABSLibrary.isPublished()) {
-            WebAuthHelper.sendError(exchange, 503, "Static Library unavailable pending authorization rollout");
-            return;
-        }
-        boolean isOp = isOp(playerUuid);
-        String method = exchange.getRequestMethod();
-        String sub = exchange.getRequestURI().getPath().substring("/api/library".length());
+        dispatch(exchange, ABSLibrary.isPublished());
+    }
 
+    void dispatch(HttpExchange exchange, boolean published) throws IOException {
+        UUID token = WebAuthHelper.extractSessionToken(exchange).orElse(null);
+        UUID player = WebSessionStore.getPlayerUuid(token).orElse(null);
+        if (player == null) {
+            sendError(exchange, 401, "Unauthorized");
+            return;
+        }
+        if (!WebAuthHelper.validateMutationHeader(exchange)) return;
+        if (!published) {
+            sendError(exchange, 503, "Static Library unavailable pending authorization rollout");
+            return;
+        }
+        LibraryAccess actor = new LibraryAccess(player, () -> {
+            if (WebSessionStore.getPlayerUuid(token).filter(player::equals).isEmpty()) throw new LibraryAccess.Denied();
+            return online.apply(player).operator();
+        });
         try {
-            if (sub.isEmpty() || sub.equals("/")) {
-                handleRoot(exchange, method, playerUuid, isOp);
+            String path = exchange.getRequestURI().getPath().substring("/api/library".length());
+            String method = exchange.getRequestMethod();
+            if (path.isEmpty() || path.equals("/")) {
+                root(exchange, method, actor);
                 return;
             }
-            String[] parts = sub.substring(1).split("/", 2);
-            String id = parts[0];
-            String extra = parts.length > 1 ? parts[1] : "";
-            if (!ABSLibrary.isSafeId(id)) {
-                WebAuthHelper.sendError(exchange, 400, "Invalid folder id");
-                return;
+            String[] parts = path.substring(1).split("/", -1);
+            String folder = parts[0];
+            if (parts.length > 4 || Arrays.asList(parts).contains("") || !ABSLibrary.isSafeId(folder)
+                    || (parts.length >= 3 && !ABSLibrary.isSafeId(parts[2]))) throw new IllegalArgumentException();
+            String type = parts.length > 1 ? parts[1] : "";
+            String id = parts.length >= 3 ? parts[2] : null;
+            if (parts.length == 4 && (!method.equals("GET") || !parts[3].equals("preview")
+                    || !(type.equals("audio") || type.equals("tts")))) throw new IllegalArgumentException();
+            switch (method) {
+                case "GET" -> read(exchange, actor, folder, type, id, parts.length == 4);
+                case "DELETE" -> delete(exchange, actor, folder, type, id);
+                case "PATCH", "POST" -> {
+                    if (type.equals("permissions") && method.equals("PATCH") && id == null) {
+                        configure(exchange, actor, folder);
+                    } else {
+                        write(exchange, actor, folder, type, id, method.equals("POST"));
+                    }
+                }
+                default -> sendError(exchange, 405, "Method Not Allowed");
             }
-            if (extra.equals("audio") || extra.startsWith("audio/")) {
-                handleAudio(exchange, method, id, extra, playerUuid, isOp);
-            } else if (extra.equals("tts") || extra.startsWith("tts/")) {
-                handleTts(exchange, method, id, extra, playerUuid, isOp);
-            } else if (extra.equals("sequences") || extra.startsWith("sequences/")) {
-                handleSequence(exchange, method, id, extra, playerUuid, isOp);
-            } else if (extra.isEmpty()) {
-                handleFolder(exchange, method, id, playerUuid, isOp);
-            } else {
-                WebAuthHelper.sendError(exchange, 404, "Not Found");
-            }
-        } catch (RequestBodyReader.PayloadTooLargeException e) {
-            WebAuthHelper.sendError(exchange, 413, "Request body too large");
-        } catch (Exception e) {
-            AudioBoundsSystem.LOGGER.error("ABS: LibraryApiHandler error", e);
-            WebAuthHelper.sendError(exchange, 500, "Internal Server Error");
+        } catch (LibraryAccess.Denied denied) {
+            sendError(exchange, 404, "Not found");
+        } catch (LibraryAccess.ConfirmationRequired confirm) {
+            sendError(exchange, 409, "Confirm Others CONFIGURE and loss of your own permissions");
+        } catch (LibraryAccess.NonEmpty blocked) {
+            sendError(exchange, 409, "Only empty leaf folders can be deleted");
+        } catch (LibraryAccess.Conflict stale) {
+            sendError(exchange, 409, "Resource changed. Refresh and retry.");
+        } catch (RequestBodyReader.PayloadTooLargeException | AtomicFiles.SizeLimitExceededException large) {
+            sendError(exchange, 413, "Request body too large");
+        } catch (IllegalArgumentException | LibraryAudio.EmptyUploadException invalid) {
+            sendError(exchange, 400, "Invalid Library request");
+        } catch (TTSSynthesisException failure) {
+            sendSynthesisError(exchange, failure);
+        } catch (Exception failure) {
+            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            AudioBoundsSystem.LOGGER.error("ABS: Library request failed", failure);
+            sendError(exchange, 500, "Library operation failed");
         }
     }
 
-    // GET (list) / POST (create sub-folder)
-    private void handleRoot(HttpExchange exchange, String method, UUID playerUuid, boolean isOp) throws IOException {
-        if ("GET".equals(method)) {
-            // ルート保証（初回アクセスでも自分のルートが見える）
-            ABSLibrary.ensureRoot(playerUuid, playerName(playerUuid));
-            List<LibraryFolder> folders = ABSLibrary.listAccessible(playerUuid, isOp);
-            WebAuthHelper.sendJson(exchange, 200, GSON.toJson(folders));
+    private void root(HttpExchange exchange, String method, LibraryAccess actor) throws IOException {
+        if (method.equals("GET")) {
+            var identity = online.apply(actor.player());
+            if (Files.notExists(ABSLibrary.getRoot().resolve(actor.player().toString()))) {
+                ABSLibrary.ensureRoot(actor.player(), identity.name());
+            }
+            var view = actor.viewForRead();
+            var folders = view.list().stream().map(f -> folderJson(view, f.id())).toList();
+            respond(exchange, 200, folders);
+        } else if (method.equals("POST")) {
+            JsonObject body = body(exchange);
+            String parent = string(body, "parentId");
+            String name = string(body, "displayName");
+            if (!body.keySet().equals(Set.of("parentId", "displayName"))) throw new IllegalArgumentException();
+            Object response = actor.locked(v -> {
+                var ticket = v.require(parent, WRITE);
+                var child = ABSLibrary.createSubFolder(ticket.folder(), name);
+                return ticket.access().allows(READ) ? folderJson(v, child.id()) : Map.of("ok", true);
+            });
+            respond(exchange, 201, response);
+        } else sendError(exchange, 405, "Method Not Allowed");
+    }
 
-        } else if ("POST".equals(method)) {
-            JsonObject body = readJson(exchange);
-            if (body == null || !body.has("parentId") || !body.has("displayName")) {
-                WebAuthHelper.sendError(exchange, 400, "Missing parentId or displayName");
-                return;
-            }
-            String parentId = body.get("parentId").getAsString();
-            String displayName = body.get("displayName").getAsString().trim();
-            if (displayName.isEmpty()) {
-                WebAuthHelper.sendError(exchange, 400, "displayName must not be empty");
-                return;
-            }
-            LibraryFolder parent = ABSLibrary.loadFolder(parentId).orElse(null);
-            if (parent == null) {
-                WebAuthHelper.sendError(exchange, 404, "Parent folder not found");
-                return;
-            }
-            if (!ABSLibrary.access(parent, playerUuid, isOp).allows(FolderAccess.Permission.WRITE)) {
-                WebAuthHelper.sendError(exchange, 403, "Permission denied to create folders here");
-                return;
-            }
-            LibraryFolder created = ABSLibrary.createSubFolder(parent, displayName);
-            WebAuthHelper.sendJson(exchange, 201, GSON.toJson(created));
+    private static Object folderJson(LibraryAccess.View view, String id) {
+        var ticket = view.require(id, READ);
+        var folder = view.visible(id);
+        JsonObject json = new JsonObject();
+        json.addProperty("id", id);
+        json.addProperty("displayName", folder.displayName());
+        json.addProperty("parentId", folder.parentId());
+        json.addProperty("root", ticket.folder().isRoot());
+        // Root IDs are player UUIDs. Do not disclose hidden ancestry through the owner fields.
+        if (ticket.access().kind() == FolderAccess.Kind.OWNER || ticket.access().kind() == FolderAccess.Kind.OP) {
+            json.addProperty("ownerName", folder.ownerName());
+            json.addProperty("ownerUuid", folder.ownerUuid().toString());
+        }
+        json.addProperty("revision", folder.revision());
+        json.add("permissions", GSON.toJsonTree(names(ticket.access().permissions())));
+        json.addProperty("accessClass", ticket.access().kind().name());
+        if (ticket.access().allows(CONFIGURE)) {
+            json.add("organization", GSON.toJsonTree(names(folder.permissionBits())));
+            json.add("others", GSON.toJsonTree(names(folder.permissionBits() >>> 3)));
+        }
+        return json;
+    }
 
+    private static List<String> names(int mask) {
+        List<String> names = new ArrayList<>();
+        if ((mask & 1) != 0) names.add("READ");
+        if ((mask & 2) != 0) names.add("WRITE");
+        if ((mask & 4) != 0) names.add("CONFIGURE");
+        return names;
+    }
+
+    private static int permissions(JsonObject body, String key) {
+        if (!body.has(key) || !body.get(key).isJsonArray()) throw new IllegalArgumentException();
+        int mask = 0;
+        for (var item : body.getAsJsonArray(key)) {
+            if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString()) throw new IllegalArgumentException();
+            mask |= switch (FolderAccess.Permission.valueOf(item.getAsString())) {
+                case READ -> 1;
+                case WRITE -> 2;
+                case CONFIGURE -> 4;
+            };
+        }
+        return mask;
+    }
+
+    private static long revision(JsonObject body) {
+        var value = body.get("revision");
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber())
+            throw new IllegalArgumentException();
+        return Long.parseLong(value.getAsString());
+    }
+
+    private static boolean confirmed(JsonObject body, String key) {
+        return body.has(key) && body.get(key).isJsonPrimitive()
+                && body.getAsJsonPrimitive(key).isBoolean() && body.get(key).getAsBoolean();
+    }
+
+    private void configure(HttpExchange exchange, LibraryAccess actor, String id) throws IOException {
+        JsonObject body = body(exchange);
+        if (!Set.of("revision", "organization", "others", "confirmOthersConfigure", "confirmSelfLoss")
+                .containsAll(body.keySet())) throw new IllegalArgumentException();
+        int bits = permissions(body, "organization") | (permissions(body, "others") << 3);
+        long revision = revision(body);
+        actor.configure(id, revision, bits, confirmed(body, "confirmOthersConfigure"),
+                confirmed(body, "confirmSelfLoss"));
+        respond(exchange, 200, Map.of("ok", true, "childrenChanged", false,
+                "othersBroader", ((bits >>> 3) & ~bits) != 0));
+    }
+
+    private void read(HttpExchange exchange, LibraryAccess actor, String folder, String type,
+                      String id, boolean preview) throws IOException {
+        var view = actor.viewForRead();
+        view.require(folder, READ);
+        if (preview) {
+            Path file = type.equals("audio")
+                    ? LibraryAudio.load(folder, id).flatMap(LibraryAudio::cacheFilePath).orElseThrow(LibraryAccess.Denied::new)
+                    : LibraryTts.load(folder, id).flatMap(LibraryTts::cacheFilePath).orElseThrow(LibraryAccess.Denied::new);
+            serveOgg(exchange, file);
+            return;
+        }
+        Object result = switch (type) {
+            case "" -> folderJson(view, folder);
+            case "audio" -> id == null ? LibraryAudio.list(folder)
+                    : LibraryAudio.load(folder, id).orElseThrow(LibraryAccess.Denied::new);
+            case "tts" -> id == null ? LibraryTts.list(folder)
+                    : LibraryTts.load(folder, id).orElseThrow(LibraryAccess.Denied::new);
+            case "sequences" -> id == null ? LibrarySequence.list(folder).stream().filter(view::canReadSteps).toList()
+                    : LibrarySequence.load(folder, id).filter(view::canReadSteps).orElseThrow(LibraryAccess.Denied::new);
+            default -> throw new LibraryAccess.Denied();
+        };
+        respond(exchange, 200, result);
+    }
+
+    private void write(HttpExchange exchange, LibraryAccess actor, String folder, String type,
+                       String id, boolean create) throws Exception {
+        var ticket = actor.begin(folder, WRITE);
+        if (type.isEmpty() ? create || id != null : create != (id == null)) throw new IllegalArgumentException();
+        Object result;
+        if (type.equals("audio") && create) {
+            String raw = exchange.getRequestHeaders().getFirst("X-Filename");
+            if (raw == null || raw.isBlank()) throw new IllegalArgumentException();
+            try (var data = exchange.getRequestBody()) {
+                result = LibraryAudio.importAudio(actor, folder, data, MAX_UPLOAD_BYTES,
+                        URLDecoder.decode(raw, StandardCharsets.UTF_8));
+            }
         } else {
-            WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
-        }
-    }
-
-    // GET / PATCH / DELETE /api/library/{id}
-    private void handleFolder(HttpExchange exchange, String method, String id, UUID playerUuid, boolean isOp) throws IOException {
-        LibraryFolder folder = ABSLibrary.loadFolder(id).orElse(null);
-        if (folder == null) {
-            WebAuthHelper.sendError(exchange, 404, "Folder not found");
-            return;
-        }
-        FolderAccess access = ABSLibrary.access(folder, playerUuid, isOp);
-        if (!access.allows(FolderAccess.Permission.READ)) {
-            WebAuthHelper.sendError(exchange, 403, "Forbidden");
-            return;
-        }
-
-        if ("GET".equals(method)) {
-            WebAuthHelper.sendJson(exchange, 200, GSON.toJson(folder));
-
-        } else if ("PATCH".equals(method)) {
-            if (!access.allows(FolderAccess.Permission.WRITE)) {
-                WebAuthHelper.sendError(exchange, 403, "Permission denied to rename folders");
+            JsonObject body = body(exchange);
+            if (body.has("revision") && revision(body) != ticket.folder().revision()) throw new LibraryAccess.Conflict();
+            if (type.equals("tts")) {
+                synthesize(exchange, actor, ticket, id, body);
                 return;
             }
-            JsonObject body = readJson(exchange);
-            if (body != null && body.has("displayName")) {
-                String name = body.get("displayName").getAsString().trim();
-                if (!name.isEmpty()) {
-                    folder = ABSLibrary.rename(folder, name);
+            result = actor.publish(ticket, v -> switch (type) {
+                case "" -> {
+                    ABSLibrary.rename(ticket.folder(), string(body, "displayName"));
+                    yield null;
                 }
-            }
-            WebAuthHelper.sendJson(exchange, 200, GSON.toJson(folder));
-
-        } else if ("DELETE".equals(method)) {
-            if (!access.allows(FolderAccess.Permission.CONFIGURE)) {
-                WebAuthHelper.sendError(exchange, 403, "Permission denied to delete folders");
-                return;
-            }
-            if (folder.isRoot()) {
-                WebAuthHelper.sendError(exchange, 400, "Cannot delete the root folder");
-                return;
-            }
-            WebAuthHelper.sendError(exchange, 503, "Recursive authorization is not available yet");
-        } else {
-            WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
+                case "audio" -> LibraryAudio.rename(folder, id, string(body, "displayName"));
+                case "sequences" -> {
+                    String name = body.has("displayName") ? string(body, "displayName") : null;
+                    List<SequenceStep> steps = body.has("steps") ? parseSteps(body) : null;
+                    if (create) {
+                        if (steps == null) steps = List.of();
+                        v.checkSteps(steps);
+                        yield LibrarySequence.create(folder, name, steps, actor.player());
+                    }
+                    var previous = LibrarySequence.load(folder, id).orElseThrow(LibraryAccess.Denied::new);
+                    v.checkSteps(steps == null ? previous.steps : steps);
+                    yield LibrarySequence.update(folder, id, name, steps);
+                }
+                default -> throw new LibraryAccess.Denied();
+            });
         }
+        var view = actor.viewForRead();
+        boolean disclose = ticket.access().allows(READ) && view.readable(folder)
+                && (!(result instanceof SequenceEntry sequence) || view.canReadSteps(sequence));
+        respond(exchange, create ? 201 : 200, disclose
+                ? (type.isEmpty() ? folderJson(view, folder) : result) : Map.of("ok", true));
     }
 
-    private static final int MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
-
-    // /api/library/{folderId}/audio[/{audioId}[/preview]]
-    private void handleAudio(HttpExchange exchange, String method, String folderId, String extra,
-                             UUID playerUuid, boolean isOp) throws IOException, InterruptedException {
-        LibraryFolder folder = ABSLibrary.loadFolder(folderId).orElse(null);
-        if (folder == null) {
-            WebAuthHelper.sendError(exchange, 404, "Folder not found");
-            return;
-        }
-        FolderAccess access = ABSLibrary.access(folder, playerUuid, isOp);
-        if (!access.allows(FolderAccess.Permission.READ)) {
-            WebAuthHelper.sendError(exchange, 403, "Forbidden");
-            return;
-        }
-
-        String[] seg = extra.split("/");
-        if (seg.length == 1) {
-            // /audio — list / upload
-            if ("GET".equals(method)) {
-                WebAuthHelper.sendJson(exchange, 200, GSON.toJson(LibraryAudio.list(folderId)));
-            } else if ("POST".equals(method)) {
-                if (!access.allows(FolderAccess.Permission.WRITE)) {
-                    WebAuthHelper.sendError(exchange, 403, "Permission denied to upload audio");
-                    return;
-                }
-                String rawName = exchange.getRequestHeaders().getFirst("X-Filename");
-                if (rawName == null || rawName.isBlank()) {
-                    WebAuthHelper.sendError(exchange, 400, "Missing X-Filename header");
-                    return;
-                }
-                String filename = URLDecoder.decode(rawName, StandardCharsets.UTF_8);
-                try (var data = exchange.getRequestBody()) {
-                    AudioEntry entry = LibraryAudio.importAudio(
-                            folderId, data, MAX_UPLOAD_BYTES, filename, playerUuid);
-                    WebAuthHelper.sendJson(exchange, 201, GSON.toJson(entry));
-                } catch (io.github.liquidcatmofu.abs.io.AtomicFiles.SizeLimitExceededException e) {
-                    WebAuthHelper.sendError(exchange, 413, "Upload is too large");
-                } catch (LibraryAudio.EmptyUploadException e) {
-                    WebAuthHelper.sendError(exchange, 400, "Empty upload");
-                } catch (IOException e) {
-                    AudioBoundsSystem.LOGGER.error("ABS: audio import failed", e);
-                    WebAuthHelper.sendError(exchange, 500, "変換に失敗しました（ffmpeg を確認してください）");
-                }
-            } else {
-                WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
-            }
-            return;
-        }
-
-        String audioId = seg[1];
-        if (!ABSLibrary.isSafeId(audioId)) {
-            WebAuthHelper.sendError(exchange, 400, "Invalid audio id");
-            return;
-        }
-
-        if (seg.length == 2) {
-            // /audio/{audioId} — get / delete
-            if ("GET".equals(method)) {
-                AudioEntry entry = LibraryAudio.load(folderId, audioId).orElse(null);
-                if (entry == null) WebAuthHelper.sendError(exchange, 404, "Audio not found");
-                else WebAuthHelper.sendJson(exchange, 200, GSON.toJson(entry));
-            } else if ("DELETE".equals(method)) {
-                if (!access.allows(FolderAccess.Permission.CONFIGURE)) {
-                    WebAuthHelper.sendError(exchange, 403, "Permission denied to delete audio");
-                    return;
-                }
-                boolean ok = LibraryAudio.delete(folderId, audioId);
-                if (ok) WebAuthHelper.sendJson(exchange, 200, "{\"deleted\":true}");
-                else WebAuthHelper.sendError(exchange, 404, "Audio not found");
-            } else {
-                WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
-            }
-        } else if (seg.length == 3 && "preview".equals(seg[2]) && "GET".equals(method)) {
-            servePreview(exchange, folderId, audioId);
-        } else {
-            WebAuthHelper.sendError(exchange, 404, "Not Found");
-        }
-    }
-
-    private void servePreview(HttpExchange exchange, String folderId, String audioId) throws IOException {
-        AudioEntry entry = LibraryAudio.load(folderId, audioId).orElse(null);
-        if (entry == null) {
-            WebAuthHelper.sendError(exchange, 404, "Audio not found");
-            return;
-        }
-        Path cached = LibraryAudio.cacheFilePath(entry).orElse(null);
-        if (cached == null) WebAuthHelper.sendError(exchange, 404, "Audio file missing");
-        else serveOgg(exchange, cached);
-    }
-
-    // /api/library/{folderId}/tts[/{id}[/preview]]
-    private void handleTts(HttpExchange exchange, String method, String folderId, String extra,
-                           UUID playerUuid, boolean isOp) throws IOException {
-        LibraryFolder folder = ABSLibrary.loadFolder(folderId).orElse(null);
-        if (folder == null) {
-            WebAuthHelper.sendError(exchange, 404, "Folder not found");
-            return;
-        }
-        FolderAccess access = ABSLibrary.access(folder, playerUuid, isOp);
-        if (!access.allows(FolderAccess.Permission.READ)) {
-            WebAuthHelper.sendError(exchange, 403, "Forbidden");
-            return;
-        }
-
-        String[] seg = extra.split("/");
-        if (seg.length == 1) {
-            if ("GET".equals(method)) {
-                WebAuthHelper.sendJson(exchange, 200, GSON.toJson(LibraryTts.list(folderId)));
-            } else if ("POST".equals(method)) {
-                if (!access.allows(FolderAccess.Permission.WRITE)) {
-                    WebAuthHelper.sendError(exchange, 403, "Permission denied to create TTS entries");
-                    return;
-                }
-                synthesizeTts(exchange, folderId, playerUuid);
-            } else {
-                WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
-            }
-            return;
-        }
-
-        String ttsId = seg[1];
-        if (!ABSLibrary.isSafeId(ttsId)) {
-            WebAuthHelper.sendError(exchange, 400, "Invalid tts id");
-            return;
-        }
-        if (seg.length == 2) {
-            if ("GET".equals(method)) {
-                TtsEntry entry = LibraryTts.load(folderId, ttsId).orElse(null);
-                if (entry == null) WebAuthHelper.sendError(exchange, 404, "Not found");
-                else WebAuthHelper.sendJson(exchange, 200, GSON.toJson(entry));
-            } else if ("PATCH".equals(method)) {
-                if (!ABSLibrary.access(folder, playerUuid, isOp).allows(FolderAccess.Permission.WRITE)) {
-                    WebAuthHelper.sendError(exchange, 403, "Permission denied to edit TTS entries");
-                    return;
-                }
-                resynthesizeTts(exchange, folderId, ttsId, playerUuid);
-            } else if ("DELETE".equals(method)) {
-                if (!ABSLibrary.access(folder, playerUuid, isOp).allows(FolderAccess.Permission.CONFIGURE)) {
-                    WebAuthHelper.sendError(exchange, 403, "Permission denied to delete TTS entries");
-                    return;
-                }
-                if (LibraryTts.delete(folderId, ttsId)) WebAuthHelper.sendJson(exchange, 200, "{\"deleted\":true}");
-                else WebAuthHelper.sendError(exchange, 404, "Not found");
-            } else {
-                WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
-            }
-        } else if (seg.length == 3 && "preview".equals(seg[2]) && "GET".equals(method)) {
-            TtsEntry entry = LibraryTts.load(folderId, ttsId).orElse(null);
-            if (entry == null) { WebAuthHelper.sendError(exchange, 404, "Not found"); return; }
-            Path cached = LibraryTts.cacheFilePath(entry).orElse(null);
-            if (cached == null) WebAuthHelper.sendError(exchange, 404, "Audio file missing");
-            else serveOgg(exchange, cached);
-        } else {
-            WebAuthHelper.sendError(exchange, 404, "Not Found");
-        }
-    }
-
-    private void synthesizeTts(HttpExchange exchange, String folderId, UUID playerUuid) throws IOException {
+    private void synthesize(HttpExchange exchange, LibraryAccess actor, LibraryAccess.Ticket ticket,
+                            String id, JsonObject body) throws Exception {
         TTSBridge bridge = TTSBridgeRegistry.get();
         if (bridge == null) {
-            WebAuthHelper.sendError(exchange, 503, "TTS アドオンが導入されていません");
+            sendError(exchange, 503, "TTS addon unavailable");
             return;
         }
-        JsonObject body = readJson(exchange);
-        if (body == null || !body.has("engineId") || !body.has("speakerId") || !body.has("text")) {
-            WebAuthHelper.sendError(exchange, 400, "Missing engineId/speakerId/text");
+        String folder = ticket.folder().id();
+        TTSSynthesisRequest request = new TTSSynthesisRequest();
+        request.engineId = string(body, "engineId");
+        request.speakerId = string(body, "speakerId");
+        request.text = string(body, "text");
+        if (request.text.length() > 10000) {
+            sendError(exchange, 413, "Text too long");
             return;
         }
-        String text = body.get("text").getAsString().trim();
-        if (text.isEmpty()) {
-            WebAuthHelper.sendError(exchange, 400, "text must not be empty");
-            return;
-        }
-        if (text.length() > MAX_TTS_TEXT_CHARS) {
-            WebAuthHelper.sendError(exchange, 413, "text is too long (max " + MAX_TTS_TEXT_CHARS + " characters)");
-            return;
-        }
-
-        TTSSynthesisRequest req = new TTSSynthesisRequest();
-        req.engineId = body.get("engineId").getAsString();
-        req.speakerId = body.get("speakerId").getAsString();
-        req.text = text;
         if (body.has("params") && body.get("params").isJsonObject()) {
-            for (var e : body.getAsJsonObject("params").entrySet()) {
-                try {
-                    req.params.put(e.getKey(), e.getValue().getAsDouble());
-                } catch (Exception ignored) {}
+            for (var param : body.getAsJsonObject("params").entrySet()) {
+                if (!param.getValue().isJsonPrimitive()) throw new IllegalArgumentException();
+                double value = param.getValue().getAsDouble();
+                if (!Double.isFinite(value)) throw new IllegalArgumentException();
+                request.params.put(param.getKey(), value);
             }
         }
-        String displayName = body.has("displayName") ? body.get("displayName").getAsString() : null;
-        String speakerName = body.has("speakerName") ? body.get("speakerName").getAsString() : null;
-
-        TtsEntry existing = LibraryTts.findByRequest(folderId, req).orElse(null);
-        if (existing != null) {
-            WebAuthHelper.sendJson(exchange, 200, GSON.toJson(existing));
-            return;
-        }
-
-        if (!acquireSynthesisSlot(exchange)) {
-            return;
-        }
+        String displayName = optional(body, "displayName");
+        String speakerName = optional(body, "speakerName");
+        if (!acquireSynthesisSlot(exchange)) return;
         try {
-            byte[] ogg = bridge.synthesize(req);
-            TtsEntry entry = LibraryTts.create(folderId, displayName, req, speakerName, ogg, playerUuid);
-            WebAuthHelper.sendJson(exchange, 201, GSON.toJson(entry));
-        } catch (IllegalArgumentException e) {
-            WebAuthHelper.sendError(exchange, 400, e.getMessage());
-        } catch (TTSSynthesisException e) {
-            sendSynthesisError(exchange, e);
-        } catch (Exception e) {
-            AudioBoundsSystem.LOGGER.error("ABS: TTS synthesis failed", e);
-            WebAuthHelper.sendError(exchange, 502, "TTS 合成に失敗しました（VOICEVOX の起動状況を確認してください）");
+            var result = LibraryTts.synthesize(actor, ticket, id, displayName, request, speakerName, bridge);
+            boolean disclose = ticket.access().allows(READ) && actor.viewForRead().readable(folder);
+            respond(exchange, id != null || (disclose && result.duplicate()) ? 200 : 201,
+                    disclose ? result.entry() : Map.of("ok", true));
         } finally {
             synthesisSlots.release();
         }
     }
 
-    private void resynthesizeTts(HttpExchange exchange, String folderId, String ttsId, UUID playerUuid) throws IOException {
-        TTSBridge bridge = TTSBridgeRegistry.get();
-        if (bridge == null) {
-            WebAuthHelper.sendError(exchange, 503, "TTS アドオンが導入されていません");
-            return;
+    private void delete(HttpExchange exchange, LibraryAccess actor, String folder, String type, String id)
+            throws IOException {
+        if (type.isEmpty() && id == null) {
+            long revision = revision(body(exchange));
+            var plan = actor.planDeletion(folder);
+            if (plan.revisions().get(folder) != revision) throw new LibraryAccess.Conflict();
+            actor.deleteEmptyFolder(plan);
+        } else {
+            if (id == null) throw new IllegalArgumentException();
+            actor.locked(v -> {
+                v.require(folder, CONFIGURE);
+                boolean deleted = switch (type) {
+                    case "audio" -> LibraryAudio.delete(folder, id);
+                    case "tts" -> LibraryTts.delete(folder, id);
+                    case "sequences" -> LibrarySequence.delete(folder, id);
+                    default -> false;
+                };
+                if (!deleted) throw new LibraryAccess.Denied();
+                return null;
+            });
         }
-        JsonObject body = readJson(exchange);
-        if (body == null || !body.has("engineId") || !body.has("speakerId") || !body.has("text")) {
-            WebAuthHelper.sendError(exchange, 400, "Missing engineId/speakerId/text");
-            return;
-        }
-        String text = body.get("text").getAsString().trim();
-        if (text.isEmpty()) {
-            WebAuthHelper.sendError(exchange, 400, "text must not be empty");
-            return;
-        }
-        if (text.length() > MAX_TTS_TEXT_CHARS) {
-            WebAuthHelper.sendError(exchange, 413, "text is too long (max " + MAX_TTS_TEXT_CHARS + " characters)");
-            return;
-        }
+        respond(exchange, 200, Map.of("deleted", true));
+    }
 
-        TTSSynthesisRequest req = new TTSSynthesisRequest();
-        req.engineId = body.get("engineId").getAsString();
-        req.speakerId = body.get("speakerId").getAsString();
-        req.text = text;
-        if (body.has("params") && body.get("params").isJsonObject()) {
-            for (var e : body.getAsJsonObject("params").entrySet()) {
-                try { req.params.put(e.getKey(), e.getValue().getAsDouble()); } catch (Exception ignored) {}
-            }
-        }
-        String displayName = body.has("displayName") ? body.get("displayName").getAsString() : null;
-        String speakerName = body.has("speakerName") ? body.get("speakerName").getAsString() : null;
+    private static void respond(HttpExchange exchange, int status, Object result) throws IOException {
+        WebAuthHelper.sendJson(exchange, status, GSON.toJson(result));
+    }
 
-        if (!acquireSynthesisSlot(exchange)) {
-            return;
-        }
+    private static String optional(JsonObject body, String key) {
+        if (!body.has(key) || body.get(key).isJsonNull()) return null;
+        if (!body.get(key).isJsonPrimitive() || !body.getAsJsonPrimitive(key).isString())
+            throw new IllegalArgumentException();
+        return body.get(key).getAsString().trim();
+    }
+
+    private static String string(JsonObject body, String key) {
+        String value = optional(body, key);
+        if (value == null || value.isBlank()) throw new IllegalArgumentException();
+        return value;
+    }
+
+    private static JsonObject body(HttpExchange exchange) throws IOException {
         try {
-            byte[] ogg = bridge.synthesize(req);
-            TtsEntry entry = LibraryTts.update(folderId, ttsId, displayName, req, speakerName, ogg);
-            WebAuthHelper.sendJson(exchange, 200, GSON.toJson(entry));
-        } catch (IllegalArgumentException e) {
-            WebAuthHelper.sendError(exchange, 400, e.getMessage());
-        } catch (TTSSynthesisException e) {
-            sendSynthesisError(exchange, e);
-        } catch (Exception e) {
-            AudioBoundsSystem.LOGGER.error("ABS: TTS re-synthesis failed", e);
-            WebAuthHelper.sendError(exchange, 502, "TTS 合成に失敗しました（VOICEVOX の起動状況を確認してください）");
-        } finally {
-            synthesisSlots.release();
+            JsonObject result = RequestBodyReader.readJson(exchange);
+            if (result == null) throw new IllegalArgumentException();
+            return result;
+        } catch (RuntimeException invalid) {
+            throw new IllegalArgumentException(invalid);
         }
+    }
+
+    private static List<SequenceStep> parseSteps(JsonObject body) {
+        if (!body.get("steps").isJsonArray()) throw new IllegalArgumentException();
+        List<SequenceStep> steps = new ArrayList<>();
+        for (var item : body.getAsJsonArray("steps")) {
+            if (!item.isJsonObject()) throw new IllegalArgumentException();
+            steps.add(GSON.fromJson(item, SequenceStep.class));
+        }
+        return steps;
     }
 
     private void serveOgg(HttpExchange exchange, Path ogg) throws IOException {
@@ -469,16 +395,6 @@ public class LibraryApiHandler implements HttpHandler {
         exchange.sendResponseHeaders(200, bytes.length);
         try (OutputStream os = exchange.getResponseBody()) {
             os.write(bytes);
-        }
-    }
-
-    private JsonObject readJson(HttpExchange exchange) throws IOException {
-        try {
-            return RequestBodyReader.readJson(exchange);
-        } catch (RequestBodyReader.PayloadTooLargeException e) {
-            throw e;
-        } catch (RuntimeException e) {
-            return null;
         }
     }
 
@@ -504,82 +420,4 @@ public class LibraryApiHandler implements HttpHandler {
         }
     }
 
-    private boolean isOp(UUID playerUuid) {
-        ServerPlayer player = server.getPlayerList().getPlayer(playerUuid);
-        return player != null && server.getPlayerList().isOp(player.getGameProfile());
-    }
-
-    private String playerName(UUID playerUuid) {
-        ServerPlayer player = server.getPlayerList().getPlayer(playerUuid);
-        return player != null ? player.getGameProfile().getName() : playerUuid.toString();
-    }
-
-    // /api/library/{folderId}/sequences[/{seqId}]
-    private void handleSequence(HttpExchange exchange, String method, String folderId, String extra,
-                                UUID playerUuid, boolean isOp) throws IOException {
-        LibraryFolder folder = ABSLibrary.loadFolder(folderId).orElse(null);
-        if (folder == null) { WebAuthHelper.sendError(exchange, 404, "Folder not found"); return; }
-        if (!ABSLibrary.access(folder, playerUuid, isOp).allows(FolderAccess.Permission.READ)) {
-            WebAuthHelper.sendError(exchange, 403, "Forbidden"); return;
-        }
-
-        String[] seg = extra.split("/");
-        if (seg.length == 1) {
-            if ("GET".equals(method)) {
-                WebAuthHelper.sendJson(exchange, 200, GSON.toJson(LibrarySequence.list(folderId)));
-            } else if ("POST".equals(method)) {
-                if (!ABSLibrary.access(folder, playerUuid, isOp).allows(FolderAccess.Permission.WRITE)) {
-                    WebAuthHelper.sendError(exchange, 403, "Permission denied to create sequences");
-                    return;
-                }
-                JsonObject body = readJson(exchange);
-                if (body == null) { WebAuthHelper.sendError(exchange, 400, "Invalid JSON"); return; }
-                String displayName = body.has("displayName") ? body.get("displayName").getAsString() : null;
-                SequenceEntry entry = LibrarySequence.create(folderId, displayName, parseSteps(body), playerUuid);
-                WebAuthHelper.sendJson(exchange, 201, GSON.toJson(entry));
-            } else {
-                WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
-            }
-            return;
-        }
-
-        String seqId = seg[1];
-        if (!ABSLibrary.isSafeId(seqId)) { WebAuthHelper.sendError(exchange, 400, "Invalid sequence id"); return; }
-
-        if (seg.length == 2) {
-            if ("GET".equals(method)) {
-                SequenceEntry entry = LibrarySequence.load(folderId, seqId).orElse(null);
-                if (entry == null) WebAuthHelper.sendError(exchange, 404, "Sequence not found");
-                else WebAuthHelper.sendJson(exchange, 200, GSON.toJson(entry));
-            } else if ("PATCH".equals(method)) {
-                if (!ABSLibrary.access(folder, playerUuid, isOp).allows(FolderAccess.Permission.WRITE)) {
-                    WebAuthHelper.sendError(exchange, 403, "Permission denied to update sequences"); return;
-                }
-                JsonObject body = readJson(exchange);
-                if (body == null) { WebAuthHelper.sendError(exchange, 400, "Invalid JSON"); return; }
-                String displayName = body.has("displayName") ? body.get("displayName").getAsString() : null;
-                List<SequenceStep> steps = body.has("steps") ? parseSteps(body) : null;
-                SequenceEntry entry = LibrarySequence.update(folderId, seqId, displayName, steps);
-                WebAuthHelper.sendJson(exchange, 200, GSON.toJson(entry));
-            } else if ("DELETE".equals(method)) {
-                if (!ABSLibrary.access(folder, playerUuid, isOp).allows(FolderAccess.Permission.CONFIGURE)) {
-                    WebAuthHelper.sendError(exchange, 403, "Permission denied to delete sequences"); return;
-                }
-                if (LibrarySequence.delete(folderId, seqId)) WebAuthHelper.sendJson(exchange, 200, "{\"deleted\":true}");
-                else WebAuthHelper.sendError(exchange, 404, "Sequence not found");
-            } else {
-                WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
-            }
-        } else {
-            WebAuthHelper.sendError(exchange, 404, "Not Found");
-        }
-    }
-
-    private List<SequenceStep> parseSteps(JsonObject body) {
-        List<SequenceStep> steps = new ArrayList<>();
-        if (body.has("steps") && body.get("steps").isJsonArray()) {
-            body.getAsJsonArray("steps").forEach(el -> steps.add(GSON.fromJson(el, SequenceStep.class)));
-        }
-        return steps;
-    }
 }

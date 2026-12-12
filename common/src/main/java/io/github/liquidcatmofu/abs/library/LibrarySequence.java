@@ -28,12 +28,13 @@ public final class LibrarySequence {
         List<SequenceEntry> result = new ArrayList<>();
         if (ABSLibrary.loadFolder(folderId).isEmpty()) return result;
         Path dir = seqDir(folderId);
-        if (!Files.isDirectory(dir)) return result;
+        if (!Files.isDirectory(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return result;
         try (Stream<Path> files = Files.list(dir)) {
             files.filter(p -> p.getFileName().toString().endsWith(".json")).forEach(p -> {
                 try {
-                    result.add(GSON.fromJson(Files.readString(p, StandardCharsets.UTF_8), SequenceEntry.class));
-                } catch (IOException | RuntimeException e) {
+                    String name = p.getFileName().toString();
+                    load(folderId, name.substring(0, name.length() - 5)).ifPresent(result::add);
+                } catch (RuntimeException e) {
                     AudioBoundsSystem.LOGGER.error("ABS: failed to read sequence metadata {}", p, e);
                 }
             });
@@ -49,9 +50,9 @@ public final class LibrarySequence {
             return Optional.empty();
         }
         Path meta = seqDir(folderId).resolve(id + ".json");
-        if (!Files.exists(meta)) return Optional.empty();
+        if (Files.isSymbolicLink(meta.getParent()) || !Files.isRegularFile(meta, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
         try {
-            return Optional.ofNullable(GSON.fromJson(Files.readString(meta, StandardCharsets.UTF_8), SequenceEntry.class));
+            return Optional.ofNullable(GSON.fromJson(Files.readString(meta, StandardCharsets.UTF_8), SequenceEntry.class)).filter(entry -> id.equals(entry.id));
         } catch (IOException | RuntimeException e) {
             return Optional.empty();
         }
@@ -91,7 +92,7 @@ public final class LibrarySequence {
     }
 
     public static boolean delete(String folderId, String id) throws IOException {
-        if (!ABSLibrary.isSafeId(id) || ABSLibrary.loadFolder(folderId).isEmpty()) {
+        if (load(folderId, id).isEmpty()) {
             return false;
         }
         Path meta = seqDir(folderId).resolve(id + ".json");
