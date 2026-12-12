@@ -199,8 +199,8 @@ public final class RuntimeProbe {
                     Path request=Path.of("runtime-probe.request");
                     if(Files.exists(request)) {
                         String[] requestParts=Files.readString(request).trim().split("\\s+",7);
-                        boolean audio=requestParts.length>1 && requestParts[1].equals("audio");
                         boolean calibration=client && requestParts.length==2 && requestParts[1].equals("audio-calibration");
+                        boolean audio=calibration || (requestParts.length>1 && requestParts[1].equals("audio"));
                         boolean web=client && requestParts.length==2 && requestParts[1].equals("web-session");
                         boolean boundary=!client && requestParts.length>1 && requestParts[1].equals("audio-boundary");
                         String nonce=requestParts[0];
@@ -210,7 +210,7 @@ public final class RuntimeProbe {
                                 Class<?> bridge=Class.forName(client?"com.coolerpromc.mctest.rpc.ClientThread":"com.coolerpromc.mctest.dedicated.ServerThread",true,serverThread.getContextClassLoader());
                                 Supplier<Object> read=()->{
                                     try {
-                                        if(audio||calibration)return client?clientAudio(bridge,nonce,calibration):serverAudio(bridge,nonce,requestParts);
+                                        if(audio)return client?clientAudio(bridge,nonce,calibration):serverAudio(bridge,nonce,requestParts);
                                         if(web)return localWebSession(bridge,nonce);
                                         if(boundary){
                                             if(requestParts.length!=4)throw new IllegalArgumentException("Expected boundary phase and window");
