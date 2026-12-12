@@ -11,7 +11,7 @@ on:
       suite:
         description: Development E2E scenario suite
         type: choice
-        options: [all, clean, persistence, minimal, audio, dimension, integration, phase5, acoustic-probe, acoustic-bounds]
+        options: [all, clean, persistence, minimal, audio, dimension, integration, phase5, acoustic-probe, acoustic-bounds, acoustic-control, acoustic-sync]
         default: all
       order:
         description: Connection order (no automatic retry)
@@ -129,8 +129,8 @@ jobs:
           if [[ "$SELECTED_LOADER" == all ]]; then
             loaders=(forge fabric)
           fi
-          if [[ "$SELECTED_SUITE" == acoustic-probe || "$SELECTED_SUITE" == acoustic-bounds ]]; then
-            node --test e2e/tests/pcm.test.mjs e2e/tests/acoustic-bounds.test.mjs
+          if [[ "$SELECTED_SUITE" == acoustic-* ]]; then
+            node --test e2e/tests/pcm.test.mjs e2e/tests/acoustic-bounds.test.mjs e2e/tests/acoustic-playback.test.mjs
             status=0
             for loader in "${loaders[@]}"; do
               verify e2eTest "$loader" "$SELECTED_SUITE" || status=1

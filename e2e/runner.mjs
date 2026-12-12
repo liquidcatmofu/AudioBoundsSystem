@@ -28,7 +28,10 @@ import {acousticProbeScenario} from './scenarios/acoustic-probe.mjs';
 import {inspectCalibration,assertCalibration} from './lib/acoustic-calibration.mjs';
 import {acousticBoundsScenario} from './scenarios/acoustic-bounds.mjs';
 import {inspectBounds} from './lib/acoustic-bounds.mjs';
-const waveSuites=['acoustic-probe','acoustic-bounds'];
+import {acousticControlScenario} from './scenarios/acoustic-control.mjs';
+import {acousticSyncScenario} from './scenarios/acoustic-sync.mjs';
+import {inspectPlayback} from './lib/acoustic-playback.mjs';
+const waveSuites=['acoustic-probe','acoustic-bounds','acoustic-control','acoustic-sync'];
 const exec=promisify(execFile);
 
 function options(argv) {
@@ -40,7 +43,7 @@ function options(argv) {
     else if(['--prepare-only','--server-only','--raw-server'].includes(argv[i]))result[argv[i].slice(2)]=true;
     else throw Error(`Unknown argument: ${argv[i]}`);
   }
-  if(!['forge','fabric'].includes(result.loader)||!['ab','ba'].includes(result.order)||!['all','clean','persistence','minimal','audio-probe',...waveSuites,'audio','dimension','integration'].includes(result.suite))throw Error('Expected loader forge|fabric, order ab|ba, suite all|clean|persistence|minimal|audio-probe|acoustic-probe|acoustic-bounds|audio|dimension|integration');
+  if(!['forge','fabric'].includes(result.loader)||!['ab','ba'].includes(result.order)||!['all','clean','persistence','minimal','audio-probe',...waveSuites,'audio','dimension','integration'].includes(result.suite))throw Error('Expected loader forge|fabric, order ab|ba, suite all|clean|persistence|minimal|audio-probe|acoustic-probe|acoustic-bounds|acoustic-control|acoustic-sync|audio|dimension|integration');
   result.serverHeap=Number(result.serverHeap);result.clientHeap=Number(result.clientHeap);
   if(result.serverHeap>1024||result.clientHeap>1536)throw Error('Heap budgets exceed approved limits');
   if(result['raw-server']&&!result['server-only'])throw Error('--raw-server requires --server-only');
@@ -73,6 +76,7 @@ async function run(args,signals) {
     if(entry.direction==='response'&&connectionTimers.has(key)){clearTimeout(connectionTimers.get(key));connectionTimers.delete(key);}
   };
   const capture=waveSuites.includes(args.suite)?captureMonitor(session):null;
+  const captureSide=args.suite==='acoustic-sync'?'client-b':'client-a';
   const runSignal=capture?AbortSignal.any([signals.signal,capture.signal]):signals.signal;
   let capturePath;
   const scope=new ProcessScope({onSample:s=>{
@@ -97,12 +101,12 @@ async function run(args,signals) {
     const launch={...source,cwd,jvm:source.jvm.map(rewrite),args:source.args.map(rewrite),environment:Object.fromEntries(Object.entries(source.environment).map(([k,v])=>[k,rewrite(v)]))};
     await mkdir(cwd,{recursive:true});const generation=side==='server'?++serverGeneration:1,label=`${fixture}-${side}-${generation}`;
     if(side==='server') {
-      if(fixture==='audio')launch.jvm.push('-Dabs.e2e.audioFileReads=true');
+      if(['audio','acoustic-sync'].includes(fixture))launch.jvm.push('-Dabs.e2e.audioFileReads=true');
       if(generation===1){await writeFile(join(cwd,'eula.txt'),'eula=true\n');await writeFile(join(cwd,'server.properties'),await readFile(join(root,'e2e/config/server.properties')));await installWorldFiles(cwd);}
       for(const name of ['stop-requested','server-lifecycle.json','runtime-probe.request','runtime-probe.json','post-server-threads.txt','thread-origins.jfr'])try{await unlink(join(cwd,name));}catch(error){if(error.code!=='ENOENT')throw error;}
     }else {
       const clientOptions=await readFile(join(root,'e2e/config/options.txt'),'utf8');
-      const capture=waveSuites.includes(fixture);
+      const capture=waveSuites.includes(fixture)&&side===captureSide;
       await writeFile(join(cwd,'options.txt'),clientOptions+(capture?waveOptions:''));
       if(capture){
         capturePath=join(cwd,waveFile);
@@ -131,7 +135,7 @@ async function run(args,signals) {
   }
   async function stopOne(side) {
     const child=managed[side];if(!child||child.expectedComplete||child.closed)return;
-    if(!clients[side]&&!(capture?.signal.aborted&&side==='client-a'))return;
+    if(!clients[side]&&!(capture?.signal.aborted&&side===captureSide))return;
     let rpc=clients[side],temporary;const shutdown={side,pid:child.pid,requestedAt:Date.now()};
     if(side==='server'){await writeFile(join(child.launch.cwd,'stop-requested'),String(child.pid));Object.assign(serverRuns.find(r=>r.pid===child.pid),{stop:shutdown});}
     try {
@@ -155,7 +159,7 @@ async function run(args,signals) {
     if(errors.length)throw new AggregateError(errors,'Normal stop requests failed');
   }
   let provider;
-  const singleClient=['audio-probe',...waveSuites,'integration'].includes(args.suite);
+  const singleClient=['audio-probe',...waveSuites.filter(suite=>suite!=='acoustic-sync'),'integration'].includes(args.suite);
   async function connectClient(client) {
     runSignal.throwIfAborted();
     let listener;
@@ -189,7 +193,9 @@ async function run(args,signals) {
           await start('client-a');
           if(!singleClient)await start('client-b');
           const begin=Date.now();
-          const scenarios={minimal:minimalScenario,'audio-probe':audioProbeScenario,'acoustic-probe':acousticProbeScenario,'acoustic-bounds':acousticBoundsScenario,audio:audioScenario,dimension:dimensionScenario,integration:integrationScenario};
+          const scenarios={minimal:minimalScenario,'audio-probe':audioProbeScenario,'acoustic-probe':acousticProbeScenario,
+            'acoustic-bounds':acousticBoundsScenario,'acoustic-control':acousticControlScenario,'acoustic-sync':acousticSyncScenario,
+            audio:audioScenario,dimension:dimensionScenario,integration:integrationScenario};
           const value=await (scenarios[fixture]??authorizationScenario)(context());
           const entry={name:fixture,value};fixtures.push(entry);
           if(fixture==='persistence') {
@@ -218,24 +224,27 @@ async function run(args,signals) {
       if(acoustic){
         try {
           await harness(context()).check(`${acoustic.name}-finalized-pcm`,async()=>{
-            assert(result.cleanup?.roots.some(row=>row.label===`${acoustic.name}-client-a-1`&&row.closed&&row.code===0)&&!result.cleanup.forced,'Missing normal client exit');
+            assert(result.cleanup?.roots.some(row=>row.label===`${acoustic.name}-${captureSide}-1`&&row.closed&&row.code===0)&&!result.cleanup.forced,'Missing normal client exit');
             // The native logfile is buffered on Linux until OpenAL exits.
             const device=await waveDevice(dirname(capturePath));
             record({waveDevice:device});
             const bounds=acoustic.name==='acoustic-bounds';
-            const measurement=await (bounds?inspectBounds:inspectCalibration)(capturePath,{...acoustic.value,device});
+            const calibration=acoustic.name==='acoustic-probe';
+            const measurement=await (bounds?inspectBounds:calibration?inspectCalibration:inspectPlayback)(capturePath,{...acoustic.value,device},session);
             await writeJson(join(session,`${acoustic.name}.json`),measurement);
             if(bounds) {
               const failed=measurement.points.filter(point=>point.error);
               assert(!failed.length,failed.map(({name,error})=>`${name}: ${error}`).join('\n'));
-            }else assertCalibration(measurement);
+            }else if(calibration)assertCalibration(measurement);
+            else assert(!measurement.errors.length,measurement.errors.join('\n'));
           });
         }catch(error){result.ok=false;result.errors.push(describeError(error));}
       }
       for(const run of serverRuns)try{await collectServer(run);}catch(error){result.ok=false;result.errors.push(describeError(error));}
-      const windows=fixtures.find(entry=>entry.name==='audio')?.value.transferWindows;
+      const transfer=fixtures.find(entry=>entry.value.transferWindows);
+      const windows=transfer?.value.transferWindows;
       if(windows){
-        const audioRun=serverRuns.find(run=>run.fixture==='audio');
+        const audioRun=serverRuns.find(run=>run.fixture===transfer.name);
         try {
           const capture=await json(join(audioRun.cwd,'audio-transfer-reads.json'));
           for(const {id,files} of countAudioTransferReads(capture,windows)){
@@ -264,7 +273,7 @@ async function run(args,signals) {
       if(capture.signal.aborted&&!result.errors.some(error=>error.message===capture.signal.reason.message)){
         result.ok=false;result.errors.push(describeError(capture.signal.reason));
       }
-      if(capturePath&&result.cleanup?.remaining?.length===0&&managed['client-a']?.closed){
+      if(capturePath&&result.cleanup?.remaining?.length===0&&managed[captureSide]?.closed){
         try{await unlink(capturePath);}catch(error){if(error.code!=='ENOENT')throw error;}
       }
     }catch(error){result.ok=false;result.errors.push(describeError(error));}

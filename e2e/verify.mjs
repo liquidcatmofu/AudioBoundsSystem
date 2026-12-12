@@ -13,9 +13,9 @@ import {assertGameTestResult} from './lib/results.mjs';
 const exec=promisify(execFile);
 
 requireNode();const [task,...args]=process.argv.slice(2),options={loader:'all',suite:'all',order:'ab','legacy-manifest':null};
-if(!['test','gameTest','smokeTest','e2eTest','verifyAll'].includes(task))throw Error('Usage: node e2e/verify.mjs test|gameTest|smokeTest|e2eTest|verifyAll [--loader all|forge|fabric] [--suite all|clean|persistence|minimal|audio-probe|acoustic-probe|acoustic-bounds|audio|dimension|integration] [--order ab|ba] [smokeTest: --legacy-manifest path]');
+if(!['test','gameTest','smokeTest','e2eTest','verifyAll'].includes(task))throw Error('Usage: node e2e/verify.mjs test|gameTest|smokeTest|e2eTest|verifyAll [--loader all|forge|fabric] [--suite all|clean|persistence|minimal|audio-probe|acoustic-probe|acoustic-bounds|acoustic-control|acoustic-sync|audio|dimension|integration] [--order ab|ba] [smokeTest: --legacy-manifest path]');
 for(let i=0;i<args.length;i+=2){const key=args[i]?.replace(/^--/,'');if(!Object.hasOwn(options,key)||!args[i+1])throw Error(`Invalid option ${args[i]}`);options[key]=args[i+1];}
-if(!['all','forge','fabric'].includes(options.loader)||!['all','clean','persistence','minimal','audio-probe','acoustic-probe','acoustic-bounds','audio','dimension','integration'].includes(options.suite)||!['ab','ba'].includes(options.order))throw Error('Invalid loader, suite or order');
+if(!['all','forge','fabric'].includes(options.loader)||!['all','clean','persistence','minimal','audio-probe','acoustic-probe','acoustic-bounds','acoustic-control','acoustic-sync','audio','dimension','integration'].includes(options.suite)||!['ab','ba'].includes(options.order))throw Error('Invalid loader, suite or order');
 if(options['legacy-manifest']&&task!=='smokeTest')throw Error('--legacy-manifest requires smokeTest');
 const signals=installInterrupts();
 try {await withRunLock(join(stateRoot,'verification.lock'),async()=>{

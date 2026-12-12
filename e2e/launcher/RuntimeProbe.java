@@ -126,17 +126,22 @@ public final class RuntimeProbe {
                 for(AudioSource observation:observed){
                     Object handle=observation.handle();
                     Object channel=handle==null?null:field(handle,"channel");
-                    Object state=null,seconds=null,gain=null;
+                    Object state=null,seconds=null,gain=null,queued=null,processed=null;
                     String status=handle==null?"unassigned":"released";
                     if(channel!=null){
                         int source=(int)field(channel,"source");
                         state=getInteger.invoke(null,source,0x1010); // AL_SOURCE_STATE
                         seconds=getFloat.invoke(null,source,0x1024); // AL_SEC_OFFSET
                         if(calibration)gain=getFloat.invoke(null,source,0x100A); // AL_GAIN
+                        if(bounds) {
+                            queued=getInteger.invoke(null,source,0x1015); // AL_BUFFERS_QUEUED
+                            processed=getInteger.invoke(null,source,0x1016); // AL_BUFFERS_PROCESSED
+                        }
                         status="sampled";
                     }
                     rows.add(observation.renderJson()+",\"openAlState\":"+state+",\"openAlBufferSeconds\":"+seconds
                         +(calibration?",\"openAlGain\":"+gain:"")
+                        +(bounds?",\"buffersQueued\":"+queued+",\"buffersProcessed\":"+processed:"")
                         +",\"openAlSample\":"+q(status)+"}");
                 }
                 Object pool=field(library,"streamingChannels");
@@ -149,7 +154,8 @@ public final class RuntimeProbe {
                     listener.invoke(null,0x1004,position); // AL_POSITION
                     listener.invoke(null,0x100F,orientation); // AL_ORIENTATION
                     nativeListener=",\"listenerPosition\":"+Arrays.toString(position)
-                        +",\"listenerOrientation\":"+Arrays.toString(orientation);
+                        +",\"listenerOrientation\":"+Arrays.toString(orientation)
+                        +",\"listenerGain\":"+al.getMethod("alGetListenerf",int.class).invoke(null,0x100A);
                 }
                 result.complete(base+",\"sources\":["+String.join(",",rows)+"],\"audioSampleDelayNanos\":"+audioSampleDelayNanos
                     +",\"audioDevice\":"+q(call(library,"getCurrentDeviceName"))
@@ -157,6 +163,18 @@ public final class RuntimeProbe {
             } catch(Exception error) {result.completeExceptionally(error);}
         });
         return result;
+    }
+
+    private static String audioVolume(Class<?> bridge,String nonce,String[] request) throws Exception {
+        if(request.length!=4 || !(request[2].equals("MASTER")||request[2].equals("BLOCKS"))
+                || !request[3].matches("0|0\\.5|1")) throw new IllegalArgumentException("Unexpected audio option");
+        Object mc=bridge.getMethod("mc").invoke(null);
+        Object options=mc.getClass().getField("options").get(mc);
+        Class<?> soundSource=mc.getClass().getClassLoader().loadClass("net.minecraft.sounds.SoundSource");
+        Object option=options.getClass().getMethod("getSoundSourceOptionInstance",soundSource)
+            .invoke(options,field(soundSource,request[2]));
+        option.getClass().getMethod("set",Object.class).invoke(option,Double.valueOf(request[3]));
+        return "{\"nonce\":"+q(nonce)+",\"value\":"+call(option,"get")+"}";
     }
 
     private static String serverAudio(Class<?> bridge,String nonce,String[] request) throws Exception {
@@ -225,6 +243,7 @@ public final class RuntimeProbe {
                         boolean bounds=client && requestParts.length==2 && requestParts[1].equals("audio-bounds");
                         boolean calibration=bounds || (client && requestParts.length==2 && requestParts[1].equals("audio-calibration"));
                         boolean audio=calibration || (requestParts.length>1 && requestParts[1].equals("audio"));
+                        boolean volume=client && requestParts.length==4 && requestParts[1].equals("audio-volume");
                         boolean web=client && requestParts.length==2 && requestParts[1].equals("web-session");
                         boolean boundary=!client && requestParts.length>1 && requestParts[1].equals("audio-boundary");
                         String nonce=requestParts[0];
@@ -235,6 +254,7 @@ public final class RuntimeProbe {
                                 Supplier<Object> read=()->{
                                     try {
                                         if(audio)return client?clientAudio(bridge,nonce,calibration,bounds):serverAudio(bridge,nonce,requestParts);
+                                        if(volume)return audioVolume(bridge,nonce,requestParts);
                                         if(web)return localWebSession(bridge,nonce);
                                         if(boundary){
                                             if(requestParts.length!=4)throw new IllegalArgumentException("Expected boundary phase and window");
@@ -255,7 +275,7 @@ public final class RuntimeProbe {
                                 if(snapshot instanceof CompletableFuture<?> pending)snapshot=pending.get(2,TimeUnit.SECONDS);
                                 result=String.valueOf(snapshot);
                             } catch(Exception error) {result="{\"nonce\":"+q(nonce)+",\"error\":"+q(error.toString())+"}";}
-                            String response=(audio||web||boundary) && nonce.matches("[0-9a-f-]{36}")
+                            String response=(audio||web||boundary||volume) && nonce.matches("[0-9a-f-]{36}")
                                 ?"runtime-probe-"+nonce+(web?".private":".json")
                                 :web?"runtime-probe.private":"runtime-probe.json";
                             Path temp=Path.of(response+".tmp");Files.writeString(temp,result+"\n");Files.move(temp,Path.of(response),StandardCopyOption.REPLACE_EXISTING);

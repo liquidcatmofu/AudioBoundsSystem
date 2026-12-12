@@ -6,7 +6,6 @@ import {acousticStates,gainRatio,windowFrames} from '../scenarios/acoustic-probe
 const frequencies = [380,440,500,600,660,720];
 const targetFrequencies = [440,660];
 const sideBins = hz=>[hz-20,hz-10,hz+10,hz+20];
-const narrowbandFrequencies = targetFrequencies.flatMap(hz=>[hz,...sideBins(hz)]);
 export const limits = Object.freeze({toneMin:0.005, silentToneMax:0.000003, activeAbsentToneMax:0.0001,
   silentAcRms:0.00006, dcMax:0.00002,
   repeatRelative:0.01, gainRelative:0.03, mixRelative:0.02, mirrorRelative:0.12,
@@ -18,12 +17,13 @@ const states = {
 const relativeError=(actual,expected)=>Math.abs(actual/expected-1);
 const first=(windows,state)=>windows[`${state}/1`];
 
-export async function measureCalibrationWindow(file,layout,start,end) {
-  const window=await measurePcm(file,layout,start,end,frequencies);
+export async function measureCalibrationWindow(file,layout,start,end,targets=targetFrequencies,fullBand=frequencies) {
+  const window=await measurePcm(file,layout,start,end,fullBand);
   // An isolated broadband transient can project onto a fixture frequency.
   // Five fixed subwindows estimate the sustained component without selecting
   // a quieter span of PCM or altering the original full-window measurement.
   const count=(end-start)/5;
+  const narrowbandFrequencies=targets.flatMap(hz=>[hz,...sideBins(hz)]);
   assert(Number.isInteger(count)&&narrowbandFrequencies.every(hz=>count*hz%layout.rate===0),
     'Calibration subwindows must contain whole fixture cycles');
   const segments=[];
@@ -31,7 +31,7 @@ export async function measureCalibrationWindow(file,layout,start,end) {
     segments.push((await measurePcm(file,layout,offset,offset+count,narrowbandFrequencies)).stereo);
   }
   const sustained={}, localFloor={}, lineSegments={};
-  for(const hz of targetFrequencies) {
+  for(const hz of targets) {
     const floors=segments.map(segment=>median(sideBins(hz).map(bin=>segment[bin])));
     sustained[hz]=median(segments.map(segment=>segment[hz]));
     localFloor[hz]=median(floors);

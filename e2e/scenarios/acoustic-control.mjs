@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict';
+import {pcmPlayback,seedPlayback} from './acoustic-playback-support.mjs';
+import {playingSource,setAudioVolume} from './audio-observation.mjs';
+
+const dimension='minecraft:overworld';
+const left={x:0,y:-58,z:0,dimension}, right={x:10,y:-58,z:0,dimension};
+const controller={x:0,y:-58,z:5};
+const coordinates=({x,y,z})=>`${x} ${y} ${z}`;
+const power=({x,y,z},on)=>`setblock ${x-1} ${y} ${z} minecraft:${on?'redstone_block':'air'}`;
+const relocate=(x=4.5,yaw=0)=>`tp PlayerOne ${x} -57.5 0.5 ${yaw} 0`;
+const stopped=state=>state.channels===0&&state.activeSources===0;
+const positioned=(state,x,yaw)=>state.playerPosition?.[0]===x&&state.playerPosition[1]===-57.5&&
+  state.playerPosition[2]===0.5&&Math.abs(state.cameraYawPitch?.[0]%360)===yaw&&
+  state.cameraYawPitch[1]===0&&state.cameraPosition.every((v,i)=>Math.abs(v-state.listenerPosition[i])<0.01)&&
+  state.cameraOrientation.every((v,i)=>Math.abs(v-state.listenerOrientation[i])<0.01);
+
+export async function acousticControlScenario(context) {
+  const p=pcmPlayback(context), {h,frame,waitFor,sample}=p;
+  const speaker=(target,entry,radius=16)=>`setblock ${coordinates(target)} abs:speaker{AudioFile:"${entry.reference}",Bounds:{Shape:"SPHERE",Radius:${radius}.0d,Width:16.0d,Depth:16.0d,Height:16.0d},FalloffCurve:"LINEAR"}`;
+  const source=(state,target=left)=>playingSource(state,target);
+  const same=(state,original,target=left)=>source(state,target)?.playbackId===original.playbackId;
+  const active=(state,target,entry)=>source(state,target)?.dynamicBytes===entry.bytes;
+  const gain=(state,target,expected)=>Math.abs((source(state,target)?.openAlGain??NaN)-expected)<1e-6;
+  async function stage(name,tones,operations,predicate,group) {
+    const before=await frame();
+    for(const operation of operations)await (typeof operation==='string'?h.command(operation):operation());
+    const state=await waitFor(predicate,name);
+    await sample(name,tones,before,state,{continuing:predicate,group});
+    return state;
+  }
+
+  await context.connectClient(h.a);
+  await h.command('gamemode spectator PlayerOne');
+  await h.command(relocate());
+  const a=await seedPlayback(h,'long',900), b=await seedPlayback(h,'alternate-long',900);
+  const short=await seedPlayback(h,'short',60), alternate=await seedPlayback(h,'alternate',60);
+  await h.command(speaker(left,a));
+  await h.command(speaker(right,b,7));
+
+  await h.check('acoustic-control-rotation-and-mix',async()=>{
+    await stage('no-abs-fixed',[],[],state=>stopped(state)&&positioned(state,4.5,0),'no-abs');
+    await stage('no-abs-rotate',[],[relocate(4.5,180)],state=>stopped(state)&&positioned(state,4.5,180),'no-abs-rotation');
+    await stage('no-abs-return',[],[relocate()],state=>stopped(state)&&positioned(state,4.5,0),'no-abs-rotation');
+    const initial=await stage('a-fixed',[440],[power(left,true)],state=>active(state,left,a)&&positioned(state,4.5,0),'start');
+    const leftId=source(initial);
+    await stage('a-rotate',[440],[relocate(4.5,180)],state=>same(state,leftId)&&positioned(state,4.5,180),'rotation');
+    await stage('a-return',[440],[relocate()],state=>same(state,leftId)&&positioned(state,4.5,0),'rotation');
+    const mixed=await stage('mix',[440,660],[power(right,true)],state=>same(state,leftId)&&active(state,right,b)&&
+      gain(state,left,0.75)&&gain(state,right,1/7),'mix-start');
+    const rightId=source(mixed,right);
+    await stage('mix-outside',[440],[relocate(2.5)],asyncState=>same(asyncState,leftId)&&same(asyncState,rightId,right)&&
+      positioned(asyncState,2.5,0)&&gain(asyncState,left,0.875)&&gain(asyncState,right,0),'mix-move');
+    assert((await h.a.call('block',{...right,source:'client'})).loaded);
+    assert((await p.serverAt(right)).playing);
+    await stage('mix-return',[440,660],[relocate()],state=>same(state,leftId)&&same(state,rightId,right)&&
+      positioned(state,4.5,0)&&gain(state,right,1/7),'mix-move');
+    await stage('b-alone',[660],[power(left,false)],state=>same(state,rightId,right)&&state.activeSources===1,'stop-one');
+    await stage('mix-stopped',[],[power(right,false)],stopped,'stop');
+  });
+
+  await h.check('acoustic-control-volume',async()=>{
+    const set=(category,value)=>()=>setAudioVolume(p.cwd,h.wait,category,value);
+    const initial=await stage('volume-reference',[440],[power(left,true)],state=>active(state,left,a),'start');
+    const original=source(initial);
+    await stage('master-half',[440],[set('MASTER',0.5)],state=>same(state,original)&&state.masterVolume===0.5&&state.listenerGain===0.5,'volume');
+    await stage('master-muted',[],[set('MASTER',0)],state=>state.masterVolume===0&&state.listenerGain===0,'volume');
+    await stage('master-restored',[440],[set('MASTER',1)],state=>same(state,original)&&state.masterVolume===1&&state.listenerGain===1,'volume');
+    await stage('blocks-half',[440],[set('BLOCKS',0.5)],state=>same(state,original)&&state.blocksVolume===0.5&&gain(state,left,0.375),'volume');
+    await stage('blocks-muted',[],[set('BLOCKS',0)],state=>state.blocksVolume===0&&state.channels===0,'volume');
+    await stage('blocks-restored',[440],[power(left,false),set('BLOCKS',1),power(left,true)],state=>
+      active(state,left,a)&&!same(state,original)&&state.blocksVolume===1,'retrigger');
+    await stage('volume-stopped',[],[power(left,false)],stopped,'stop');
+  });
+
+  await h.check('acoustic-control-natural-end-and-controller',async()=>{
+    await h.command(`setblock ${coordinates(left)} minecraft:air`);
+    await h.command(speaker(left,short));
+    await stage('natural-playing',[440],[power(left,true)],state=>active(state,left,short),'start');
+    await stage('natural-ended',[],[],stopped,'natural-stop');
+    assert.equal((await p.serverAt(left)).playing,false);
+    await h.command(power(left,false));
+    const configure=(mode,entries)=>`setblock ${coordinates(controller)} abs:audio_controller{TargetSpeakers:[{X:0,Y:0,Z:-5}],RedstoneMode:"${mode}",RetriggerMode:"RESTART",RedstoneQueues:{"15":[${entries.map(entry=>JSON.stringify(entry.reference)).join(',')}]}}`;
+    await h.command(configure('PULSE',[short,alternate]));
+    const first=await stage('controller-first',[440],[power(controller,true)],state=>active(state,left,short),'start');
+    const next=await stage('controller-next',[660],[],state=>active(state,left,alternate)&&!same(state,source(first)),'switch');
+    assert.equal((await p.serverAt(left)).content,alternate.reference);
+    await stage('controller-retrigger',[440],[power(controller,false),power(controller,true)],
+      state=>active(state,left,short)&&!same(state,source(first))&&!same(state,source(next)),'retrigger');
+    await h.command(power(controller,false));
+    await waitFor(state=>active(state,left,alternate),'retriggered queue reached its second track');
+    await stage('controller-ended',[],[],stopped,'natural-stop');
+    await h.command(`setblock ${coordinates(controller)} minecraft:air`);
+    await h.command(configure('LEVEL',[alternate]));
+    const loop=await stage('loop-first',[660],[power(controller,true)],state=>active(state,left,alternate),'start');
+    await stage('loop-next',[660],[],state=>active(state,left,alternate)&&!same(state,source(loop)),'loop');
+    await stage('loop-stopped',[],[power(controller,false)],stopped,'stop');
+  });
+  return {stages:p.stages,windows:p.windows};
+}

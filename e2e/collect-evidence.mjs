@@ -11,8 +11,9 @@ async function walk(dir){
     if(entry.isDirectory()){
       if(['evidence','downloads','distribution','gradle-abs','gradle-mctest','libraries','versions','assets','natives','mods','region','entities','poi','s','source','build','.git'].includes(entry.name))continue;
       await walk(source);
-    }else if(types.has(extname(entry.name))&&!entry.name.startsWith('hs_err')||entry.name.startsWith('hs_err')){
+    }else if(types.has(extname(entry.name))||entry.name.startsWith('hs_err')||entry.name==='acoustic-excerpt.wav'){
       const size=(await stat(source)).size;
+      if(entry.name==='acoustic-excerpt.wav'&&size>57644){skipped.push({rel,size});continue;}
       if(size>64*1024*1024||bytes+size>512*1024*1024){skipped.push({rel,size});continue;}
       const target=join(out,rel);await mkdir(join(target,'..'),{recursive:true});await copyFile(source,target);copied++;bytes+=size;
     }
