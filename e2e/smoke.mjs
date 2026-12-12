@@ -5,7 +5,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import {appendFileSync} from 'node:fs';
-import {root,stateRoot,requireNode,json,writeJson,fileHash,javaEnvironment,javaArg,until} from './lib/util.mjs';
+import {createAudioFixtureDirectory, root,stateRoot,requireNode,json,writeJson,fileHash,javaEnvironment,javaArg,until} from './lib/util.mjs';
 import {ProcessScope,command} from './lib/process.mjs';
 import {RpcClient,assertGameIdentity} from './lib/rpc.mjs';
 import {withRunLock} from './lib/lock.mjs';
@@ -129,7 +129,7 @@ try {await withRunLock(join(stateRoot,'run.lock'),async()=>{
           const command=async(command)=>{const response=await rpc.server.call('command',{command,ticks:2});assert(response.success,JSON.stringify(response));};
           const source=join(root,'e2e/fixtures/audio/long.ogg'),hash=await fileHash(source);
           const metadata=join(serverDir,'world/abs_library/compat/audio');
-          await mkdir(metadata,{recursive:true});
+          await createAudioFixtureDirectory(metadata);
           await copyFile(source,join(serverDir,'world/abs_cache/compat.ogg'));
           await writeJson(join(metadata,'tone.json'),{id:'tone',displayName:'Compatibility',cacheFile:'compat.ogg',contentHash:hash,durationTicks:900});
           await command('setblock 0 -60 0 abs:speaker{AudioFile:"lib:compat/audio/tone"}');

@@ -78,7 +78,7 @@ public class ABSServerLifecycle {
             WorldObjectLocator.clear();
             var worldRoot = server.getWorldPath(LevelResource.ROOT);
             WorldOwnershipConfig.load(worldRoot);
-            ABSLibrary.init(worldRoot);
+            ABSLibrary.init(worldRoot, server);
             try {
                 ServerAudioCache.init(worldRoot);
                 SpeechAudioAssetStore.init(worldRoot);

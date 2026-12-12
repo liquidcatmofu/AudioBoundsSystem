@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {copyFile, mkdir} from 'node:fs/promises';
+import {copyFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {fileHash, root, writeJson} from '../lib/util.mjs';
+import {createAudioFixtureDirectory, fileHash, root, writeJson} from '../lib/util.mjs';
 import {harness} from './support.mjs';
 import {observe, playingSource} from './audio-observation.mjs';
 
@@ -25,7 +25,7 @@ export async function dimensionScenario(context) {
     await side.call('connect', {address:'127.0.0.1:25665'}, {timeoutMs:45000});
   }
   const audioDir = join(h.serverDir, 'world/abs_library/phase5d/audio');
-  await mkdir(audioDir, {recursive:true});
+  await createAudioFixtureDirectory(audioDir);
   async function seedAudio(id) {
     const file = join(root, 'e2e/fixtures/audio', id+'.ogg');
     const cacheFile = 'phase5d-'+id+'.ogg';

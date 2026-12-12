@@ -32,7 +32,7 @@ public final class LibraryRef {
             String folderId = parts[0];
             String type     = parts[1];
             String entryId  = parts[2];
-            if (!ABSLibrary.isSafeId(folderId) || !ABSLibrary.isSafeId(entryId)) return Optional.empty();
+            if (!ABSLibrary.canResolve(folderId) || !ABSLibrary.isSafeId(entryId)) return Optional.empty();
             return switch (type) {
                 case "audio" -> LibraryAudio.load(folderId, entryId)
                         .flatMap(entry -> LibraryAudio.cacheFilePath(entry)
@@ -60,7 +60,7 @@ public final class LibraryRef {
         if (ref == null || ref.isBlank() || !ref.startsWith(PREFIX)) return "";
         String body = ref.substring(PREFIX.length());
         String[] parts = body.split("/", 3);
-        if (parts.length != 3) return "";
+        if (parts.length != 3 || !ABSLibrary.canResolve(parts[0])) return "";
         return switch (parts[1]) {
             case "audio"    -> LibraryAudio.load(parts[0], parts[2]).map(e -> e.displayName).orElse("");
             case "tts"      -> LibraryTts.load(parts[0], parts[2]).map(e -> e.displayName).orElse("");

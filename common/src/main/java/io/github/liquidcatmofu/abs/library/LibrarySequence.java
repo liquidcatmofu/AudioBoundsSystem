@@ -26,7 +26,7 @@ public final class LibrarySequence {
 
     public static List<SequenceEntry> list(String folderId) {
         List<SequenceEntry> result = new ArrayList<>();
-        if (!ABSLibrary.isSafeId(folderId) || ABSLibrary.getRoot() == null) return result;
+        if (ABSLibrary.loadFolder(folderId).isEmpty()) return result;
         Path dir = seqDir(folderId);
         if (!Files.isDirectory(dir)) return result;
         try (Stream<Path> files = Files.list(dir)) {
@@ -45,7 +45,7 @@ public final class LibrarySequence {
     }
 
     public static Optional<SequenceEntry> load(String folderId, String id) {
-        if (!ABSLibrary.isSafeId(folderId) || !ABSLibrary.isSafeId(id) || ABSLibrary.getRoot() == null) {
+        if (!ABSLibrary.isSafeId(id) || ABSLibrary.loadFolder(folderId).isEmpty()) {
             return Optional.empty();
         }
         Path meta = seqDir(folderId).resolve(id + ".json");
@@ -59,7 +59,7 @@ public final class LibrarySequence {
 
     public static SequenceEntry create(String folderId, String displayName,
                                        List<SequenceStep> steps, UUID creator) throws IOException {
-        requireSafeId(folderId, "folder");
+        ABSLibrary.readFolder(folderId);
         Path dir = seqDir(folderId);
         Files.createDirectories(dir);
 
@@ -77,7 +77,7 @@ public final class LibrarySequence {
 
     public static SequenceEntry update(String folderId, String id,
                                        String displayName, List<SequenceStep> steps) throws IOException {
-        requireSafeId(folderId, "folder");
+        ABSLibrary.readFolder(folderId);
         requireSafeId(id, "sequence");
         SequenceEntry entry = load(folderId, id)
                 .orElseThrow(() -> new IOException("Sequence not found: " + id));
@@ -91,7 +91,7 @@ public final class LibrarySequence {
     }
 
     public static boolean delete(String folderId, String id) throws IOException {
-        if (!ABSLibrary.isSafeId(folderId) || !ABSLibrary.isSafeId(id) || ABSLibrary.getRoot() == null) {
+        if (!ABSLibrary.isSafeId(id) || ABSLibrary.loadFolder(folderId).isEmpty()) {
             return false;
         }
         Path meta = seqDir(folderId).resolve(id + ".json");

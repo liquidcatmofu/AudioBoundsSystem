@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import {copyFile,mkdir} from 'node:fs/promises';
+import {copyFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setInterval} from 'node:timers/promises';
-import {fileHash,root,writeJson} from '../lib/util.mjs';
+import {createAudioFixtureDirectory, fileHash,root,writeJson} from '../lib/util.mjs';
 import {collectWaveWindows,waveFrame} from '../lib/wave-probe.mjs';
 import {observe,playingSource} from './audio-observation.mjs';
 import {harness} from './support.mjs';
@@ -31,7 +31,7 @@ export async function acousticProbeScenario(context) {
     await context.connectClient(a);
     await command('tp PlayerOne 4.5 -60 0.5 0 0');
     const library = join(serverDir,'world/abs_library/phase6b/audio');
-    await mkdir(library,{recursive:true});
+    await createAudioFixtureDirectory(library);
     for (const {id,sha256} of fixtures) {
       const fixture = join(root,`e2e/fixtures/audio/${id}.ogg`);
       assert.equal(await fileHash(fixture),sha256);

@@ -384,11 +384,11 @@ public final class ABSNetwork {
                 FriendlyByteBuf resp = new FriendlyByteBuf(Unpooled.buffer());
                 resp.writeVarInt(folders.size());
                 for (LibraryFolder f : folders) {
-                    resp.writeUtf(f.id, 128);
-                    resp.writeUtf(f.displayName != null ? f.displayName : "", 256);
-                    boolean hasParent = f.parentId != null;
+                    resp.writeUtf(f.id(), 128);
+                    resp.writeUtf(f.displayName() != null ? f.displayName() : "", 256);
+                    boolean hasParent = f.parentId() != null;
                     resp.writeBoolean(hasParent);
-                    if (hasParent) resp.writeUtf(f.parentId, 128);
+                    if (hasParent) resp.writeUtf(f.parentId(), 128);
                 }
                 NetworkManager.sendToPlayer(sp, LIBRARY_FOLDERS_RESPONSE, resp);
             });
@@ -403,7 +403,7 @@ public final class ABSNetwork {
                 boolean isOp = sp.getServer().getPlayerList().isOp(sp.getGameProfile());
                 LibraryFolder folder = ABSLibrary.loadFolder(folderId).orElse(null);
                 if (folder == null) return;
-                if (ABSLibrary.access(folder, player.getUUID(), isOp) == FolderAccess.NONE) return;
+                if (!ABSLibrary.access(folder, player.getUUID(), isOp).allows(FolderAccess.Permission.READ)) return;
 
                 List<AudioEntry> audioEntries = LibraryAudio.list(folderId);
                 List<TtsEntry> ttsEntries = LibraryTts.list(folderId);

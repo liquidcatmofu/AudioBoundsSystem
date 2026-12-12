@@ -127,7 +127,7 @@ public final class ABSGameTests {
 
         AudioFixture fixture;
         try {
-            fixture = createAudioFixture("controller_fixture", 20);
+            fixture = createAudioFixture(owner, "controller_fixture", 20);
         } catch (Exception e) {
             helper.fail("Could not create controller audio fixture: " + e);
             return;
@@ -157,7 +157,9 @@ public final class ABSGameTests {
         helper.setBlock(speakerPos, ABSBlocks.SPEAKER.get());
         SpeakerBlockEntity speaker = (SpeakerBlockEntity) helper.getBlockEntity(speakerPos);
 
-        try (AudioFixture fixture = createAudioFixture("speaker_signal_fixture", 40)) {
+        UUID owner = UUID.randomUUID();
+        speaker.initializePersonalOwnership(owner);
+        try (AudioFixture fixture = createAudioFixture(owner, "speaker_signal_fixture", 40)) {
             speaker.applyLoadedConfig(AudioBounds.DEFAULT, FalloffCurve.LINEAR, RedstoneMode.LEVEL,
                     fixture.ref(), false, "", "", "");
 
@@ -194,7 +196,7 @@ public final class ABSGameTests {
         controller.initializePersonalOwnership(owner);
         speaker.initializePersonalOwnership(owner);
 
-        try (AudioFixture fixture = createAudioFixture("controller_retrigger_fixture", 40)) {
+        try (AudioFixture fixture = createAudioFixture(owner, "controller_retrigger_fixture", 40)) {
             List<BlockPos> targets = List.of(new BlockPos(1, 0, 0));
             Map<Integer, List<String>> queues = Map.of(15, List.of(fixture.ref()));
 
@@ -219,8 +221,8 @@ public final class ABSGameTests {
         }
     }
 
-    private static AudioFixture createAudioFixture(String audioId, int durationTicks) throws Exception {
-        String folderId = "gametest";
+    private static AudioFixture createAudioFixture(UUID owner, String audioId, int durationTicks) throws Exception {
+        String folderId = ABSLibrary.ensureRoot(owner, "GameTest").id();
         Path metadata = ABSLibrary.getRoot().resolve(folderId).resolve("audio").resolve(audioId + ".json");
         Path cache = ServerAudioCache.getDirectory().resolve(audioId + ".ogg");
         byte[] ogg = minimalOgg(48_000, 48_000L * durationTicks / 20L);

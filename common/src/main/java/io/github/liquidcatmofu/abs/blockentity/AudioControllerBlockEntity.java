@@ -9,6 +9,7 @@ import io.github.liquidcatmofu.abs.data.ControllerRetriggerMode;
 import io.github.liquidcatmofu.abs.data.RedstoneMode;
 import io.github.liquidcatmofu.abs.init.ABSBlockEntities;
 import io.github.liquidcatmofu.abs.library.LibraryRef;
+import io.github.liquidcatmofu.abs.library.ABSLibrary;
 import io.github.liquidcatmofu.abs.library.LibrarySequence;
 import io.github.liquidcatmofu.abs.server.AudioTransferService;
 import net.minecraft.core.BlockPos;
@@ -190,7 +191,8 @@ public class AudioControllerBlockEntity extends BlockEntity implements OwnedWorl
             return;
         }
 
-        activeQueue = ControllerQueuePlan.expand(queue, LibrarySequence::load);
+        activeQueue = ControllerQueuePlan.expand(queue, (folder, id) ->
+                ABSLibrary.canResolve(folder) ? LibrarySequence.load(folder, id) : java.util.Optional.empty());
         activeQueueIndex = 0;
         activeQueueHadPlayableTrack = false;
         pendingRestartSignal = 0;

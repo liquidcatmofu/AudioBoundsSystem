@@ -2,7 +2,6 @@ package io.github.liquidcatmofu.abs.server.web;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
-import io.github.liquidcatmofu.abs.library.ABSLibrary;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -31,8 +30,6 @@ public class MeApiHandler implements HttpHandler {
         String name = player != null ? player.getGameProfile().getName() : playerUuid.toString();
         boolean isOp = player != null && server.getPlayerList().isOp(player.getGameProfile());
 
-        // ルートフォルダを保証
-        ABSLibrary.ensureRoot(playerUuid, name);
 
         String json = "{\"uuid\":\"" + playerUuid + "\",\"name\":\"" + escape(name) + "\",\"isOp\":" + isOp + "}";
         WebAuthHelper.sendJson(exchange, 200, json);

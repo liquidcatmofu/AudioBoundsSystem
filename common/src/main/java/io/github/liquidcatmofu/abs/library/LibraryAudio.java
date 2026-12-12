@@ -32,7 +32,7 @@ public final class LibraryAudio {
 
     public static List<AudioEntry> list(String folderId) {
         List<AudioEntry> result = new ArrayList<>();
-        if (!ABSLibrary.isSafeId(folderId) || ABSLibrary.getRoot() == null) return result;
+        if (ABSLibrary.loadFolder(folderId).isEmpty()) return result;
         Path dir = audioDir(folderId);
         if (!Files.isDirectory(dir)) return result;
         try (Stream<Path> files = Files.list(dir)) {
@@ -51,7 +51,7 @@ public final class LibraryAudio {
     }
 
     public static Optional<AudioEntry> load(String folderId, String audioId) {
-        if (!ABSLibrary.isSafeId(folderId) || !ABSLibrary.isSafeId(audioId) || ABSLibrary.getRoot() == null) {
+        if (!ABSLibrary.isSafeId(audioId) || ABSLibrary.loadFolder(folderId).isEmpty()) {
             return Optional.empty();
         }
         Path meta = audioDir(folderId).resolve(audioId + ".json");
@@ -72,9 +72,7 @@ public final class LibraryAudio {
     public static AudioEntry importAudio(String folderId, InputStream data, long maxBytes,
                                          String originalName, UUID uploader)
             throws IOException, InterruptedException {
-        if (!ABSLibrary.isSafeId(folderId) || ABSLibrary.getRoot() == null) {
-            throw new IOException("Invalid folder id or uninitialized library");
-        }
+        ABSLibrary.readFolder(folderId);
         Path dir = audioDir(folderId);
         Files.createDirectories(dir);
 

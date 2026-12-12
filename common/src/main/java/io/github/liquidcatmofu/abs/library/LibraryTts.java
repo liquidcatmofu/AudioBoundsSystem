@@ -31,7 +31,7 @@ public final class LibraryTts {
 
     public static List<TtsEntry> list(String folderId) {
         List<TtsEntry> result = new ArrayList<>();
-        if (!ABSLibrary.isSafeId(folderId) || ABSLibrary.getRoot() == null) return result;
+        if (ABSLibrary.loadFolder(folderId).isEmpty()) return result;
         Path dir = ttsDir(folderId);
         if (!Files.isDirectory(dir)) return result;
         try (Stream<Path> files = Files.list(dir)) {
@@ -50,7 +50,7 @@ public final class LibraryTts {
     }
 
     public static Optional<TtsEntry> load(String folderId, String id) {
-        if (!ABSLibrary.isSafeId(folderId) || !ABSLibrary.isSafeId(id) || ABSLibrary.getRoot() == null) {
+        if (!ABSLibrary.isSafeId(id) || ABSLibrary.loadFolder(folderId).isEmpty()) {
             return Optional.empty();
         }
         Path meta = ttsDir(folderId).resolve(id + ".json");
@@ -65,9 +65,7 @@ public final class LibraryTts {
     /** 合成済みの ogg を保存し、メタデータ（スクリプト込み）を書き出す。 */
     public static synchronized TtsEntry create(String folderId, String displayName, TTSSynthesisRequest req,
                                                String speakerName, byte[] ogg, UUID creator) throws IOException {
-        if (!ABSLibrary.isSafeId(folderId) || ABSLibrary.getRoot() == null) {
-            throw new IOException("Invalid folder id or uninitialized library");
-        }
+        ABSLibrary.readFolder(folderId);
         Path dir = ttsDir(folderId);
         Files.createDirectories(dir);
 

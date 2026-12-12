@@ -991,3 +991,11 @@ BlockEntity NBT is the sole automatic restore source for Speakers and Audio Cont
 ## Subtitle overlay state
 
 `SubtitleOverlayManagerTest` verifies trimming and null normalization, the 20-tick minimum lifetime, final-third alpha fade, source-specific stop behavior, replacement by newer playback and invisibility when both text fields are blank. Minecraft HUD drawing remains a client integration concern.
+
+## Static Library B2 review
+
+2026-12-13, Windows, Temurin 17.0.21, Node.js 24.11.1. Local uncommitted A/B1/B2 changes on main `e303c3f`. [Static Library scope and staging limits](static-audio-authorization.md).
+
+- `./gradlew test build :forge:runGameTestServer --rerun-tasks` succeeded. All 74 tasks executed. JUnit XML recorded 288 tests (authorization-api 3, authorization-core 7, common 241, tts-addon 37), with zero failures, errors or skips. All six required Forge GameTests passed with versioned audio fixtures.
+- `ABSLibraryAccessTest` checks all 64 masks, independent and combined operations, precedence, overlapping memberships, roles, departure, missing organization data and archive behavior. `LibraryFolderMetadataTest` covers all masks on disk, child copies, stale revisions, missing and malformed fields, version rejection, non-destructive legacy refusal, cache retention and the publication barrier. Existing authorization compatibility, organization and transfer suites ran unchanged.
+- `node --test e2e/tests/*.test.mjs` passed all 60 runner tests. Changed JavaScript files passed `node --check`. These are not real-client results. Phase 5 and PCM suites are deferred until normal Library access is authorized and wired. No release acceptance is claimed.

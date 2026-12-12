@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {readFile, mkdir, writeFile, rename} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
-import {resolve, relative, isAbsolute, dirname, delimiter, join} from 'node:path';
+import {resolve, relative, isAbsolute, dirname, basename, delimiter, join} from 'node:path';
 
 export const root = fileURLToPath(new URL('../../', import.meta.url));
 export const stateRoot = resolve(root, process.env.ABS_E2E_STATE_DIR ?? '.e2e');
@@ -22,6 +22,23 @@ export async function writeJson(path, value) {
   await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`);
   await rename(temp, path);
 }
+// Only for isolated audio fixtures. Never rewrite existing folder metadata.
+export async function createAudioFixtureDirectory(audioDir) {
+  const folder = dirname(audioDir);
+  const id = basename(folder);
+  const metadata = {schemaVersion:1, id, displayName:id, parentId:null,
+    ownerUuid:'78f112c1-6e63-48c1-bbb9-e1979858650e', ownerName:'AudioFixture',
+    organizationId:null, permissionBits:8, revision:0};
+  await mkdir(audioDir, {recursive:true});
+  const path = join(folder,'meta.json');
+  const content = JSON.stringify(metadata);
+  try {
+    await writeFile(path,content,{flag:'wx'});
+  } catch (error) {
+    if (error.code !== 'EEXIST' || await readFile(path,'utf8') !== content) throw error;
+  }
+}
+
 export function javaEnvironment(home) {
   const env={...process.env};const oldPath=process.env.PATH;
   for(const key of Object.keys(env))if(key.toUpperCase()==='PATH')delete env[key];

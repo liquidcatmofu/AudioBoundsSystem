@@ -10,6 +10,7 @@ import io.github.liquidcatmofu.abs.AudioBoundsSystem;
 import io.github.liquidcatmofu.abs.blockentity.AudioControllerBlockEntity;
 import io.github.liquidcatmofu.abs.blockentity.SpeakerBlockEntity;
 import io.github.liquidcatmofu.abs.config.SpeakerTomlConfig;
+import io.github.liquidcatmofu.abs.library.ABSLibrary;
 import io.github.liquidcatmofu.abs.library.LibraryAudio;
 import io.github.liquidcatmofu.abs.library.LibraryRef;
 import io.github.liquidcatmofu.abs.library.LibraryTts;
@@ -178,7 +179,7 @@ public class BlockConfigApiHandler implements HttpHandler {
         if (ref == null || ref.isBlank() || !LibraryRef.isLibRef(ref)) return "";
         String body  = ref.substring(LibraryRef.PREFIX.length());
         String[] parts = body.split("/", 3);
-        if (parts.length != 3) return "";
+        if (parts.length != 3 || !ABSLibrary.canResolve(parts[0])) return "";
         String folderId = parts[0], type = parts[1], entryId = parts[2];
         return switch (type) {
             case "audio" -> LibraryAudio.load(folderId, entryId).map(e -> e.displayName).orElse("");

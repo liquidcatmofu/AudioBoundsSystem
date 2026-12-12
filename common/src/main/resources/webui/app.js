@@ -32,6 +32,10 @@ async function init() {
 
 async function reload() {
   const res = await api('GET', '/library');
+  if (res?.status === 503) {
+    document.getElementById('current-title').textContent = '静的ライブラリは認可機能の更新中です';
+    return;
+  }
   if (!res || !res.ok) { showError('フォルダの取得に失敗しました。'); return; }
   const list = await res.json();
   folders = new Map(list.map(f => [f.id, f]));
@@ -152,25 +156,6 @@ function renderSettings(current) {
   // ルートは削除不可
   document.getElementById('delete-card').hidden = current.parentId === null;
 
-  renderAllowedPlayers(current.allowedPlayers || []);
-}
-
-function renderAllowedPlayers(list) {
-  const container = document.getElementById('allowed-list');
-  container.innerHTML = '';
-  if (list.length === 0) {
-    container.innerHTML = '<span class="hint">許可プレイヤーはいません</span>';
-    return;
-  }
-  list.forEach(uuid => {
-    const el = document.createElement('div');
-    el.className = 'player-entry';
-    el.innerHTML = `<span>${esc(uuid)}</span>
-      <button class="btn-remove" data-uuid="${esc(uuid)}" title="削除">✕</button>`;
-    container.appendChild(el);
-  });
-  container.querySelectorAll('.btn-remove').forEach(btn =>
-    btn.addEventListener('click', () => removePlayer(btn.dataset.uuid)));
 }
 
 // ── audio ──────────────────────────────────────────────
@@ -514,27 +499,6 @@ async function saveDisplayName() {
   if (res && res.ok) { folders.set(currentId, await res.json()); render(); }
 }
 
-async function addPlayer() {
-  const uuid = document.getElementById('input-new-player').value.trim();
-  if (!uuid || !currentId) return;
-  const cur = folders.get(currentId);
-  const list = [...(cur.allowedPlayers || [])];
-  if (!list.includes(uuid)) list.push(uuid);
-  await patchPlayers(list);
-  document.getElementById('input-new-player').value = '';
-}
-async function removePlayer(uuid) {
-  const cur = folders.get(currentId);
-  await patchPlayers((cur.allowedPlayers || []).filter(u => u !== uuid));
-}
-async function patchPlayers(list) {
-  const res = await api('PATCH', '/library/' + currentId + '/players', { allowedPlayers: list });
-  if (res && res.ok) {
-    folders.set(currentId, await res.json());
-    renderAllowedPlayers(folders.get(currentId).allowedPlayers || []);
-  }
-}
-
 async function deleteFolder() {
   const cur = folders.get(currentId);
   if (!cur) return;
@@ -804,7 +768,6 @@ document.getElementById('btn-settings').addEventListener('click', () => { settin
 document.getElementById('btn-dialog-cancel').addEventListener('click', closeDialog);
 document.getElementById('btn-dialog-create').addEventListener('click', createFolder);
 document.getElementById('btn-save-name').addEventListener('click', saveDisplayName);
-document.getElementById('btn-add-player').addEventListener('click', addPlayer);
 document.getElementById('btn-delete-folder').addEventListener('click', deleteFolder);
 document.getElementById('audio-upload').addEventListener('change', e => {
   const file = e.target.files[0];

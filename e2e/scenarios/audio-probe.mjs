@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {access, copyFile, mkdir} from 'node:fs/promises';
+import {access, copyFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {fileHash, root, writeJson} from '../lib/util.mjs';
+import {createAudioFixtureDirectory, fileHash, root, writeJson} from '../lib/util.mjs';
 import {harness} from './support.mjs';
 import {observe, playingSource} from './audio-observation.mjs';
 
@@ -35,7 +35,7 @@ export async function audioProbeScenario(context) {
   // Seed only the server world for the observation PoC.
   const audioDir = join(serverDir, 'world/abs_library/phase5a/audio');
   const cacheFile = 'phase5a-long.ogg';
-  await mkdir(audioDir, {recursive: true});
+  await createAudioFixtureDirectory(audioDir);
   await copyFile(fixture, join(serverDir, 'world/abs_cache', cacheFile));
   await writeJson(join(audioDir, 'long.json'), {id: 'long', displayName: 'Phase 5A', cacheFile, contentHash, durationTicks: 900});
   const downloaded = join(clientDir, 'abs_client_cache/audio', contentHash + '.ogg');

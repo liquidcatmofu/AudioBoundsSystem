@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {copyFile,mkdir,stat} from 'node:fs/promises';
 import {join} from 'node:path';
-import {fileHash,root,writeJson} from '../lib/util.mjs';
+import {createAudioFixtureDirectory, fileHash,root,writeJson} from '../lib/util.mjs';
 import {collectWaveWindows,waveFrame} from '../lib/wave-probe.mjs';
 import {offsets,profiles,referenceBounds} from '../lib/acoustic-bounds.mjs';
 import {observe,playingSource} from './audio-observation.mjs';
@@ -101,7 +101,7 @@ export async function acousticBoundsScenario(context) {
     assert.equal(await fileHash(fixture),sha256);
     durationBytes=(await stat(fixture)).size;
     const library=join(serverDir,'world/abs_library/phase6c/audio');
-    await mkdir(library,{recursive:true});
+    await createAudioFixtureDirectory(library);
     await mkdir(join(serverDir,'world/abs_cache'),{recursive:true});
     await copyFile(fixture,join(serverDir,'world/abs_cache/phase6c-long.ogg'));
     await writeJson(join(library,'long.json'),{id:'long',displayName:'Phase 6C',cacheFile:'phase6c-long.ogg',contentHash:sha256,durationTicks:900});

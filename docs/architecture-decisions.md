@@ -50,6 +50,8 @@ Status: Accepted
 
 `FolderAccess.ALLOWED` is documented as view/use access. Creating or deleting audio, TTS entries or sequences is therefore restricted to `OWNER` (with OP treated as owner by the existing access function). This closes mutation paths that previously checked only `canView()`.
 
+Superseded by ADR-034. Legacy shares are rejected without conversion.
+
 ## ADR-009: Audio registration commits metadata last
 
 Status: Accepted
@@ -280,7 +282,7 @@ ABS will support explicit Public and Organization speech scopes. Organization id
 
 Authorization targets authenticated Player, Automation, Integration, System or Anonymous actors rather than assuming a player UUID. Roles expand into granular permissions evaluated against a resource scope. OP remains a server-wide break-glass administrator. Integrations without an ABS-aware adapter receive only an Anonymous Public capability; privileged automation requires an explicit server-side binding and narrow grant.
 
-Dynamic Speech retains only Public and Organization scopes. Personal static Library ownership is a separate domain and does not imply Personal Dynamic Speech. Permission checks use a sealed `AuthorizationScope` hierarchy so speech, static audio, organizations and individual world objects have explicit targets.
+Dynamic Speech retains only Public and Organization scopes. ADR-034 supersedes the original static Library ownership design. The existing sealed scope hierarchy remains a compatibility contract.
 
 Every placed Speaker and Audio Controller will have an immutable object ID plus Personal, Organization or Public ownership selected through a server-validated placement context. Configuration, manual trigger, linking, breaking and two-sided ownership transfer use distinct permissions. Redstone executes previously authorized stored configuration because it has no reliable initiating actor. Access handles are short-lived runtime capabilities and are never persisted; world objects and jobs store only actor/owner descriptors and obtain a fresh handle when executing.
 
@@ -345,3 +347,9 @@ A distribution-only Forge NightConfig package collision required separate user a
 ## ADR-033: Capture mixed PCM with the bundled OpenAL Soft Wave Writer
 
 Accepted for the manual Phase 6 suites. Use the Minecraft-bundled native library and an isolated, process-scoped Wave Writer configuration. Measure finalized stereo PCM16 by sample frame and use only bounded windows during analysis. Keep the existing Null-backed E2E, with independent thresholds for spectral measurements calibrated on the Wave Writer path. Apply the toast-sound resource pack only to the recording client and leave it disabled for the optional diagnostic. The Wave Writer suites exercise the software mix before physical output. [Calibration, resource budgets and results](e2e-phase6-verification.md)
+
+## ADR-034: Static Audio Library resource permissions
+
+Accepted for design only. [Static Library authorization](static-audio-authorization.md) section 1 supersedes exclusive static owner kinds. A required Owner and an optional Organization are independent. Evaluate OP, Owner, Organization, Others in order and stop at the first match. OP and Owner always have all permissions. Organization and Others each have independent READ, WRITE and CONFIGURE bits, six bits total. Organization roles do not participate. Display permission names and never octal notation. Integrity requirements including bilateral transfer approval remain in force.
+
+Speaker, Controller, Dynamic Speech and organization RBAC are unchanged. S1–S10 are approved. A/B1/B2 introduce only the common policy and versioned static folder metadata. Reject legacy data without conversion or deletion. Normal Library access stays closed pending the remaining operation gates.

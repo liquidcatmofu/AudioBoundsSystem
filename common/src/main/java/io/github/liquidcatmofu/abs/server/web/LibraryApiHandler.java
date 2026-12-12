@@ -42,9 +42,8 @@ import java.util.concurrent.Semaphore;
  * GET    /api/library            → 閲覧可能な全フォルダ（フラット、クライアントがツリー構成）
  * POST   /api/library            → サブフォルダ作成 {parentId, displayName}
  * GET    /api/library/{id}       → フォルダ詳細
- * PATCH  /api/library/{id}       → displayName 更新（OWNER）
- * DELETE /api/library/{id}       → フォルダ削除（OWNER・ルート不可）
- * PATCH  /api/library/{id}/players → allowedPlayers 更新（OWNER）
+ * PATCH  /api/library/{id}       → displayName 更新（WRITE）
+ * DELETE /api/library/{id}       → フォルダ削除（CONFIGURE・ルート不可）
  */
 public class LibraryApiHandler implements HttpHandler {
     private static final Gson GSON = new GsonBuilder().create();
@@ -68,6 +67,10 @@ public class LibraryApiHandler implements HttpHandler {
         if (!WebAuthHelper.validateMutationHeader(exchange)) {
             return;
         }
+        if (!ABSLibrary.isPublished()) {
+            WebAuthHelper.sendError(exchange, 503, "Static Library unavailable pending authorization rollout");
+            return;
+        }
         boolean isOp = isOp(playerUuid);
         String method = exchange.getRequestMethod();
         String sub = exchange.getRequestURI().getPath().substring("/api/library".length());
@@ -84,9 +87,7 @@ public class LibraryApiHandler implements HttpHandler {
                 WebAuthHelper.sendError(exchange, 400, "Invalid folder id");
                 return;
             }
-            if (extra.equals("players")) {
-                handlePlayers(exchange, method, id, playerUuid, isOp);
-            } else if (extra.equals("audio") || extra.startsWith("audio/")) {
+            if (extra.equals("audio") || extra.startsWith("audio/")) {
                 handleAudio(exchange, method, id, extra, playerUuid, isOp);
             } else if (extra.equals("tts") || extra.startsWith("tts/")) {
                 handleTts(exchange, method, id, extra, playerUuid, isOp);
@@ -130,9 +131,8 @@ public class LibraryApiHandler implements HttpHandler {
                 WebAuthHelper.sendError(exchange, 404, "Parent folder not found");
                 return;
             }
-            // 構造変更は OWNER のみ
-            if (!ABSLibrary.access(parent, playerUuid, isOp).canManage()) {
-                WebAuthHelper.sendError(exchange, 403, "Only the owner can create folders here");
+            if (!ABSLibrary.access(parent, playerUuid, isOp).allows(FolderAccess.Permission.WRITE)) {
+                WebAuthHelper.sendError(exchange, 403, "Permission denied to create folders here");
                 return;
             }
             LibraryFolder created = ABSLibrary.createSubFolder(parent, displayName);
@@ -151,7 +151,7 @@ public class LibraryApiHandler implements HttpHandler {
             return;
         }
         FolderAccess access = ABSLibrary.access(folder, playerUuid, isOp);
-        if (!access.canView()) {
+        if (!access.allows(FolderAccess.Permission.READ)) {
             WebAuthHelper.sendError(exchange, 403, "Forbidden");
             return;
         }
@@ -160,61 +160,32 @@ public class LibraryApiHandler implements HttpHandler {
             WebAuthHelper.sendJson(exchange, 200, GSON.toJson(folder));
 
         } else if ("PATCH".equals(method)) {
-            if (!access.canManage()) {
-                WebAuthHelper.sendError(exchange, 403, "Only the owner can rename folders");
+            if (!access.allows(FolderAccess.Permission.WRITE)) {
+                WebAuthHelper.sendError(exchange, 403, "Permission denied to rename folders");
                 return;
             }
             JsonObject body = readJson(exchange);
             if (body != null && body.has("displayName")) {
                 String name = body.get("displayName").getAsString().trim();
                 if (!name.isEmpty()) {
-                    folder.displayName = name;
-                    ABSLibrary.saveFolder(folder);
+                    folder = ABSLibrary.rename(folder, name);
                 }
             }
             WebAuthHelper.sendJson(exchange, 200, GSON.toJson(folder));
 
         } else if ("DELETE".equals(method)) {
-            if (!access.canManage()) {
-                WebAuthHelper.sendError(exchange, 403, "Only the owner can delete folders");
+            if (!access.allows(FolderAccess.Permission.CONFIGURE)) {
+                WebAuthHelper.sendError(exchange, 403, "Permission denied to delete folders");
                 return;
             }
             if (folder.isRoot()) {
                 WebAuthHelper.sendError(exchange, 400, "Cannot delete the root folder");
                 return;
             }
-            ABSLibrary.deleteFolderRecursive(id);
-            WebAuthHelper.sendJson(exchange, 200, "{\"deleted\":true}");
-
+            WebAuthHelper.sendError(exchange, 503, "Recursive authorization is not available yet");
         } else {
             WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
         }
-    }
-
-    // PATCH /api/library/{id}/players
-    private void handlePlayers(HttpExchange exchange, String method, String id, UUID playerUuid, boolean isOp) throws IOException {
-        if (!"PATCH".equals(method)) {
-            WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
-            return;
-        }
-        LibraryFolder folder = ABSLibrary.loadFolder(id).orElse(null);
-        if (folder == null) {
-            WebAuthHelper.sendError(exchange, 404, "Folder not found");
-            return;
-        }
-        if (!ABSLibrary.access(folder, playerUuid, isOp).canManage()) {
-            WebAuthHelper.sendError(exchange, 403, "Only the owner can manage allowed players");
-            return;
-        }
-        JsonObject body = readJson(exchange);
-        if (body == null || !body.has("allowedPlayers")) {
-            WebAuthHelper.sendError(exchange, 400, "Missing allowedPlayers");
-            return;
-        }
-        folder.allowedPlayers.clear();
-        body.getAsJsonArray("allowedPlayers").forEach(el -> folder.allowedPlayers.add(el.getAsString()));
-        ABSLibrary.saveFolder(folder);
-        WebAuthHelper.sendJson(exchange, 200, GSON.toJson(folder));
     }
 
     private static final int MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
@@ -228,7 +199,7 @@ public class LibraryApiHandler implements HttpHandler {
             return;
         }
         FolderAccess access = ABSLibrary.access(folder, playerUuid, isOp);
-        if (!access.canView()) {
+        if (!access.allows(FolderAccess.Permission.READ)) {
             WebAuthHelper.sendError(exchange, 403, "Forbidden");
             return;
         }
@@ -239,8 +210,8 @@ public class LibraryApiHandler implements HttpHandler {
             if ("GET".equals(method)) {
                 WebAuthHelper.sendJson(exchange, 200, GSON.toJson(LibraryAudio.list(folderId)));
             } else if ("POST".equals(method)) {
-                if (!access.canManage()) {
-                    WebAuthHelper.sendError(exchange, 403, "Only the owner can upload audio");
+                if (!access.allows(FolderAccess.Permission.WRITE)) {
+                    WebAuthHelper.sendError(exchange, 403, "Permission denied to upload audio");
                     return;
                 }
                 String rawName = exchange.getRequestHeaders().getFirst("X-Filename");
@@ -280,8 +251,8 @@ public class LibraryApiHandler implements HttpHandler {
                 if (entry == null) WebAuthHelper.sendError(exchange, 404, "Audio not found");
                 else WebAuthHelper.sendJson(exchange, 200, GSON.toJson(entry));
             } else if ("DELETE".equals(method)) {
-                if (!access.canManage()) {
-                    WebAuthHelper.sendError(exchange, 403, "Only the owner can delete audio");
+                if (!access.allows(FolderAccess.Permission.CONFIGURE)) {
+                    WebAuthHelper.sendError(exchange, 403, "Permission denied to delete audio");
                     return;
                 }
                 boolean ok = LibraryAudio.delete(folderId, audioId);
@@ -317,7 +288,7 @@ public class LibraryApiHandler implements HttpHandler {
             return;
         }
         FolderAccess access = ABSLibrary.access(folder, playerUuid, isOp);
-        if (!access.canView()) {
+        if (!access.allows(FolderAccess.Permission.READ)) {
             WebAuthHelper.sendError(exchange, 403, "Forbidden");
             return;
         }
@@ -327,8 +298,8 @@ public class LibraryApiHandler implements HttpHandler {
             if ("GET".equals(method)) {
                 WebAuthHelper.sendJson(exchange, 200, GSON.toJson(LibraryTts.list(folderId)));
             } else if ("POST".equals(method)) {
-                if (!access.canManage()) {
-                    WebAuthHelper.sendError(exchange, 403, "Only the owner can create TTS entries");
+                if (!access.allows(FolderAccess.Permission.WRITE)) {
+                    WebAuthHelper.sendError(exchange, 403, "Permission denied to create TTS entries");
                     return;
                 }
                 synthesizeTts(exchange, folderId, playerUuid);
@@ -349,14 +320,14 @@ public class LibraryApiHandler implements HttpHandler {
                 if (entry == null) WebAuthHelper.sendError(exchange, 404, "Not found");
                 else WebAuthHelper.sendJson(exchange, 200, GSON.toJson(entry));
             } else if ("PATCH".equals(method)) {
-                if (!ABSLibrary.access(folder, playerUuid, isOp).canManage()) {
-                    WebAuthHelper.sendError(exchange, 403, "Only the owner can edit TTS entries");
+                if (!ABSLibrary.access(folder, playerUuid, isOp).allows(FolderAccess.Permission.WRITE)) {
+                    WebAuthHelper.sendError(exchange, 403, "Permission denied to edit TTS entries");
                     return;
                 }
                 resynthesizeTts(exchange, folderId, ttsId, playerUuid);
             } else if ("DELETE".equals(method)) {
-                if (!ABSLibrary.access(folder, playerUuid, isOp).canManage()) {
-                    WebAuthHelper.sendError(exchange, 403, "Only the owner can delete TTS entries");
+                if (!ABSLibrary.access(folder, playerUuid, isOp).allows(FolderAccess.Permission.CONFIGURE)) {
+                    WebAuthHelper.sendError(exchange, 403, "Permission denied to delete TTS entries");
                     return;
                 }
                 if (LibraryTts.delete(folderId, ttsId)) WebAuthHelper.sendJson(exchange, 200, "{\"deleted\":true}");
@@ -548,7 +519,7 @@ public class LibraryApiHandler implements HttpHandler {
                                 UUID playerUuid, boolean isOp) throws IOException {
         LibraryFolder folder = ABSLibrary.loadFolder(folderId).orElse(null);
         if (folder == null) { WebAuthHelper.sendError(exchange, 404, "Folder not found"); return; }
-        if (!ABSLibrary.access(folder, playerUuid, isOp).canView()) {
+        if (!ABSLibrary.access(folder, playerUuid, isOp).allows(FolderAccess.Permission.READ)) {
             WebAuthHelper.sendError(exchange, 403, "Forbidden"); return;
         }
 
@@ -557,8 +528,8 @@ public class LibraryApiHandler implements HttpHandler {
             if ("GET".equals(method)) {
                 WebAuthHelper.sendJson(exchange, 200, GSON.toJson(LibrarySequence.list(folderId)));
             } else if ("POST".equals(method)) {
-                if (!ABSLibrary.access(folder, playerUuid, isOp).canManage()) {
-                    WebAuthHelper.sendError(exchange, 403, "Only the owner can create sequences");
+                if (!ABSLibrary.access(folder, playerUuid, isOp).allows(FolderAccess.Permission.WRITE)) {
+                    WebAuthHelper.sendError(exchange, 403, "Permission denied to create sequences");
                     return;
                 }
                 JsonObject body = readJson(exchange);
@@ -581,8 +552,8 @@ public class LibraryApiHandler implements HttpHandler {
                 if (entry == null) WebAuthHelper.sendError(exchange, 404, "Sequence not found");
                 else WebAuthHelper.sendJson(exchange, 200, GSON.toJson(entry));
             } else if ("PATCH".equals(method)) {
-                if (!ABSLibrary.access(folder, playerUuid, isOp).canManage()) {
-                    WebAuthHelper.sendError(exchange, 403, "Only the owner can update sequences"); return;
+                if (!ABSLibrary.access(folder, playerUuid, isOp).allows(FolderAccess.Permission.WRITE)) {
+                    WebAuthHelper.sendError(exchange, 403, "Permission denied to update sequences"); return;
                 }
                 JsonObject body = readJson(exchange);
                 if (body == null) { WebAuthHelper.sendError(exchange, 400, "Invalid JSON"); return; }
@@ -591,8 +562,8 @@ public class LibraryApiHandler implements HttpHandler {
                 SequenceEntry entry = LibrarySequence.update(folderId, seqId, displayName, steps);
                 WebAuthHelper.sendJson(exchange, 200, GSON.toJson(entry));
             } else if ("DELETE".equals(method)) {
-                if (!ABSLibrary.access(folder, playerUuid, isOp).canManage()) {
-                    WebAuthHelper.sendError(exchange, 403, "Only the owner can delete sequences"); return;
+                if (!ABSLibrary.access(folder, playerUuid, isOp).allows(FolderAccess.Permission.CONFIGURE)) {
+                    WebAuthHelper.sendError(exchange, 403, "Permission denied to delete sequences"); return;
                 }
                 if (LibrarySequence.delete(folderId, seqId)) WebAuthHelper.sendJson(exchange, 200, "{\"deleted\":true}");
                 else WebAuthHelper.sendError(exchange, 404, "Sequence not found");
