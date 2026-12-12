@@ -964,6 +964,8 @@ Sequence expansion is similarly isolated in `ControllerQueuePlan`. Tests verify 
 
 ## Real-client audio and integration E2E
 
+The manual Wave Writer suites validate real mixed PCM for calibration, spatial bounds, playback control, and cached playback synchronization. The Node test runner covers PCM parsing and negative controls. Run the PCM suites alongside the existing Phase 5 regression when validating changes to playback. [Commands and results](e2e-phase6-verification.md)
+
 The `audio`, `dimension`, and `integration` suites observe ABS playback, Minecraft SoundEngine, and OpenAL. The integration suite calls the production WebUI and TTS adapter through a local fixed-response HTTP server. [Commands and evidence](e2e-phase5ef-verification.md)
 
 ## Web session lifetime

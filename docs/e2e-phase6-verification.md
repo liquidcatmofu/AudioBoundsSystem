@@ -279,3 +279,59 @@ Windows Fabric の保存済み 0.3 秒抜粋を使う追加診断。PowerShell �
 | `toast.in` → `toast.out` | 0.991 | 0.995 | 0.9998 |
 
 独立採録の PCM 解析と終了処理は完了し、強制終了・残存プロセスは 0 件、WAV 最大 7.15 MiB。実行中にシナリオ内のコメントを移動したため、最後の入力保全チェックは不合格だった。上表は変更前にロードされたシナリオの測定値で、比較ロジックは変わっていない。入力保全を含む通過記録はその前の 2 実行に残している。
+
+## Phase 6E の最終回帰
+
+通知抑制のコミットは `a3f7e7f`。録音クライアントの隔離インスタンスで `tutorialStep:none` を設定し、テスト用の `abs-e2e-quiet` リソースパックで `ui.toast.in`、`ui.toast.out`、`ui.toast.challenge_complete` の定義だけを空にする。ABS 音源の再生経路と MASTER・BLOCKS 設定は従来どおり測定する。非録音クライアントと従来の Null スイートは従来の設定を使う。通知音診断を明示した実行では対象音を比較できるようパックを適用しない。PCM の安定化待ち、判定閾値、48 MiB 収録上限を維持する。
+
+最終回帰は、各 OS の校正と、Linux 手動 CI での `acoustic-probe`、`acoustic-bounds`、`acoustic-control`、`acoustic-sync` および既存の `phase5` 入口を使用する。各実行の Forge・Fabric は直列。CI の自動実行・必須チェックは追加していない。Phase 6D の初回 Linux Forge の広帯域事象は発生源未確定のまま記録し、入力保全違反のあった Windows 診断も不合格のまま維持する。
+
+### Windows 最終校正
+
+Temurin 17、Node 24.11.1、Minecraft 1.20.1 同梱 OpenAL Soft `v1.21.1-2290817` の実クライアントを使用した。Forge と Fabric の各 3 判定が通過。両方のクライアントログで `file/abs-e2e-quiet` と Wave File Writer の有効化を確認した。最初に PCM 上で変化を観測した操作からの遅延は、Forge 108–396 ms、Fabric 96–266 ms。既存の安定窓を変更せず、最小余裕は Forge 25,280 フレーム、Fabric 25,312 フレーム。両ローダーの振幅比は 0.667096。強制終了・残存プロセスは 0 件。
+
+| 実行 ID | WAV 容量／収録時間 | ピーク実行ディスク | ピーク合計 RSS | PCM 解析 |
+| --- | ---: | ---: | ---: | ---: |
+| Forge `mxkaad67-forge-d11a67` | 3.64 MiB／19.90 秒 | 25.37 MiB | 3.73 GiB | 308 ms |
+| Fabric `mxka8uza-fabric-0b7f3e` | 3.37 MiB／18.38 秒 | 14.45 MiB | 3.41 GiB | 307 ms |
+
+ランナー全体の経過は Forge 84 秒、Fabric 69 秒。サンプリングで得たクライアント CPU は 104.1 秒と 69.1 秒、PCM 解析の CPU は 328 ms と 359 ms。6A の起動時間比較に加えて、今回の測定はエンドツーエンドの消費を記録した。収録のみの追加コストを求める対照試験は実施していない。
+
+### Linux 手動 CI と配布確認
+
+Linux の校正は両ローダーとも 3/3。Forge と Fabric の WAV は 3.88 MiB と 3.41 MiB、ピーク実行ディスクは 24.86 MiB と 14.14 MiB、ピーク合計 RSS は 3.99 GiB と 3.30 GiB。校正時の PCM 変化の最初の観測は Forge 101–499 ms、Fabric 80–327 ms で、安定窓までの最小余裕は 22,592 と 26,016 フレームだった。両 OS・両ローダーとも未確定ヘッダーを収録位置の確認に使い、判定は正常終了後の確定 WAV を使用した。[Linux 校正と成果物](https://github.com/liquidcatmofu/AudioBoundsSystem/actions/runs/48964304693)
+
+Linux 校正ランナーの経過は Forge 98 秒、Fabric 92 秒。サンプリングで得たクライアント CPU は 96.8 秒と 66.9 秒、PCM 解析の CPU は 423 ms と 413 ms。
+
+最終コードで Windows のランナー単体テストは 60/60。既存の配布ビルドから生成した Forge・Fabric の本体および TTS の 4 JAR を列挙し、MCTest、テストランチャー、開発用 Forge ランチャーが含まれないことを確認した。
+
+Phase 5 の全体ジョブでは通常ビルド、Java 単体 284 件、GameTest 6 件、ランナー試験、配布 smoke、認可（各 36）、`audio`（各 13）、`integration`（各 4）が通過した。`dimension` は両ローダーでシナリオ内 2 判定を通過した後、転送レポートを返さない既存シナリオの後処理で失敗した。元のジョブは不合格として保持し、`daf19a5` でランナーが任意の転送レポートを扱うよう修正した。[Phase 5 の全体ジョブと初回の失敗](https://github.com/liquidcatmofu/AudioBoundsSystem/actions/runs/48964314625)
+
+追加の Windows Null 再試行では Forge の次元同期と往復の 2 判定が通過した。ローカルの古い実行ディレクトリが Windows でロックされ、履歴の整理で `EBUSY` が出たため、実行全体は失敗。Fabric はこの追加試行では未実行。
+
+修正後の Linux Null `dimension` は Forge `mxkcv715-forge-3c8af5`、Fabric `mxkcywo4-fabric-454b07` で各 2/2。両方の後処理が成功し、強制終了と残存プロセスは 0 件。Java 単体、ビルド、GameTest、ランナー試験、配布 smoke を含む `verifyAll --loader all --suite dimension` が通過した。[修正後の Linux Null 次元同期](https://github.com/liquidcatmofu/AudioBoundsSystem/actions/runs/48970175222)
+
+通知抑制付き `acoustic-control` は Forge・Fabric 各 4/4（各 28 状態）。SoundEngine の観測で対象通知音は 0 件で、無発音・発音中とも安定窓の広帯域調査イベントは 0 件だった。MASTER と BLOCKS の半音量時の 440 Hz 振幅は全 4 比較で 0.045548–0.045552。ミュート・復元も既存判定を通過した。今回は初回 Forge の広帯域事象が再現しなかった。[Linux 定位・再生制御](https://github.com/liquidcatmofu/AudioBoundsSystem/actions/runs/48967937103)
+
+| Linux Control | WAV | ピーク実行ディスク | ピーク合計 RSS | PCM 解析／ランナー経過 |
+| --- | ---: | ---: | ---: | ---: |
+| Forge `mxkbpuqa-forge-55d4b9` | 13.91 MiB | 35.14 MiB | 3.98 GiB | 2.54 秒／171 秒 |
+| Fabric `mxkbtiyd-fabric-9140ff` | 13.19 MiB | 24.41 MiB | 3.40 GiB | 2.46 秒／164 秒 |
+
+`acoustic-bounds` は `daf19a5` の Forge・Fabric で各 10/10、各 61 点。理論上無音の 13 点の最大 440 Hz 成分はそれぞれ `5.03e-7`、`4.47e-7`。微小信号 3 点と分解能未満の 1 点も既存判定を通過した。[Linux 音響範囲・減衰曲線](https://github.com/liquidcatmofu/AudioBoundsSystem/actions/runs/48968588770)
+
+| Linux Bounds | WAV | ピーク実行ディスク | ピーク合計 RSS | PCM 解析／ランナー経過 |
+| --- | ---: | ---: | ---: | ---: |
+| Forge `mxkbz5z8-forge-ff9500` | 23.31 MiB | 44.16 MiB | 3.96 GiB | 3.24 秒／214 秒 |
+| Fabric `mxkc3rjk-fabric-c88875` | 22.53 MiB | 33.73 MiB | 3.38 GiB | 3.24 秒／206 秒 |
+
+`acoustic-sync` は `daf19a5` の両ローダーで各 7/7。キャッシュ済み再接続で 880 Hz が約 0.0923、Nether 到着後に 1320 Hz が約 0.0920。JFR の初回読み出しは両ローダーとも 190,508 バイト、再接続・次元移動はそれぞれ 0 バイトだった。通知抑制パックが読み込まれたのは録音側の PlayerTwo だけだった。[Linux キャッシュ済み再生と次元同期](https://github.com/liquidcatmofu/AudioBoundsSystem/actions/runs/48969397451)
+
+| Linux Sync | WAV | ピーク実行ディスク | ピーク合計 RSS | PCM 解析／ランナー経過 |
+| --- | ---: | ---: | ---: | ---: |
+| Forge `mxkcaee8-forge-d7fb77` | 12.34 MiB | 57.72 MiB | 6.51 GiB | 366 ms／216 秒 |
+| Fabric `mxkcf1he-fabric-87d131` | 9.77 MiB | 29.30 MiB | 5.54 GiB | 367 ms／182 秒 |
+
+Linux の PCM 4 スイート、計 8 実行で強制終了と残存プロセスは 0 件。最大 WAV は 23.31 MiB で、48 MiB の上限内だった。
+
+GitHub Actions のジョブ経過は Probe 4 分 43 秒、Control 6 分 50 秒、Bounds 8 分 27 秒、Sync 7 分 59 秒（合計 27 分 59 秒、待機時間を除く）。ディスク表は起動・接続待ち・終了を含むシナリオディレクトリのサンプルピーク。共有 Gradle・MCTest・Minecraft キャッシュ全体のピークはこの計測の外にある。CI の診断成果物には全長の生 WAV を含めない。
