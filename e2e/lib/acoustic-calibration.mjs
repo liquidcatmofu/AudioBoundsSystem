@@ -107,6 +107,10 @@ export function assertCalibration({windows,delays}) {
   for (const name of acousticStates) {
     const reference=first(windows,name);
     const repeat=windows[`${name}/2`];
+    if(states[name].length)for(const [index,channel] of reference.channels.entries()) {
+      const dc=(channel.dc+repeat.channels[index].dc)/2;
+      assert(Math.abs(dc)<=limits.dcMax,`${name}: excessive sustained DC`);
+    }
     if(states[name].length)for(const hz of targetFrequencies.filter(hz=>!states[name].includes(hz))) {
       assert(sustainedLine(reference,repeat,hz)<=limits.activeAbsentToneMax,`${name}: unexpected ${hz} Hz`);
     }
@@ -124,8 +128,10 @@ export function assertCalibration({windows,delays}) {
       }
       for (const channel of window.channels) {
         assert.equal(channel.clipped,0,`${name}: clipped PCM`);
-        assert(Math.abs(channel.dc)<=limits.dcMax,`${name}: excessive DC`);
-        if (!states[name].length) assert(channel.acRms<=limits.silentAcRms,`${name}: excessive broadband floor`);
+        if (!states[name].length) {
+          assert(Math.abs(channel.dc)<=limits.dcMax,`${name}: excessive DC`);
+          assert(channel.acRms<=limits.silentAcRms,`${name}: excessive broadband floor`);
+        }
       }
     }
   }

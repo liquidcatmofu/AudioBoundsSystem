@@ -186,6 +186,8 @@ test('artificial calibration rejects missing tones, wrong gain, channel reversal
       [result=>{for(const i of [1,2])result.windows[`quiet/${i}`].stereo[440]*=0.5;},/Gain step/],
       [result=>{result.windows['quiet/1'].channels.reverse();},/Expected right/],
       [result=>{result.windows['stopped/1'].stereo[440]=0.002;},/unexpected 440/],
+      [result=>{result.windows['silent/1'].channels[0].dc=0.001;},/excessive DC/],
+      [result=>{for(const i of [1,2])result.windows[`b/${i}`].channels[0].dc=0.001;},/excessive sustained DC/],
       [result=>{result.windows['a/1'].channels[0].clipped=1;},/clipped PCM/],
       [result=>{result.delays.a.settled=null;},/did not settle/]
     ]) {
