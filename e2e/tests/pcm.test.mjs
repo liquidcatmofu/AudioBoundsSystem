@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,open,rm} from 'node:fs/promises';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {test} from 'node:test';
 import {measurePcm,validateWindows,waveLayout} from '../lib/pcm.mjs';
 import {assertCalibration} from '../lib/acoustic-calibration.mjs';
 import {acousticStates,gainRatio} from '../scenarios/acoustic-probe.mjs';
+import {captureMonitor} from '../lib/wave-probe.mjs';
+import {ProcessScope} from '../lib/process.mjs';
+import {executeSession} from '../lib/lifecycle.mjs';
 
 function chunk(type,bytes) {
   const header=Buffer.alloc(8);
@@ -43,7 +46,7 @@ async function withWave(bytes,run) {
     const path=join(directory,'audio.wav');
     await writeFile(path,bytes);
     const file=await open(path,'r');
-    try{await run(file);}finally{await file.close();}
+    try{await run(file,path);}finally{await file.close();}
   } finally {await rm(directory,{recursive:true,force:true});}
 }
 
@@ -111,6 +114,31 @@ test('rejects missing, duplicate, overlapping, nonintegral and out-of-range wind
   for(const windows of [[a],[a,a],[a,{...b,start:9}],[a,{...b,end:21}],[a,{...b,start:10.5}],[a,{...b,end:10}]]) {
     assert.throws(()=>validateWindows(windows,['a','b'],20));
   }
+});
+
+test('a process sample over the WAV budget fails the run and still requests normal cleanup',async()=>{
+  await withWave(Buffer.alloc(8),async(_,path)=>{
+    const capture=captureMonitor(dirname(path),16);
+    const scope=new ProcessScope({snapshot:async()=>[],onSample:()=>capture.sample(path)});
+    let stopRequested=false;
+    const run=await executeSession({
+      scope,signal:capture.signal,
+      body:async()=>{
+        await scope.sample();
+        assert.equal(capture.signal.aborted,false);
+        await writeFile(path,Buffer.alloc(20));
+        await scope.sample();
+      },
+      stop:async()=>{stopRequested=true;}
+    });
+    assert.equal(run.ok,false);
+    assert.match(run.errors[0].message,/exceeded 16 bytes: 20/);
+    assert.equal(stopRequested,true);
+    assert.equal(run.cleanup.forced,false);
+    assert.deepEqual(capture.summary(scope.sampleMs),{
+      peakDiskBytes:20,peakWaveBytes:20,maxWaveBytes:16,samplePeriodMs:2000
+    });
+  });
 });
 
 test('artificial calibration rejects missing tones, wrong gain, channel reversal, residual tones and clipping',async()=>{

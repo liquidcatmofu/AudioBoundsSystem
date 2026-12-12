@@ -1,5 +1,5 @@
 import {mkdir,writeFile,readFile,readdir,unlink,copyFile} from 'node:fs/promises';
-import {appendFileSync,readdirSync,statSync} from 'node:fs';
+import {appendFileSync} from 'node:fs';
 import {addAbortListener} from 'node:events';
 import {join,dirname} from 'node:path';
 import {execFile} from 'node:child_process';
@@ -23,7 +23,7 @@ import {authorizationScenario,persistenceScenario} from './scenarios/authorizati
 import {harness,installWorldFiles,setEnvironment,verifyEnvironment} from './scenarios/support.mjs';
 import {inputDigest,monitorInputs,pruneRuns} from './lib/records.mjs';
 import {countAudioTransferReads} from './lib/audio-transfer-reads.mjs';
-import {configureWave,maxWaveBytes,waveFile,waveOptions} from './lib/wave-probe.mjs';
+import {captureMonitor,configureWave,waveDevice,waveFile,waveOptions} from './lib/wave-probe.mjs';
 import {acousticProbeScenario} from './scenarios/acoustic-probe.mjs';
 import {inspectCalibration,assertCalibration} from './lib/acoustic-calibration.mjs';
 const exec=promisify(execFile);
@@ -50,17 +50,6 @@ async function filesBelow(dir) {
   let rows;try{rows=await readdir(dir,{withFileTypes:true});}catch(error){if(error.code==='ENOENT')return [];throw error;}
   return (await Promise.all(rows.map(row=>row.isDirectory()?filesBelow(join(dir,row.name)):[join(dir,row.name)]))).flat();
 }
-function fileBytes(path) {
-  return statSync(path,{throwIfNoEntry:false})?.size??0;
-}
-function treeBytes(dir) {
-  let rows;
-  try{rows=readdirSync(dir,{withFileTypes:true});}catch(error){if(error.code==='ENOENT')return 0;throw error;}
-  return rows.reduce((bytes,row)=>{
-    const path=join(dir,row.name);
-    return bytes+(row.isDirectory()?treeBytes(path):row.isFile()?fileBytes(path):0);
-  },0);
-}
 function resourceSummary(samples) {
   const processes=new Map();let peak=0;
   for(const sample of samples){peak=Math.max(peak,sample.totalRss);for(const row of sample.processes){const key=`${row.pid}:${row.born}`,old=processes.get(key)??{pid:row.pid,label:row.label,peakSampledRss:0,osPeakRss:0,cpuMs:0};old.peakSampledRss=Math.max(old.peakSampledRss,row.rss);old.osPeakRss=Math.max(old.osPeakRss,row.peak);old.cpuMs=Math.max(old.cpuMs,row.cpuMs);processes.set(key,old);}}
@@ -80,20 +69,11 @@ async function run(args,signals) {
     },10000).unref());
     if(entry.direction==='response'&&connectionTimers.has(key)){clearTimeout(connectionTimers.get(key));connectionTimers.delete(key);}
   };
-  const captureLimit=new AbortController(), runSignal=AbortSignal.any([signals.signal,captureLimit.signal]);
-  let capturePath, peakDiskBytes=0, peakWaveBytes=0;
-  function sampleCapture() {
-    const waveBytes=capturePath?fileBytes(capturePath):0;
-    const diskBytes=treeBytes(session);
-    peakWaveBytes=Math.max(peakWaveBytes,waveBytes);
-    peakDiskBytes=Math.max(peakDiskBytes,diskBytes);
-    if(waveBytes>maxWaveBytes&&!captureLimit.signal.aborted) {
-      captureLimit.abort(Error(`Wave Writer capture exceeded ${maxWaveBytes} bytes: ${waveBytes}`));
-    }
-    return {diskBytes,waveBytes};
-  }
+  const capture=args.suite==='acoustic-probe'?captureMonitor(session):null;
+  const runSignal=capture?AbortSignal.any([signals.signal,capture.signal]):signals.signal;
+  let capturePath;
   const scope=new ProcessScope({onSample:s=>{
-    if(args.suite==='acoustic-probe')Object.assign(s,sampleCapture());
+    if(capture)Object.assign(s,capture.sample(capturePath));
     appendFileSync(join(session,'runtime-resources.jsonl'),JSON.stringify(s)+'\n');
   }});
   const clients={},managed={},serverRuns=[],fixtures=[];let tool,prepared,result,fixtureDir,serverGeneration=0;
@@ -148,7 +128,7 @@ async function run(args,signals) {
   }
   async function stopOne(side) {
     const child=managed[side];if(!child||child.expectedComplete||child.closed)return;
-    if(!clients[side]&&!(captureLimit.signal.aborted&&side==='client-a'))return;
+    if(!clients[side]&&!(capture?.signal.aborted&&side==='client-a'))return;
     let rpc=clients[side],temporary;const shutdown={side,pid:child.pid,requestedAt:Date.now()};
     if(side==='server'){await writeFile(join(child.launch.cwd,'stop-requested'),String(child.pid));Object.assign(serverRuns.find(r=>r.pid===child.pid),{stop:shutdown});}
     try {
@@ -236,7 +216,10 @@ async function run(args,signals) {
         try {
           await harness(context()).check('acoustic-probe-finalized-pcm',async()=>{
             assert(result.cleanup?.roots.some(row=>row.label==='acoustic-probe-client-a-1'&&row.closed&&row.code===0)&&!result.cleanup.forced,'Missing normal client exit');
-            const measurement=await inspectCalibration(capturePath,calibration);
+            // The native logfile is buffered on Linux until OpenAL exits.
+            const device=await waveDevice(dirname(capturePath));
+            record({waveDevice:device});
+            const measurement=await inspectCalibration(capturePath,{...calibration,device});
             await writeJson(join(session,'acoustic-probe.json'),measurement);
             assertCalibration(measurement);
           });
@@ -268,15 +251,15 @@ async function run(args,signals) {
   }catch(error) {
     result={ok:false,errors:[describeError(error)]};try{await scope.finish({timeoutMs:0,diagnose});}catch(cleanup){result.errors.push(describeError(cleanup));result.cleanup=cleanup.details;}
   }finally{
-    if(args.suite==='acoustic-probe')try {
-      sampleCapture();
-      if(captureLimit.signal.aborted&&!result.errors.some(error=>error.message===captureLimit.signal.reason.message)){
-        result.ok=false;result.errors.push(describeError(captureLimit.signal.reason));
+    if(capture)try {
+      capture.sample(capturePath);
+      result.captureResources=capture.summary(scope.sampleMs);
+      if(capture.signal.aborted&&!result.errors.some(error=>error.message===capture.signal.reason.message)){
+        result.ok=false;result.errors.push(describeError(capture.signal.reason));
       }
-      if(capturePath&&!result.cleanup?.remaining?.length&&managed['client-a']?.closed){
+      if(capturePath&&result.cleanup?.remaining?.length===0&&managed['client-a']?.closed){
         try{await unlink(capturePath);}catch(error){if(error.code!=='ENOENT')throw error;}
       }
-      result.captureResources={peakDiskBytes,peakWaveBytes,maxWaveBytes,samplePeriodMs:scope.sampleMs};
     }catch(error){result.ok=false;result.errors.push(describeError(error));}
     if(provider)try{await provider.close();}catch(error){result.ok=false;result.errors.push(describeError(error));}
     for(const timer of connectionTimers.values())clearTimeout(timer);connectionTimers.clear();await Promise.allSettled([...diagnosticTasks]);

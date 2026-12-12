@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readdirSync,statSync} from 'node:fs';
 import {open, readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {waveLayout} from './pcm.mjs';
@@ -43,4 +44,37 @@ export async function waveFrame(cwd) {
     assert(layout.bytes <= maxWaveBytes,'Wave Writer file exceeded its capture budget');
     return layout.frames;
   } finally { await file.close(); }
+}
+
+export function captureMonitor(directory,maxBytes=maxWaveBytes) {
+  const limit=new AbortController();
+  let peakDiskBytes=0, peakWaveBytes=0;
+  return {
+    signal:limit.signal,
+    sample(path) {
+      const waveBytes=path?fileBytes(path):0, diskBytes=treeBytes(directory);
+      peakDiskBytes=Math.max(peakDiskBytes,diskBytes);
+      peakWaveBytes=Math.max(peakWaveBytes,waveBytes);
+      if(waveBytes>maxBytes&&!limit.signal.aborted) {
+        limit.abort(Error(`Wave Writer capture exceeded ${maxBytes} bytes: ${waveBytes}`));
+      }
+      return {diskBytes,waveBytes};
+    },
+    summary(samplePeriodMs) {
+      return {peakDiskBytes,peakWaveBytes,maxWaveBytes:maxBytes,samplePeriodMs};
+    }
+  };
+}
+
+function fileBytes(path) {
+  return statSync(path,{throwIfNoEntry:false})?.size??0;
+}
+
+function treeBytes(dir) {
+  let rows;
+  try{rows=readdirSync(dir,{withFileTypes:true});}catch(error){if(error.code==='ENOENT')return 0;throw error;}
+  return rows.reduce((bytes,row)=>{
+    const path=join(dir,row.name);
+    return bytes+(row.isDirectory()?treeBytes(path):row.isFile()?fileBytes(path):0);
+  },0);
 }

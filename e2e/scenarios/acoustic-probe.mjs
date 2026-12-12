@@ -3,7 +3,7 @@ import {copyFile,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setInterval} from 'node:timers/promises';
 import {fileHash,root,writeJson} from '../lib/util.mjs';
-import {waveDevice,waveFrame} from '../lib/wave-probe.mjs';
+import {waveFrame} from '../lib/wave-probe.mjs';
 import {observe,playingSource} from './audio-observation.mjs';
 import {harness} from './support.mjs';
 
@@ -23,8 +23,6 @@ export async function acousticProbeScenario(context) {
   const cwd = context.clientDirs.a, windows = [], transitions = {};
   const frame = () => waveFrame(cwd);
   const snapshot = () => observe(cwd,wait,'audio-calibration');
-  const device = await waveDevice(cwd);
-  record({waveDevice:device});
   await check('acoustic-probe-fixture',async()=>{
     await context.connectClient(a);
     await command('tp PlayerOne 4.5 -60 0.5 0 0');
@@ -44,6 +42,7 @@ export async function acousticProbeScenario(context) {
   async function observeSources(expected, distance, yaw) {
     const state = await wait(async()=>{
       const current = await snapshot();
+      if (current.engineLoaded) assert.equal(current.audioDevice,'Wave File Writer','Unexpected Minecraft audio device');
       if (current.channels !== expected.length || current.playerPosition?.[0] !== distance+0.5 ||
         current.playerPosition[1] !== -60 || current.playerPosition[2] !== 0.5 ||
         Math.abs(current.playerYaw % 360) !== yaw) return false;
@@ -101,5 +100,5 @@ export async function acousticProbeScenario(context) {
     await sample('b',[1],far,180,signal(0,false));
     await sample('stopped',[],far,180,signal(4,false));
   });
-  return {device,sources,windows,transitions};
+  return {sources,windows,transitions};
 }
