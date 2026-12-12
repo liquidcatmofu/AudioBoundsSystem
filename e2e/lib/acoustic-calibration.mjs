@@ -5,6 +5,8 @@ import {acousticStates,gainRatio,windowFrames} from '../scenarios/acoustic-probe
 
 const frequencies = [380,440,500,600,660,720];
 const targetFrequencies = [440,660];
+const sideBins = hz=>[hz-20,hz-10,hz+10,hz+20];
+const narrowbandFrequencies = targetFrequencies.flatMap(hz=>[hz,...sideBins(hz)]);
 export const limits = Object.freeze({toneMin:0.005, silentToneMax:0.000003, activeAbsentToneMax:0.0001,
   silentAcRms:0.00006, dcMax:0.00002,
   repeatRelative:0.01, gainRelative:0.03, mixRelative:0.02, mirrorRelative:0.12,
@@ -22,14 +24,29 @@ export async function measureCalibrationWindow(file,layout,start,end) {
   // Five fixed subwindows estimate the sustained component without selecting
   // a quieter span of PCM or altering the original full-window measurement.
   const count=(end-start)/5;
-  assert(Number.isInteger(count)&&targetFrequencies.every(hz=>count*hz%layout.rate===0),
+  assert(Number.isInteger(count)&&narrowbandFrequencies.every(hz=>count*hz%layout.rate===0),
     'Calibration subwindows must contain whole fixture cycles');
   const segments=[];
   for(let offset=start;offset<end;offset+=count) {
-    segments.push((await measurePcm(file,layout,offset,offset+count,targetFrequencies)).stereo);
+    segments.push((await measurePcm(file,layout,offset,offset+count,narrowbandFrequencies)).stereo);
   }
-  const sustained=Object.fromEntries(targetFrequencies.map(hz=>[hz,segments.map(segment=>segment[hz]).sort((a,b)=>a-b)[2]]));
-  return {...window,sustained};
+  const sustained={}, localFloor={}, lineSegments={};
+  for(const hz of targetFrequencies) {
+    const floors=segments.map(segment=>median(sideBins(hz).map(bin=>segment[bin])));
+    sustained[hz]=median(segments.map(segment=>segment[hz]));
+    localFloor[hz]=median(floors);
+    lineSegments[hz]=segments.map((segment,index)=>Math.max(0,segment[hz]-floors[index]));
+  }
+  return {...window,sustained,localFloor,lineSegments};
+}
+
+function median(values) {
+  const sorted=values.sort((a,b)=>a-b);
+  return (sorted[Math.floor((sorted.length-1)/2)]+sorted[Math.floor(sorted.length/2)])/2;
+}
+
+export function sustainedLine(firstWindow,secondWindow,hz) {
+  return median([...firstWindow.lineSegments[hz],...secondWindow.lineSegments[hz]]);
 }
 
 export async function inspectCalibration(path, {windows,transitions,device,sources}) {
@@ -89,6 +106,10 @@ function dominant(window,hz) {
 export function assertCalibration({windows,delays}) {
   for (const name of acousticStates) {
     const reference=first(windows,name);
+    const repeat=windows[`${name}/2`];
+    if(states[name].length)for(const hz of targetFrequencies.filter(hz=>!states[name].includes(hz))) {
+      assert(sustainedLine(reference,repeat,hz)<=limits.activeAbsentToneMax,`${name}: unexpected ${hz} Hz`);
+    }
     for (const index of [1,2]) {
       const window=windows[`${name}/${index}`];
       for (const hz of frequencies) {
@@ -97,9 +118,8 @@ export function assertCalibration({windows,delays}) {
           assert(amplitude>limits.toneMin,`${name}: missing ${hz} Hz`);
           assert(relativeError(amplitude,reference.stereo[hz])<=limits.repeatRelative,`${name}: inconsistent ${hz} Hz windows`);
         } else if (targetFrequencies.includes(hz)) {
-          const active=states[name].length>0;
-          const residual=active?window.sustained[hz]:amplitude;
-          assert(residual<=(active?limits.activeAbsentToneMax:limits.silentToneMax),`${name}: unexpected ${hz} Hz`);
+          if(states[name].length)assert(window.sustained[hz]<limits.toneMin,`${name}: interference prevents resolving ${hz} Hz`);
+          else assert(amplitude<=limits.silentToneMax,`${name}: unexpected ${hz} Hz`);
         }
       }
       for (const channel of window.channels) {

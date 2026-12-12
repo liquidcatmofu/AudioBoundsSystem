@@ -4,7 +4,7 @@ import {dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {test} from 'node:test';
 import {measurePcm,validateWindows,waveLayout} from '../lib/pcm.mjs';
-import {assertCalibration,limits,measureCalibrationWindow} from '../lib/acoustic-calibration.mjs';
+import {assertCalibration,limits,measureCalibrationWindow,sustainedLine} from '../lib/acoustic-calibration.mjs';
 import {acousticStates,gainRatio} from '../scenarios/acoustic-probe.mjs';
 import {captureMonitor} from '../lib/wave-probe.mjs';
 import {ProcessScope} from '../lib/process.mjs';
@@ -143,16 +143,20 @@ test('a process sample over the WAV budget fails the run and still requests norm
 
 test('sustained tone measurement separates a broadband impulse from a continuous fixture tone',async()=>{
   for(const persistent of [false,true]) {
-    const bytes=wav(samples(24000,(frame,channel)=>{
+    const bytes=wav(samples(48000,(frame,channel)=>{
       if(channel)return 0;
-      const pulse=frame>=250&&frame<265?0.5:0;
+      const pulse=frame<14400&&frame%4800>=250&&frame%4800<265?0.5:0;
       return 0.08*sin(frame,440)+pulse+(persistent?0.0005*sin(frame,660):0);
     }));
     await withWave(bytes,async file=>{
-      const window=await measureCalibrationWindow(file,await waveLayout(file),0,24000);
+      const layout=await waveLayout(file);
+      const window=await measureCalibrationWindow(file,layout,0,24000);
+      const repeat=await measureCalibrationWindow(file,layout,24000,48000);
       assert(window.stereo[660]>limits.activeAbsentToneMax,'pulse must register in the raw 660 Hz bin');
-      if(persistent) close(window.sustained[660],0.0005);
-      else assert(window.sustained[660]<limits.activeAbsentToneMax);
+      assert(window.sustained[660]>limits.activeAbsentToneMax,'repeated pulses must also contaminate the median');
+      if(persistent) {
+        assert(sustainedLine(window,repeat,660)>limits.activeAbsentToneMax);
+      } else assert(sustainedLine(window,repeat,660)<limits.activeAbsentToneMax);
     });
   }
 });
@@ -165,7 +169,7 @@ test('artificial calibration rejects missing tones, wrong gain, channel reversal
     both:[[0.04*gainRatio,0.02*gainRatio],[0.02,0.02]],
     b:[[0,0],[0.02,0.02]],stopped:[[0,0],[0,0]]
   };
-  const count=12000, order=acousticStates.flatMap(name=>[`${name}/1`,`${name}/2`]);
+  const count=24000, order=acousticStates.flatMap(name=>[`${name}/1`,`${name}/2`]);
   const bytes=wav(samples(count*order.length,(frame,channel)=>{
     const [a,b]=levels[order[Math.floor(frame/count)].split('/')[0]];
     return a[channel]*sin(frame,440)+b[channel]*sin(frame,660);
@@ -177,7 +181,7 @@ test('artificial calibration rejects missing tones, wrong gain, channel reversal
     assertCalibration(calibration);
     for(const [change,reason] of [
       [result=>{for(const i of [1,2])result.windows[`a/${i}`].stereo[440]=0;},/missing 440/],
-      [result=>{for(const i of [1,2])result.windows[`a/${i}`].sustained[660]=0.03;},/unexpected 660/],
+      [result=>{for(const i of [1,2])result.windows[`a/${i}`].lineSegments[660].fill(0.03);},/unexpected 660/],
       [result=>{for(const i of [1,2])result.windows[`both/${i}`].stereo[660]=0;},/missing 660/],
       [result=>{for(const i of [1,2])result.windows[`quiet/${i}`].stereo[440]*=0.5;},/Gain step/],
       [result=>{result.windows['quiet/1'].channels.reverse();},/Expected right/],
