@@ -84,6 +84,47 @@ class LibraryApiAuthorizationTest {
         return JsonParser.parseString(json).getAsJsonObject().get("id").getAsString();
     }
 
+    @Test void authenticatedTransferRejectsSpoofedClaimsAndNeverReturnsContent() throws Exception {
+        ManagementState.open(world);
+        try {
+            String base = "/" + child + "/changes";
+            call(ownerSession, "POST", "/" + child + "/tts", tts("hidden"), 201);
+            String proposal = "{\"kind\":\"TRANSFER\",\"revision\":0,\"minutes\":5,\"target\":\"" + guest + "\"}";
+            call(ownerSession, "POST", base, proposal.replace("}", ",\"operator\":true}"), 400);
+            call(guestSession, "POST", base, proposal, 404);
+            call(ownerSession, "POST", base, "{\"kind\":\"RECOVERY\",\"revision\":0,\"reason\":\"x\",\"target\":\"" + guest + "\"}", 404);
+            String created = call(ownerSession, "POST", base, proposal, 200);
+            String path = base + "/" + JsonParser.parseString(created).getAsJsonObject().get("request").getAsString();
+            call(WebSessionStore.createSession(UUID.randomUUID()), "GET", path, "", 404);
+            String detail = call(guestSession, "GET", path, "", 200);
+            for (String forbidden : List.of(root, "parentId", "hidden", "displayName", "VisibleChild", "permissionBits"))
+                assertFalse(detail.contains(forbidden));
+            call(guestSession, "POST", path + "/approve", "{\"approvals\":[]}", 400);
+            call(guestSession, "POST", path + "/approve", "{}", 200);
+            call(guestSession, "POST", path + "/approve", "{}", 409);
+            call(ownerSession, "POST", path + "/commit", "{}", 404);
+            call(ownerSession, "POST", path + "/approve", "{}", 200);
+            call(guestSession, "POST", path + "/commit", "{}", 404);
+            assertTrue(call(ownerSession, "POST", path + "/commit", "{}", 200).contains("COMPLETE"));
+            assertTrue(call(ownerSession, "GET", path, "", 200).contains("COMPLETE"));
+            call(ownerSession, "GET", "/" + child, "", 404);
+            assertTrue(call(guestSession, "GET", "/" + child, "", 200).contains("VisibleChild"));
+        } finally {
+            ManagementState.resetForTests(java.time.Clock.systemUTC());
+        }
+    }
+
+    @Test void incompleteScanDoesNotHideReadableChildrenOrCreateRoots() throws Exception {
+        configure(ownerSession, child, 0, "\"READ\"", "", 200);
+        Path invalid = Files.createDirectory(ABSLibrary.getRoot().resolve("bad"));
+        Files.writeString(invalid.resolve("meta.json"), "{}");
+        assertTrue(call(guestSession, "GET", "", "", 200).contains("VisibleChild"));
+        assertEquals("{}", Files.readString(invalid.resolve("meta.json")));
+        try (var dirs = Files.list(ABSLibrary.getRoot())) {
+            assertEquals(4, dirs.count());
+        }
+    }
+
     @Test void publicationSessionAndCsrfRemainIndependentGates() throws Exception {
         var exchange = request(ownerSession, "GET", "", "");
         api.handle(exchange);

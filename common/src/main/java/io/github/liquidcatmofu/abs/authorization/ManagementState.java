@@ -1,5 +1,8 @@
 package io.github.liquidcatmofu.abs.authorization;
 
+import io.github.liquidcatmofu.abs.library.ABSLibrary;
+import io.github.liquidcatmofu.abs.library.LibraryChange;
+
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -19,7 +22,57 @@ public final class ManagementState {
         if (store != null) {
             if (store.snapshotPath().equals(expected)) return;
         }
-        store = ManagementStateStore.open(worldRoot, clock);
+        open(worldRoot);
+    }
+
+    /** A server restart must reopen even if the path is unchanged in the same JVM. */
+    public static synchronized void open(Path worldRoot) throws IOException {
+        store = null;
+        try {
+            store = ManagementStateStore.open(worldRoot, clock);
+            store.upgradeForServer();
+            ABSLibrary.fence(store.snapshot().libraryChanges());
+        } catch (IOException | RuntimeException e) {
+            store = null;
+            ABSLibrary.suspend();
+            throw e;
+        }
+    }
+
+    public static final class ReconciliationRequired extends IOException {
+        private final java.util.UUID request;
+
+        private ReconciliationRequired(java.util.UUID request, IOException cause) {
+            super("Uncertain Library request " + request, cause);
+            this.request = request;
+        }
+
+        public java.util.UUID request() { return request; }
+    }
+
+    public static synchronized ManagementStateSnapshot librarySnapshot() {
+        ensureInitialized();
+        if (!store.snapshotPath().getParent().resolveSibling("abs_library")
+                .equals(ABSLibrary.getRoot().toAbsolutePath().normalize()))
+            throw new IllegalStateException("Library world changed");
+        return store.snapshot();
+    }
+
+    public static synchronized void recordLibrary(SpeechActorRef actor, LibraryChange expected,
+                                                   LibraryChange next) throws IOException {
+        ensureInitialized();
+        synchronized (ABSLibrary.class) {
+            librarySnapshot();
+            try {
+                var saved = store.record(actor, expected, next);
+                ABSLibrary.fence(saved.libraryChanges());
+            } catch (IOException e) {
+                if (store.uncertain()) throw new ReconciliationRequired(next.id(), e);
+                throw e;
+            } finally {
+                if (store.uncertain()) ABSLibrary.suspend();
+            }
+        }
     }
 
     public static synchronized boolean isInitialized() {
@@ -40,7 +93,11 @@ public final class ManagementState {
             UnaryOperator<ManagementStateContent> mutation
     ) throws IOException {
         ensureInitialized();
-        return store.transact(actor, scope, action, targetId, details, mutation);
+        try {
+            return store.transact(actor, scope, action, targetId, details, mutation);
+        } finally {
+            if (store.uncertain()) ABSLibrary.suspend();
+        }
     }
 
     public static synchronized void resetForTests(Clock testClock) {

@@ -16,6 +16,20 @@ class AtomicFilesTest {
     @TempDir Path tempDir;
 
     @Test
+    void strictReplacementNeverRetriesWithAnOrdinaryMove() throws Exception {
+        Path target = Files.writeString(tempDir.resolve("meta.json"), "old");
+        assertThrows(java.nio.file.AtomicMoveNotSupportedException.class, () ->
+                AtomicFiles.replaceAtomically(target, new byte[]{1}, (source, destination, options) -> {
+                    assertTrue(java.util.List.of(options).contains(java.nio.file.StandardCopyOption.ATOMIC_MOVE));
+                    throw new java.nio.file.AtomicMoveNotSupportedException(source.toString(), destination.toString(), "test");
+                }));
+        assertEquals("old", Files.readString(target));
+        try (var files = Files.list(tempDir)) {
+            assertEquals(1, files.count());
+        }
+    }
+
+    @Test
     void replacesAFileAndLeavesNoTemporaryFile() throws Exception {
         Path target = tempDir.resolve("metadata.json");
         AtomicFiles.writeString(target, "old", StandardCharsets.UTF_8);

@@ -150,7 +150,10 @@ public final class LibraryAccess {
         private final UUID player;
         private final boolean operator;
         private final OrganizationDirectory.Snapshot directory;
-        private final Map<String, Optional<LibraryFolder>> folders = new HashMap<>();
+        private final long generation = ABSLibrary.generation();
+
+        boolean operator() { return operator; }
+        OrganizationDirectory.Snapshot directory() { return directory; }
 
         private View(UUID player, boolean operator, OrganizationDirectory.Snapshot directory) {
             this.player = player;
@@ -166,25 +169,34 @@ public final class LibraryAccess {
                     if (readable(id)) result.add(visible(id));
                 }
             }
+            result.sort(Comparator.comparing(LibraryFolder::id));
             return result;
         }
 
         private LibraryFolder load(String id) {
             if (!ABSLibrary.isSafeId(id)) throw new Denied();
-            return folders.computeIfAbsent(id, ABSLibrary::loadFolder).orElseThrow(Denied::new);
+            synchronized (ABSLibrary.class) {
+                if (generation != ABSLibrary.generation()) throw new Denied();
+                return ABSLibrary.loadFolder(id).orElseThrow(Denied::new);
+            }
         }
 
         private FolderAccess evaluate(LibraryFolder folder) {
             return FolderAccess.evaluate(folder, player, operator, directory);
         }
 
-        public Ticket require(String id, FolderAccess.Permission permission) {
+        LibraryFolder checked(String id) {
             LibraryFolder folder = load(id);
             Set<String> visited = new HashSet<>();
             for (LibraryFolder current = folder; current != null;
                     current = current.isRoot() ? null : load(current.parentId())) {
                 if (!visited.add(current.id())) throw new Denied();
             }
+            return folder;
+        }
+
+        public Ticket require(String id, FolderAccess.Permission permission) {
+            LibraryFolder folder = checked(id);
             FolderAccess access = evaluate(folder);
             if (!access.allows(permission)) throw new Denied();
             return new Ticket(folder, access);

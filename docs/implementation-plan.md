@@ -2,7 +2,7 @@
 
 ## Scope and compatibility baseline
 
-This plan implements Dynamic Speech Preparation and Manual Provider incrementally on top of the stable ABS Core and TTS addon path. The original comparison used `90ddd5d` and `d682b05`. The [post-Phase 6 audit and proposed review units](post-phase6-audit.md) use main `e303c3f`. A/B1/B2 were approved. The C/D1 baseline and D2 restrictions are approved. Recursive deletion remains disabled. D3 policy is staged. [Root handling and persistence](static-library-d3-design.md) need review before integration.
+This plan implements Dynamic Speech Preparation and Manual Provider incrementally on top of the stable ABS Core and TTS addon path. The original comparison used `90ddd5d` and `d682b05`. The [post-Phase 6 audit and proposed review units](post-phase6-audit.md) use main `e303c3f`. A/B1/B2 were approved. The C/D1 baseline and D2 restrictions are approved. Recursive deletion remains disabled. [D3 root handling, transfers and recovery](static-library-d3-design.md) are implemented behind the gate and await review.
 
 The following contracts remain in scope for preservation. During C/D review the static Library is unavailable on normal servers.
 
@@ -69,7 +69,7 @@ Exit: prepared assets are addressable independently of display paths and revisio
 
 Status: Partial. Organization services, handles, management transactions, commands, placement, transfer and world-object controls are implemented. The new static evaluator and folder store exist alongside scoped speech ID factories. Library enforcement, scoped speech administration and commit checks, management WebUI and actual approved Public resolution remain open. See the [decision list and dependencies](post-phase6-audit.md) before implementing the remaining requirements of [the authorization design](organization-and-authorization.md) and ADRs 029–031 and 034.
 
-The following are target requirements. ADR-034 and S3/S9 retire only legacy static Library authorization data. No conversion is permitted. Management v1, block NBT, other RBAC and network formats are unchanged.
+The following are target requirements. ADR-034 and S3/S9 retire only legacy static Library authorization data. No conversion is permitted. D3 upgrades management v1 to v2 after backup. Block NBT, other RBAC and network formats are unchanged.
 
 1. Preserve Public and Organization Dynamic Speech scopes, immutable organization IDs, tombstones, membership, multi-role permission expansion and OP override. Apply the separate static resource model below.
 2. Add Player, Automation, Integration, System and Anonymous actors, the sealed authorization-scope hierarchy and non-persistable server-issued access handles.
@@ -86,7 +86,7 @@ Exit: two organizations can safely maintain different readings for identical dis
 
 ### Static Library delivery order (ADR-034)
 
-The [static resource contract](static-audio-authorization.md) fixes independent Owner and optional Organization, first-match class selection and six permission bits. The former exclusive static owner model is retired. S1–S10 are approved. Review D3 root discovery and recovery before changing storage or exposing transfers. Only empty leaf folders can be detached atomically. The [review plan](post-phase6-audit.md) tracks these dependencies.
+The [static resource contract](static-audio-authorization.md) fixes independent Owner and optional Organization, first-match class selection and six permission bits. The former exclusive static owner model is retired. S1–S10 are approved. Stop at D3 for implementation review before E, F or M. Only empty leaf folders can be detached atomically. The [review plan](post-phase6-audit.md) tracks these dependencies.
 
 1. A → B1. Agree on compatibility cases, then isolate the ABS decision function using existing identity and organization snapshots. Exercise the permission matrix without changing RBAC.
 2. B2 → C. Establish version detection, non-destructive rejection of old metadata and round-trip persistence before routing lists, previews and reference checks through READ.

@@ -2,7 +2,7 @@
 
 Status: Normative and accepted after external design review (2026-08-04). This specification is a mandatory Milestone 2.5 gate before Milestone 3.
 
-This document defines the authorization model that must be settled before Dynamic Speech Milestone 3. The original pre-release design allowed replacement of development-only schemas. The extraction checkpoint below preserves v1. Further schema or compatibility changes require a separate decision.
+This document defines the authorization model that must be settled before Dynamic Speech Milestone 3. The original pre-release design allowed replacement of development-only schemas. The extraction checkpoint below preserved v1. The approved [D3 update](static-library-d3-design.md) reads v1 and adds Library decisions to management v2. Further schema or compatibility changes require a separate decision.
 
 ## Goals
 
@@ -21,7 +21,7 @@ This is an authorization boundary for ordinary players, Lua programs, WebUI sess
 
 At main `e303c3f`, Speaker and Controller ownership uses an immutable object ID, owner and revision. Placement selection, configure, trigger, link, break and two-sided transfer checks exist. First-writer claims and unchecked shift triggering describe the old implementation. Redstone remains environmental. Runtime Speech requires server-issued handles.
 
-The audited main used UUID folder ownership and inherited sharing. B2 replaces that storage with versioned metadata and rejects former shares. C/D1/D2 connect that policy to the staged Library handlers. Normal Library lookup, playback and management remain gated pending D3, E, F and M. Catalog and pronunciation WebUI operations remain online-OP-only. Scoped IDs are available but are not enforced at all entry points. Organization/member, Public grant and transfer administration still lack a WebUI. See the [post-Phase 6 audit](post-phase6-audit.md) for the original implementation boundaries and subsequent decisions. The following sections describe the target unless explicitly marked as implemented.
+The audited main used UUID folder ownership and inherited sharing. B2 replaces that storage with versioned metadata and rejects former shares. C/D1/D2 connect that policy to the staged Library handlers. Normal Library lookup, playback and management remain gated pending D3 review and implementation of E, F and M. Catalog and pronunciation WebUI operations remain online-OP-only. Scoped IDs are available but are not enforced at all entry points. The gated static Library has a transfer UI. Organization/member, Public grant and block transfer administration still lack a WebUI. See the [post-Phase 6 audit](post-phase6-audit.md) for the original implementation boundaries and subsequent decisions. The following sections describe the target unless explicitly marked as implemented.
 
 ## Scopes
 
@@ -534,7 +534,7 @@ abs_speech/management-state.previous.json
 abs_speech/audit-exports/<export-id>.jsonl
 ```
 
-`management-state.json` contains organizations and tombstones, roles and grants, scope-aware Catalog entries, pronunciation entries, pending ownership transfers and the logical append-only audit history. Every management mutation builds and validates the complete next immutable snapshot, writes it atomically, then publishes it in memory. The previous valid generation is retained before replacement. This makes review state and its audit event atomic without a cross-file transaction.
+`management-state.json` contains organizations and tombstones, roles and grants, scope-aware Catalog entries, pronunciation entries, block ownership transfers, a separate libraryChanges collection in v2 and the logical append-only audit history. Every management mutation builds and validates the complete next immutable snapshot, writes it atomically, then publishes it in memory. The previous valid generation is retained before replacement. This makes review state and its audit event atomic without a cross-file transaction.
 
 World-object NBT remains the runtime owner mirror. Ownership-transfer completion is first committed in management state and then applied on the server thread; startup reconciliation repairs a missing NBT application. No compatibility migration is required before the first release. `SpeechAssetKey` field order and key-format version 1 remain unchanged; its semantic ID is produced by the scoped-ID canonicalizer.
 

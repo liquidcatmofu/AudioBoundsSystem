@@ -28,10 +28,16 @@ class LibraryFolderMetadataTest {
         metadata = ABSLibrary.getRoot().resolve(owner.toString()).resolve("meta.json");
     }
 
+    private LibraryFolder createRoot() throws IOException {
+        var root = ABSLibrary.ensureRoot(owner, "Owner");
+        metadata = ABSLibrary.getRoot().resolve(root.id()).resolve("meta.json");
+        return root;
+    }
+
     @Test
     void rootDefaultsAndIndependentChildRoundTrip() throws IOException {
-        LibraryFolder root = ABSLibrary.ensureRoot(owner, "Owner");
-        assertEquals(LibraryFolder.root(owner, "Owner"), root);
+        LibraryFolder root = createRoot();
+        assertNotEquals(owner.toString(), root.id());
         assertEquals(0, root.permissionBits());
         assertNull(root.organizationId());
         assertEquals(root, ABSLibrary.readFolder(root.id()));
@@ -59,7 +65,7 @@ class LibraryFolderMetadataTest {
 
     @Test
     void everyMaskRoundTripsWithoutChangingItsClassBits() throws IOException {
-        var current = ABSLibrary.ensureRoot(owner, "Owner");
+        var current = createRoot();
         for (int value = 0; value < 64; value++) {
             current = ABSLibrary.saveFolder(new LibraryFolder(current.id(), "Folder", null,
                     owner, "Owner", new OrganizationId("company_a"), value, current.revision()));
@@ -70,7 +76,7 @@ class LibraryFolderMetadataTest {
 
     @Test
     void rejectsInvalidFieldsWithoutDefaultsOrTruncation() throws IOException {
-        var root = ABSLibrary.ensureRoot(owner, "Owner");
+        var root = createRoot();
         String good = Files.readString(metadata);
         for (String field : List.of("schemaVersion", "permissionBits", "ownerUuid", "revision")) {
             JsonObject bad = JsonParser.parseString(good).getAsJsonObject();
@@ -136,7 +142,7 @@ class LibraryFolderMetadataTest {
 
     @Test
     void stagedMetadataIsNotPublishedEvenToOperator() throws IOException {
-        var root = ABSLibrary.ensureRoot(owner, "Owner");
+        var root = createRoot();
         ServerAudioCache.init(world);
         Files.writeString(metadata.resolveSibling("audio").resolve("tone.json"),
                 "{\"id\":\"tone\",\"displayName\":\"hidden\",\"cacheFile\":\"tone.ogg\"}");
@@ -157,7 +163,7 @@ class LibraryFolderMetadataTest {
 
     private void reject(String content, LibraryFolder replacement) throws IOException {
         Files.writeString(metadata, content);
-        assertThrows(IOException.class, () -> ABSLibrary.readFolder(owner.toString()));
+        assertThrows(IOException.class, () -> ABSLibrary.readFolder(metadata.getParent().getFileName().toString()));
         assertThrows(IOException.class, () -> ABSLibrary.ensureRoot(owner, "Owner"));
         assertThrows(IOException.class, () -> ABSLibrary.saveFolder(replacement));
         assertEquals(content, Files.readString(metadata));

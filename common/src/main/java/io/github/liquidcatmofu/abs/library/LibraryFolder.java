@@ -16,7 +16,7 @@ public record LibraryFolder(String id, String displayName, String parentId, UUID
     }
 
     public static LibraryFolder root(UUID owner, String name) {
-        return new LibraryFolder(owner.toString(), name, null, owner, name, null, 0, 0);
+        return new LibraryFolder(UUID.randomUUID().toString(), name, null, owner, name, null, 0, 0);
     }
 
     LibraryFolder child(String name) {

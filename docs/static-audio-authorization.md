@@ -1,6 +1,6 @@
 # 静的 Audio Library の資源ベース認可
 
-Milestone 2.5 の確定仕様。ADR-034 と S1〜S10 は承認済み。C・D1 の基本実装と D2 の制限は承認済み。D3 は純粋な判定まで実装し、[ルート管理と保存・復旧](static-library-d3-design.md) は設計レビュー待ち。C〜F・M が揃うまで通常サーバーの静的 Library は利用停止とする。旧版の開発ワールドをこの段階で運用しない。
+Milestone 2.5 の確定仕様。ADR-034 と S1〜S10 は承認済み。C・D1 の基本実装と D2 の制限は承認済み。D3 は [ルート管理・変更要求・保存と復旧](static-library-d3-design.md) まで実装し、レビュー待ち。C〜F・M が揃うまで通常サーバーの静的 Library は利用停止とする。旧版の開発ワールドをこの段階で運用しない。
 
 ## 1. 確定した契約
 
@@ -81,9 +81,9 @@ Organization は共有先であり、所有者ではない。Owner は自身が�
 
 ### S9　版付きメタデータ
 
-各フォルダーの meta.json に schemaVersion（整数 1）、id、displayName、parentId（ルートは null）、ownerUuid、ownerName、organizationId（未指定は null）、permissionBits（整数 0〜63）、revision（初期 0）を保存する。ビット値は内部専用。ID と親子関係は通常の保存で変更しない。更新は保存済み revision と一致する場合だけ次の版に進める。新規作成と更新を分け、読取失敗を新規扱いしない。ルート ID は作成時の UUID を使う。移転後のルート探索は D3 で別途扱う。
+各フォルダーの meta.json に schemaVersion（整数 1）、id、displayName、parentId（ルートは null）、ownerUuid、ownerName、organizationId（未指定は null）、permissionBits（整数 0〜63）、revision（初期 0）を保存する。ビット値は内部専用。ID と親子関係は通常の保存で変更しない。更新は保存済み revision と一致する場合だけ次の版に進める。新規作成と更新を分け、読取失敗を新規扱いしない。新規ルート ID は独立したランダム UUID。既存 ID は維持し、実メタデータの親と Owner で所有ルートを探索する。
 
-音声形式・ハッシュ・lib: 構造、TTSBridge v1、管理状態、ブロック NBT、ゲーム通信形式を変更しない。
+音声形式・ハッシュ・lib: 構造、TTSBridge v1、ブロック NBT、ゲーム通信形式を変更しない。管理状態は D3 承認に基づき v1 の内容を保ったまま v2 に更新する。
 
 ### S10　CONFIGURE の範囲
 
@@ -95,7 +95,7 @@ CONFIGURE は自分を含む区分への WRITE や CONFIGURE の再付与も可�
 
 - 既存の Minecraft 本人確認、Registry、authorization-api の OrganizationDirectory.snapshot()、Membership、OrganizationId、OrganizationStatus を使う。組織と所属を一つの snapshot から読み、組織 ID と UUID の一致だけを使う。取得失敗を非所属と誤認しない。組織操作は既存 core に委ねる。
 - StandardAuthorizationService.evaluate はロール和集合と grant を評価するため、静的判定の代用にはしない。common の純粋な判定処理を Web、パケット、実行処理で共有する。既存の StaticAudioAuthorizationScope は管理状態 v1 の契約として残すが、Library では使わない。SpeechPermission、既存ロール、公開 handle、他領域の判定順を変更しない。
-- 書込みでは ADR-030 の考え方を再利用する。変換・合成は既存 worker で行い、公開時に本人性、所属、資源版、参照先を再確認する。Library ファイルと管理状態は別の保存境界であり、再読だけでは競合を防げない。所属変更と公開を順序付ける方法、監査失敗時の復旧を設計してから書込みを有効化する。
+- 書込みでは ADR-030 の考え方を再利用する。変換・合成は既存 worker で行い、公開時に本人性、所属、資源版、参照先を再確認する。Library ファイルと管理状態は別の保存境界であり、再読だけでは競合を防げない。ManagementState → ABSLibrary の順で更新し、D3 の決定と監査を同時保存する。
 - 操作の対応は一覧・名称・試聴が READ、新規作成は格納先 WRITE、改名・再合成は対象 WRITE、削除・共有は対象 CONFIGURE。Sequence の登録・更新は格納先 WRITE と参照先 READ を必要とする。WRITE 単独の応答で既存内容を返さない。
 - 既存試験に、全64通りの区分ビットと優先順、ロール変更の不変性、複数所属、脱退、旧形式の非破壊拒否、失権中の合成、移転の二重承認、子の削除拒否、次の step と再同期を各差分に応じて追加する。新規依存・常駐スレッド・試験基盤は不要。
 

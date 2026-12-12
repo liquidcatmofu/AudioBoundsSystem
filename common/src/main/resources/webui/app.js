@@ -27,10 +27,10 @@ async function init() {
     document.getElementById('btn-speech-admin').hidden = false;
   }
 
-  await reload();
+  await reload(true);
 }
 
-async function reload() {
+async function reload(initial = false) {
   const res = await api('GET', '/library');
   if (res?.status === 503) {
     document.getElementById('current-title').textContent = '静的ライブラリは認可機能の更新中です';
@@ -39,6 +39,12 @@ async function reload() {
   if (!res || !res.ok) { showError('フォルダの取得に失敗しました。'); return; }
   const list = await res.json();
   folders = new Map(list.map(f => [f.id, f]));
+  if (initial) {
+    currentId = list.find(f => f.root && f.ownerUuid === me.uuid)?.id ?? null;
+    document.getElementById('change-folder').value = currentId ?? '';
+    document.getElementById('change-recovery').hidden = !me.isOp;
+  }
+  document.getElementById('library-changes').hidden = false;
   render();
 }
 
@@ -79,7 +85,7 @@ function render() {
 
   if (!current) {
     titleEl.textContent = 'ライブラリ';
-    btnNew.hidden = true;          // トップにはルート（=自分の UUID）が自動である前提
+    btnNew.hidden = true;
     btnSet.hidden = true;
     settingsOpen = false;
   } else {
@@ -888,6 +894,81 @@ document.getElementById('btn-pronunciation-cancel').addEventListener('click', cl
 document.getElementById('btn-pronunciation-save').addEventListener('click', savePronunciation);
 document.getElementById('pronunciation-overlay').addEventListener('click', e => {
   if (e.target === e.currentTarget) closePronunciationDialog();
+});
+
+const changeField = key => document.getElementById('change-' + key);
+changeField('current').onclick = () => { changeField('folder').value = currentId ?? ''; };
+changeField('kind').onchange = () => {
+  const kind = changeField('kind').value;
+  changeField('reason-label').hidden = kind !== 'RECOVERY';
+  changeField('minutes').disabled = kind === 'RECOVERY';
+  changeField('target').disabled = kind === 'UNLINK';
+  document.querySelector('#library-changes [data-action="propose"]').textContent =
+    kind === 'RECOVERY' ? 'OP 復旧を実行' : '起案する';
+};
+
+const changeKinds = {TRANSFER:'所有者の移転', LINK:'組織の関連付け', UNLINK:'組織の解除', RECOVERY:'OP 復旧'};
+function describeChange(c) {
+  const status = {OPEN:'未確定', EXPIRED:'期限切れ', PENDING:'確定済み・反映待ち', COMPLETE:'反映完了'};
+  const lines = [changeKinds[c.kind] + '　' + status[c.status], 'フォルダー ' + c.folder + ' 版 ' + c.revision,
+    '要求 ' + c.request, '起案者 ' + c.initiator, c.from + ' → ' + c.to];
+  if (c.kind !== 'RECOVERY') {
+    lines.push('期限 ' + new Date(c.expiresAt).toLocaleString(), '所有者の承認 ' + (c.ownerApproved ? '済' : '未'));
+    if (c.kind === 'TRANSFER') lines.push('新所有者の承認 ' + (c.targetApproved ? '済' : '未'));
+  }
+  return lines.join('\n');
+}
+
+async function runChange(action) {
+  const folder = changeField('folder').value.trim();
+  const request = changeField('id').value.trim();
+  if (!/^[a-z0-9_-]{1,64}$/.test(folder) || (action !== 'propose' && !/^[a-f0-9-]{36}$/.test(request)))
+    throw Error('フォルダー ID と、照会・承認・確定には要求 ID を指定してください。');
+  const base = '/library/' + folder;
+  const call = async (method, path, body) => {
+    const response = await api(method, base + path, body);
+    if (response?.status === 503) {
+      const error = await response.json().catch(() => null);
+      if (error?.status === 'UNKNOWN') {
+        changeField('id').value = error.request;
+        throw Error('保存結果が不明です。管理者による確認後に照会してください。要求 ' + error.request);
+      }
+    }
+    if (!response?.ok) throw Error(response?.status === 409 ? '期限、承認、対象の版を再確認してください。'
+      : '処理結果を確認できません。再送前に要求を照会してください。');
+    return response.json();
+  };
+  let result;
+  if (action === 'propose') {
+    const {revision} = await call('GET', '/permissions');
+    const kind = changeField('kind').value;
+    const target = kind === 'UNLINK' ? '-' : changeField('target').value.trim();
+    const data = {kind, target, revision};
+    if (kind === 'RECOVERY') data.reason = changeField('reason').value.trim();
+    else data.minutes = Number(changeField('minutes').value);
+    if (!confirm([changeKinds[kind], folder, target, kind === 'RECOVERY'
+        ? '双方承認なしで直ちに復旧し、理由を監査記録に残します。' : 'この変更を起案しますか？'].join('\n'))) return;
+    result = await call('POST', '/changes', data);
+  } else {
+    const path = '/changes/' + request;
+    result = await call('GET', path);
+    if (action !== 'inspect' && result.status === 'OPEN') {
+      if (!confirm(describeChange(result) + '\n' + (action === 'approve' ? '承認しますか？' : '確定しますか？'))) return;
+      result = await call('POST', path + '/' + action, {});
+    }
+  }
+  changeField('folder').value = result.folder;
+  changeField('id').value = result.request;
+  changeField('result').textContent = describeChange(result);
+  if (result.status === 'COMPLETE' || result.status === 'PENDING') await reload();
+}
+document.querySelectorAll('#library-changes [data-action]').forEach(button => {
+  button.onclick = async () => {
+    button.disabled = true;
+    try { await runChange(button.dataset.action); }
+    catch (error) { changeField('result').textContent = error.message; }
+    finally { button.disabled = false; }
+  };
 });
 
 init();

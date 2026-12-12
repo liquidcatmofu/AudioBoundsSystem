@@ -1,5 +1,7 @@
 package io.github.liquidcatmofu.abs.authorization;
 
+import io.github.liquidcatmofu.abs.library.LibraryChange;
+
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -11,12 +13,18 @@ public record ManagementStateSnapshot(
         long revision,
         Instant updatedAt,
         ManagementStateContent content,
-        List<SpeechAuditEvent> auditEvents
+        List<SpeechAuditEvent> auditEvents,
+        List<LibraryChange> libraryChanges
 ) {
-    public static final int CURRENT_SCHEMA_VERSION = 1;
+    public static final int CURRENT_SCHEMA_VERSION = 2;
+
+    public ManagementStateSnapshot(int schemaVersion, long revision, Instant updatedAt,
+                                   ManagementStateContent content, List<SpeechAuditEvent> auditEvents) {
+        this(schemaVersion, revision, updatedAt, content, auditEvents, List.of());
+    }
 
     public ManagementStateSnapshot {
-        if (schemaVersion != CURRENT_SCHEMA_VERSION) {
+        if (schemaVersion != CURRENT_SCHEMA_VERSION && schemaVersion != 1) {
             throw new IllegalArgumentException("unsupported management state schema version: " + schemaVersion);
         }
         if (revision < 0) throw new IllegalArgumentException("management state revision must not be negative");
@@ -30,6 +38,9 @@ public record ManagementStateSnapshot(
             }
         }
         auditEvents = List.copyOf(unique.values());
+        libraryChanges = List.copyOf(libraryChanges);
+        if (schemaVersion == 1 && !libraryChanges.isEmpty()) throw new IllegalArgumentException("v1 Library records");
+        LibraryChange.validateHistory(libraryChanges, auditEvents);
     }
 
     public static ManagementStateSnapshot empty() {

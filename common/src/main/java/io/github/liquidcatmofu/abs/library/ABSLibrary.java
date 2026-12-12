@@ -17,7 +17,28 @@ import java.util.stream.Stream;
 
 public final class ABSLibrary {
     private static final Pattern SAFE_ID = Pattern.compile("^[a-z0-9_-]{1,64}$");
-    private static Path libraryRoot;
+    private static volatile Path libraryRoot;
+    private static long generation;
+    private static boolean unavailable;
+    // Reference to the immutable management snapshot list. No secondary folder index.
+    private static List<LibraryChange> changes = List.of();
+
+    static synchronized long generation() { return generation; }
+
+    public static synchronized void fence(List<LibraryChange> records) {
+        changes = records;
+        generation++;
+    }
+
+    public static synchronized void suspend() {
+        unavailable = true;
+        generation++;
+    }
+
+    private static boolean pending(String id) {
+        return changes.stream().anyMatch(c -> c.status() == LibraryChange.Status.PENDING
+                && (id == null || c.before().id().equals(id)));
+    }
     private static boolean gameTestServer;
 
     private ABSLibrary() {}
@@ -28,6 +49,8 @@ public final class ABSLibrary {
 
     public static synchronized void init(Path serverDir, MinecraftServer server) {
         libraryRoot = serverDir.resolve("abs_library");
+        unavailable = false;
+        fence(List.of());
         gameTestServer = server instanceof GameTestServer;
         try {
             Files.createDirectories(libraryRoot);
@@ -70,7 +93,24 @@ public final class ABSLibrary {
         return dir;
     }
 
-    static LibraryFolder readFolder(String id) throws IOException {
+    static synchronized LibraryFolder readFolder(String id) throws IOException {
+        if (unavailable || pending(id)) throw new IOException("Library resource suspended: " + id);
+        LibraryFolder folder = readStored(id);
+        LibraryFolder latest = null;
+        for (var c : changes) {
+            if (c.status() == LibraryChange.Status.COMPLETE && c.before().id().equals(id)
+                    && (latest == null || c.after().revision() > latest.revision())) latest = c.after();
+        }
+        if (latest != null && (folder.revision() < latest.revision()
+                || folder.revision() == latest.revision() && !folder.equals(latest)
+                || !folder.ownerUuid().equals(latest.ownerUuid())
+                || !Objects.equals(folder.organizationId(), latest.organizationId())
+                || !Objects.equals(folder.parentId(), latest.parentId())))
+            throw new IOException("Library folder conflicts with committed history: " + id);
+        return folder;
+    }
+
+    static LibraryFolder readStored(String id) throws IOException {
         Path dir = directory(id);
         for (String category : List.of("audio", "tts", "sequences")) {
             if (Files.isSymbolicLink(dir.resolve(category))) throw new IOException("Linked entry directory");
@@ -98,16 +138,41 @@ public final class ABSLibrary {
         return folder;
     }
 
+    public static final class IncompleteScan extends IOException {
+        private IncompleteScan() { super("Incomplete static Library root scan"); }
+    }
+
     public static synchronized LibraryFolder ensureRoot(UUID owner, String name) throws IOException {
-        String id = owner.toString();
-        if (Files.notExists(directory(id), LinkOption.NOFOLLOW_LINKS)) {
-            return create(LibraryFolder.root(owner, name));
+        if (unavailable || Files.isSymbolicLink(libraryRoot)) throw new IOException("Unsafe Library");
+        LibraryFolder first = null;
+        boolean incomplete = pending(null);
+        var parents = new java.util.HashMap<String, String>();
+        try (var entries = Files.list(libraryRoot)) {
+            for (Path dir : entries.toList()) {
+                if (Files.isRegularFile(dir, LinkOption.NOFOLLOW_LINKS)) continue;
+                try {
+                    LibraryFolder folder = readFolder(dir.getFileName().toString());
+                    parents.put(folder.id(), folder.parentId());
+                    if (folder.isRoot() && owner.equals(folder.ownerUuid())
+                            && (first == null || folder.id().compareTo(first.id()) < 0)) first = folder;
+                } catch (IOException failure) {
+                    incomplete = true;
+                }
+            }
         }
-        LibraryFolder folder = readFolder(id);
-        if (!folder.isRoot() || !owner.equals(folder.ownerUuid())) {
-            throw new IOException("Static Library root identity mismatch: " + id);
+        if (first != null) return first;
+        if (incomplete || changes.stream().anyMatch(c -> c.status() == LibraryChange.Status.COMPLETE
+                && c.after().isRoot() && !parents.containsKey(c.after().id())))
+            throw new IncompleteScan();
+        var verified = new java.util.HashSet<String>();
+        for (String start : parents.keySet()) {
+            var path = new java.util.HashSet<String>();
+            for (String at = start; at != null && !verified.contains(at); at = parents.get(at)) {
+                if (!parents.containsKey(at) || !path.add(at)) throw new IncompleteScan();
+            }
+            verified.addAll(path);
         }
-        return folder;
+        return create(LibraryFolder.root(owner, name));
     }
 
     public static synchronized LibraryFolder createSubFolder(LibraryFolder parent, String name) throws IOException {

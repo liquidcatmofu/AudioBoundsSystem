@@ -2,7 +2,11 @@ package io.github.liquidcatmofu.abs.authorization;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import io.github.liquidcatmofu.abs.library.LibraryChange;
+import io.github.liquidcatmofu.abs.audio.AudioContent;
 import io.github.liquidcatmofu.abs.io.AtomicFiles;
 import io.github.liquidcatmofu.abs.speech.ManualProductionStatus;
 import io.github.liquidcatmofu.abs.speech.PronunciationDictionarySnapshot;
@@ -44,13 +48,16 @@ public final class ManagementStateStore {
     private final Path previousPath;
     private final Clock clock;
     private ManagementStateSnapshot current;
+    private boolean uncertain;
+    private String savedHash;
 
     private ManagementStateStore(Path snapshotPath, Path previousPath, Clock clock,
-                                 ManagementStateSnapshot current) {
+                                 ManagementStateSnapshot current, String savedHash) {
         this.snapshotPath = snapshotPath;
         this.previousPath = previousPath;
         this.clock = clock;
         this.current = current;
+        this.savedHash = savedHash;
     }
 
     public static ManagementStateStore open(Path worldRoot) throws IOException {
@@ -63,14 +70,48 @@ public final class ManagementStateStore {
         Path directory = worldRoot.resolve("abs_speech").toAbsolutePath().normalize();
         Path snapshotPath = directory.resolve("management-state.json");
         Path previousPath = directory.resolve("management-state.previous.json");
-        ManagementStateSnapshot current = Files.exists(snapshotPath)
-                ? decode(Files.readString(snapshotPath, StandardCharsets.UTF_8))
-                : ManagementStateSnapshot.empty();
-        return new ManagementStateStore(snapshotPath, previousPath, clock, current);
+        if (Files.isSymbolicLink(directory) || Files.isSymbolicLink(snapshotPath) || Files.isSymbolicLink(previousPath))
+            throw new IOException("Linked management state");
+        ManagementStateSnapshot current;
+        String savedHash = null;
+        if (Files.notExists(snapshotPath)) {
+            if (!Files.notExists(previousPath) || !Files.notExists(directory.resolve("management-state.initialized"))
+                    || !Files.notExists(worldRoot.resolve("abs_pre_v2")))
+                throw new IOException("Missing management state. Restore a consistent world backup.");
+            current = ManagementStateSnapshot.empty();
+        } else {
+            String json = Files.readString(snapshotPath, StandardCharsets.UTF_8);
+            current = decode(json);
+            savedHash = AudioContent.sha256(json.getBytes(StandardCharsets.UTF_8));
+            if (current.schemaVersion() == 1) ManagementBackup.capture(worldRoot);
+        }
+        return new ManagementStateStore(snapshotPath, previousPath, clock, current, savedHash);
+    }
+
+    /** Backup was taken by open() while the world was offline. Do not repeat it on every idle startup. */
+    synchronized void upgradeForServer() throws IOException {
+        if (current.schemaVersion() != 1) return;
+        var upgraded = new ManagementStateSnapshot(ManagementStateSnapshot.CURRENT_SCHEMA_VERSION,
+                current.revision(), current.updatedAt(), current.content(), current.auditEvents(), List.of());
+        persist(upgraded, true);
     }
 
     public synchronized ManagementStateSnapshot snapshot() {
+        if (uncertain) throw new IllegalStateException("Management state needs reconciliation");
         return current;
+    }
+
+    synchronized boolean uncertain() { return uncertain; }
+
+    synchronized ManagementStateSnapshot record(SpeechActorRef actor, LibraryChange expected,
+                                                 LibraryChange next) throws IOException {
+        var records = new ArrayList<>(current.libraryChanges());
+        int index = records.indexOf(expected);
+        if (expected == null) records.add(next);
+        else if (index < 0 || !expected.id().equals(next.id())) throw new IllegalArgumentException("Stale change");
+        else records.set(index, next);
+        return commit(actor, GlobalAuthorizationScope.INSTANCE, next.action(), next.id().toString(),
+                next.details(), current.content(), records);
     }
 
     public synchronized ManagementStateSnapshot transact(
@@ -89,6 +130,13 @@ public final class ManagementStateStore {
         }
         validateIdentityContinuity(current.content(), proposedContent);
 
+        return commit(actor, scope, action, targetId, details, proposedContent, current.libraryChanges());
+    }
+
+    private ManagementStateSnapshot commit(SpeechActorRef actor, AuthorizationScope scope, String action,
+            String targetId, Map<String, String> details, ManagementStateContent proposedContent,
+            List<LibraryChange> changes) throws IOException {
+        if (uncertain) throw new IOException("Management state needs reconciliation");
         Instant occurredAt = Instant.now(clock);
         SpeechAuditEvent event = new SpeechAuditEvent(
                 UUID.randomUUID(), occurredAt, actor, scope, action, targetId, details);
@@ -99,15 +147,55 @@ public final class ManagementStateStore {
                 current.revision() + 1,
                 occurredAt,
                 proposedContent,
-                auditEvents);
+                auditEvents, changes);
 
-        byte[] encoded = encode(proposed).getBytes(StandardCharsets.UTF_8);
-        if (Files.exists(snapshotPath)) {
-            AtomicFiles.write(previousPath, Files.readAllBytes(snapshotPath));
-        }
-        AtomicFiles.write(snapshotPath, encoded);
-        current = proposed;
+        // All later writes to the same snapshot must also preserve committed D3 decisions.
+        persist(proposed, !changes.isEmpty() || current.schemaVersion() == 1);
         return proposed;
+    }
+
+    private void persist(ManagementStateSnapshot proposed, boolean strict) throws IOException {
+        byte[] encoded = encode(proposed).getBytes(StandardCharsets.UTF_8);
+        byte[] old = null;
+        try {
+            if (savedHash != null) {
+                old = Files.readAllBytes(snapshotPath);
+                if (!savedHash.equals(AudioContent.sha256(old))) {
+                    throw new IOException("Management state changed outside transaction");
+                }
+            } else if (!Files.notExists(snapshotPath)) {
+                throw new IOException("Unexpected management state");
+            }
+        } catch (IOException e) {
+            uncertain = true;
+            throw e;
+        }
+        if (old != null) write(previousPath, old, strict);
+        Path marker = snapshotPath.resolveSibling("management-state.initialized");
+        if (Files.notExists(marker)) write(marker, new byte[]{1}, strict);
+        try {
+            write(snapshotPath, encoded, strict);
+        } catch (IOException failure) {
+            // A failed move may still have committed. Compare complete bytes, never roll back.
+            uncertain = true;
+            byte[] disk;
+            try {
+                disk = Files.notExists(snapshotPath) ? null : Files.readAllBytes(snapshotPath);
+            } catch (IOException readFailure) {
+                failure.addSuppressed(readFailure);
+                throw failure;
+            }
+            if (Arrays.equals(old, disk)) uncertain = false;
+            if (!Arrays.equals(encoded, disk)) throw failure;
+            uncertain = false;
+        }
+        savedHash = AudioContent.sha256(encoded);
+        current = proposed;
+    }
+
+    private static void write(Path path, byte[] bytes, boolean strict) throws IOException {
+        if (strict) AtomicFiles.replaceAtomically(path, bytes);
+        else AtomicFiles.write(path, bytes);
     }
 
     public Path snapshotPath() {
@@ -137,6 +225,7 @@ public final class ManagementStateStore {
     private static String encode(ManagementStateSnapshot snapshot) {
         SnapshotJson json = new SnapshotJson();
         json.schemaVersion = snapshot.schemaVersion();
+        json.libraryChanges = snapshot.libraryChanges();
         json.revision = snapshot.revision();
         json.updatedAt = snapshot.updatedAt().toString();
         json.organizations = snapshot.content().organizations().stream().map(ManagementStateStore::encode).toList();
@@ -150,10 +239,41 @@ public final class ManagementStateStore {
         return GSON.toJson(json);
     }
 
+    // Tree deserialization alone accepts duplicate keys and silently keeps the last value.
+    private static void validateJson(JsonReader in, int depth) throws IOException {
+        if (depth > 64) throw new IOException("Management snapshot nesting too deep");
+        switch (in.peek()) {
+            case BEGIN_OBJECT -> {
+                in.beginObject();
+                Set<String> names = new java.util.HashSet<>();
+                while (in.hasNext()) {
+                    if (!names.add(in.nextName())) throw new IOException("Duplicate management key");
+                    validateJson(in, depth + 1);
+                }
+                in.endObject();
+            }
+            case BEGIN_ARRAY -> {
+                in.beginArray();
+                while (in.hasNext()) validateJson(in, depth + 1);
+                in.endArray();
+            }
+            case NUMBER, STRING, BOOLEAN, NULL -> in.skipValue();
+            default -> throw new IOException("Incomplete management snapshot");
+        }
+    }
+
     private static ManagementStateSnapshot decode(String content) throws IOException {
-        try {
-            SnapshotJson json = GSON.fromJson(content, SnapshotJson.class);
-            if (json == null || json.organizations == null || json.memberships == null
+        try (var in = new JsonReader(new java.io.StringReader(content))) {
+            validateJson(in, 0);
+            if (in.peek() != JsonToken.END_DOCUMENT) throw new IOException("Trailing management data");
+            var tree = JsonParser.parseString(content).getAsJsonObject();
+            SnapshotJson json = GSON.fromJson(tree, SnapshotJson.class);
+            if (!tree.has("revision") || !tree.get("revision").toString().matches("[0-9]+")
+                    || !tree.get("schemaVersion").toString().matches("[12]")
+                    || (json.schemaVersion == 1 ? tree.has("libraryChanges")
+                        : json.libraryChanges == null || !GSON.toJsonTree(json.libraryChanges).equals(tree.get("libraryChanges"))))
+                throw new IllegalArgumentException("Invalid management version or Library records");
+            if (json.organizations == null || json.memberships == null
                     || json.grants == null || json.ownershipTransfers == null || json.catalog == null
                     || json.pronunciationDictionary == null || json.auditEvents == null) {
                 throw new IllegalArgumentException("management snapshot is incomplete");
@@ -166,8 +286,9 @@ public final class ManagementStateStore {
                     decodeCatalog(json.catalog), decodePronunciationDictionary(json.pronunciationDictionary));
             return new ManagementStateSnapshot(json.schemaVersion, json.revision,
                     Instant.parse(json.updatedAt), stateContent,
-                    json.auditEvents.stream().map(ManagementStateStore::decodeAuditEvent).toList());
-        } catch (JsonParseException | IllegalArgumentException | NullPointerException e) {
+                    json.auditEvents.stream().map(ManagementStateStore::decodeAuditEvent).toList(),
+                    json.schemaVersion == 1 ? List.of() : json.libraryChanges);
+        } catch (RuntimeException e) {
             throw new IOException("Invalid speech management state snapshot", e);
         }
     }
@@ -431,6 +552,7 @@ public final class ManagementStateStore {
         List<MembershipJson> memberships;
         List<GrantJson> grants;
         List<TransferJson> ownershipTransfers;
+        List<LibraryChange> libraryChanges;
         CatalogJson catalog;
         PronunciationDictionaryJson pronunciationDictionary;
         List<AuditEventJson> auditEvents;

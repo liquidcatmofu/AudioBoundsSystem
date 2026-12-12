@@ -29,6 +29,32 @@
       </div>
     </div>
 
+    <details id="library-changes" class="card" hidden>
+      <summary>所有者の移転・組織の変更</summary>
+      <p class="hint">変更はこのフォルダーだけに適用されます。組織の変更・解除では組織の権限がすべて外れます。移転では共有設定が残ります。</p>
+      <label>フォルダー ID<input id="change-folder" class="input"></label>
+      <button id="change-current" class="btn btn-ghost">表示中のフォルダーを使う</button>
+      <fieldset>
+        <legend>変更を起案</legend>
+        <select id="change-kind" class="input">
+          <option value="TRANSFER">所有者を移転</option>
+          <option value="LINK">組織を関連付け</option>
+          <option value="UNLINK">組織を解除</option>
+          <option value="RECOVERY" id="change-recovery" hidden>OP による所有者の復旧</option>
+        </select>
+        <label>新しい所有者の UUID または組織 ID<input id="change-target" class="input"></label>
+        <label>承認期限までの分数<input id="change-minutes" type="number" min="1" value="60" class="input"></label>
+        <label id="change-reason-label" hidden>復旧理由<input id="change-reason" class="input"></label>
+        <button data-action="propose" class="btn btn-primary">起案する</button>
+      </fieldset>
+      <p class="hint">当事者にフォルダー ID と要求 ID を伝えてください。移転には双方の承認が必要です。承認後に起案者が確定してください。</p>
+      <label>要求 ID<input id="change-id" class="input"></label>
+      <button data-action="inspect" class="btn btn-ghost">照会</button>
+      <button data-action="approve" class="btn btn-ghost">承認</button>
+      <button data-action="commit" class="btn btn-primary">確定</button>
+      <pre id="change-result" role="status"></pre>
+    </details>
+
     <!-- 子フォルダ一覧 -->
     <div id="folder-list" class="folder-grid"></div>
     <p id="folders-empty" class="empty-msg" hidden>フォルダがありません。</p>

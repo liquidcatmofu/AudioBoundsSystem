@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
+import io.github.liquidcatmofu.abs.authorization.ManagementState;
 import io.github.liquidcatmofu.abs.io.AtomicFiles;
 import io.github.liquidcatmofu.abs.library.*;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSBridge;
@@ -97,6 +98,10 @@ public final class LibraryApiHandler implements HttpHandler {
                     || (parts.length >= 3 && !ABSLibrary.isSafeId(parts[2]))) throw new IllegalArgumentException();
             String type = parts.length > 1 ? parts[1] : "";
             String id = parts.length >= 3 ? parts[2] : null;
+            if (type.equals("changes")) {
+                changes(exchange, actor, folder, parts, method);
+                return;
+            }
             if (parts.length == 4 && (!method.equals("GET") || !parts[3].equals("preview")
                     || !(type.equals("audio") || type.equals("tts")))) throw new IllegalArgumentException();
             switch (method) {
@@ -111,6 +116,9 @@ public final class LibraryApiHandler implements HttpHandler {
                 }
                 default -> sendError(exchange, 405, "Method Not Allowed");
             }
+        } catch (ManagementState.ReconciliationRequired uncertain) {
+            AudioBoundsSystem.LOGGER.error("ABS: management snapshot needs reconciliation", uncertain);
+            respond(exchange, 503, Map.of("request", uncertain.request(), "status", "UNKNOWN"));
         } catch (LibraryAccess.Denied denied) {
             sendError(exchange, 404, "Not found");
         } catch (LibraryAccess.ConfirmationRequired confirm) {
@@ -132,11 +140,55 @@ public final class LibraryApiHandler implements HttpHandler {
         }
     }
 
+    private Identity lookup(UUID id) {
+        try {
+            return online.apply(id);
+        } catch (LibraryAccess.Denied offline) {
+            return new Identity(id.toString(), false);
+        }
+    }
+
+    private void changes(HttpExchange exchange, LibraryAccess actor, String folder, String[] parts,
+                         String method) throws IOException {
+        var service = new LibraryChanges(actor, id -> lookup(id).operator(), id -> lookup(id).name());
+        LibraryChanges.Result result;
+        if (method.equals("GET") && parts.length == 3) {
+            result = service.inspect(folder, UUID.fromString(parts[2]));
+        } else if (method.equals("POST") && parts.length == 4) {
+            UUID id = UUID.fromString(parts[2]);
+            if (!body(exchange).keySet().isEmpty()) throw new IllegalArgumentException();
+            result = switch (parts[3]) {
+                case "approve" -> service.approve(folder, id);
+                case "commit" -> service.commit(folder, id);
+                default -> throw new IllegalArgumentException();
+            };
+        } else if (method.equals("POST") && parts.length == 2) {
+            JsonObject data = body(exchange);
+            var kind = LibraryChange.Kind.valueOf(string(data, "kind"));
+            String target = string(data, "target");
+            if (kind == LibraryChange.Kind.RECOVERY) {
+                if (!data.keySet().equals(Set.of("kind", "target", "revision", "reason")))
+                    throw new IllegalArgumentException();
+                result = service.overrideOwner(folder, revision(data), UUID.fromString(target), string(data, "reason"));
+            } else {
+                if (!data.keySet().equals(Set.of("kind", "target", "revision", "minutes"))
+                        || !data.get("minutes").toString().matches("[1-9][0-9]{0,8}"))
+                    throw new IllegalArgumentException();
+                result = service.propose(folder, revision(data), kind, target,
+                        java.time.Duration.ofMinutes(data.get("minutes").getAsInt()));
+            }
+        } else throw new IllegalArgumentException();
+        respond(exchange, result.status().equals("PENDING") ? 202 : 200, result);
+    }
+
     private void root(HttpExchange exchange, String method, LibraryAccess actor) throws IOException {
         if (method.equals("GET")) {
             var identity = online.apply(actor.player());
-            if (Files.notExists(ABSLibrary.getRoot().resolve(actor.player().toString()))) {
-                ABSLibrary.ensureRoot(actor.player(), identity.name());
+            try {
+                actor.locked(v -> ABSLibrary.ensureRoot(actor.player(), identity.name()));
+            } catch (ABSLibrary.IncompleteScan incomplete) {
+                // Healthy folders and request inspection remain available without creating a replacement.
+                AudioBoundsSystem.LOGGER.warn("ABS: skipped automatic Library root creation: {}", incomplete.getMessage());
             }
             var view = actor.viewForRead();
             var folders = view.list().stream().map(f -> folderJson(view, f.id())).toList();
@@ -163,7 +215,7 @@ public final class LibraryApiHandler implements HttpHandler {
         json.addProperty("displayName", folder.displayName());
         json.addProperty("parentId", folder.parentId());
         json.addProperty("root", ticket.folder().isRoot());
-        // Root IDs are player UUIDs. Do not disclose hidden ancestry through the owner fields.
+        // Existing root IDs may reveal creator UUIDs. Do not disclose hidden ancestry through the owner fields.
         if (ticket.access().kind() == FolderAccess.Kind.OWNER || ticket.access().kind() == FolderAccess.Kind.OP) {
             json.addProperty("ownerName", folder.ownerName());
             json.addProperty("ownerUuid", folder.ownerUuid().toString());

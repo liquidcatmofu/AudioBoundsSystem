@@ -69,6 +69,10 @@ final class LibraryFolderMetadata {
     }
 
     static void write(Path file, LibraryFolder folder) throws IOException {
+        AtomicFiles.writeString(file, encode(folder), StandardCharsets.UTF_8);
+    }
+
+    static String encode(LibraryFolder folder) {
         JsonObject json = new JsonObject();
         json.addProperty("schemaVersion", VERSION);
         json.addProperty("id", folder.id());
@@ -79,6 +83,6 @@ final class LibraryFolderMetadata {
         json.addProperty("organizationId", folder.organizationId() == null ? null : folder.organizationId().value());
         json.addProperty("permissionBits", folder.permissionBits());
         json.addProperty("revision", folder.revision());
-        AtomicFiles.writeString(file, JSON.toJson(json), StandardCharsets.UTF_8);
+        return JSON.toJson(json);
     }
 }

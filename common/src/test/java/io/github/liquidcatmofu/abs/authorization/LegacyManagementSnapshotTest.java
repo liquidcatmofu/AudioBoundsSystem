@@ -12,6 +12,30 @@ import static org.junit.jupiter.api.Assertions.*;
 class LegacyManagementSnapshotTest {
     @TempDir Path directory;
 
+    @Test void serverUpgradePreservesRevisionAndCreatesOneConsistentBackup() throws Exception {
+        Path current = directory.resolve("abs_speech/management-state.json");
+        Files.createDirectories(current.getParent());
+        try (var input = getClass().getResourceAsStream("/authorization/management-state-v1.json")) {
+            Files.copy(Objects.requireNonNull(input), current);
+        }
+        byte[] original = Files.readAllBytes(current);
+        try {
+            ManagementState.open(directory);
+            var upgraded = ManagementState.snapshot();
+            assertEquals(2, upgraded.schemaVersion());
+            assertTrue(upgraded.libraryChanges().isEmpty());
+            assertEquals(1, upgraded.revision());
+            assertArrayEquals(original, Files.readAllBytes(current.resolveSibling("management-state.previous.json")));
+            ManagementState.open(directory);
+            assertEquals(upgraded, ManagementState.snapshot());
+            try (var backups = Files.list(directory.resolve("abs_pre_v2"))) {
+                assertEquals(1, backups.count());
+            }
+        } finally {
+            ManagementState.resetForTests(Clock.systemUTC());
+        }
+    }
+
     @Test void readsUpdatesAndReopensLegacyJsonWithEnumsGrantsTransfersAndPreviousBytesIntact() throws Exception {
         Path current = directory.resolve("abs_speech/management-state.json");
         Files.createDirectories(current.getParent());
@@ -21,6 +45,8 @@ class LegacyManagementSnapshotTest {
             fixture = input.readAllBytes();
         }
         Files.write(current, fixture);
+        Files.createDirectories(directory.resolve("abs_library/old"));
+        Files.writeString(directory.resolve("abs_library/old/meta.json"), "fixture");
         ManagementStateStore store = ManagementStateStore.open(directory);
         ManagementStateSnapshot before = store.snapshot();
         Instant now = Instant.parse("2026-12-07T00:00:00Z");
@@ -39,8 +65,17 @@ class LegacyManagementSnapshotTest {
         assertEquals(before.content().pronunciationDictionary(), store.snapshot().content().pronunciationDictionary());
         assertArrayEquals(fixture, Files.readAllBytes(store.previousPath()));
         assertEquals(store.snapshot(), ManagementStateStore.open(directory).snapshot());
-        assertEquals(JsonParser.parseString(new String(fixture, java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject().keySet(),
-                JsonParser.parseString(Files.readString(current)).getAsJsonObject().keySet());
+        var upgraded = JsonParser.parseString(Files.readString(current)).getAsJsonObject();
+        assertEquals(1, before.schemaVersion());
+        assertEquals(2, upgraded.get("schemaVersion").getAsInt());
+        assertTrue(upgraded.getAsJsonArray("libraryChanges").isEmpty());
+        assertEquals(before.auditEvents(), store.snapshot().auditEvents().subList(0, before.auditEvents().size()));
+        try (var backups = Files.list(directory.resolve("abs_pre_v2"))) {
+            var backup = backups.findFirst().orElseThrow();
+            assertTrue(Files.exists(backup.resolve("COMPLETE")));
+            assertArrayEquals(fixture, Files.readAllBytes(backup.resolve("abs_speech/management-state.json")));
+            assertEquals("fixture", Files.readString(backup.resolve("abs_library/old/meta.json")));
+        }
         OwnershipTransferRequest transfer = before.content().ownershipTransfers().get(0);
         WorldObjectIdentity restored = OwnershipTransferReconciler.reconcile(new WorldObjectIdentity(
                 transfer.objectId(), transfer.source(), transfer.expectedOwnershipRevision()), before.content().ownershipTransfers());

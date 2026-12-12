@@ -5,6 +5,8 @@ import dev.architectury.event.events.common.PlayerEvent;
 import dev.architectury.event.events.common.BlockEvent;
 import dev.architectury.event.EventResult;
 import io.github.liquidcatmofu.abs.audio.FfmpegSupport;
+import io.github.liquidcatmofu.abs.authorization.ManagementState;
+import io.github.liquidcatmofu.abs.library.LibraryChanges;
 import io.github.liquidcatmofu.abs.authorization.DefaultSpeechAuthorizationService;
 import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationService;
 import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry;
@@ -80,6 +82,8 @@ public class ABSServerLifecycle {
             WorldOwnershipConfig.load(worldRoot);
             ABSLibrary.init(worldRoot, server);
             try {
+                ManagementState.open(worldRoot);
+                LibraryChanges.recover();
                 ServerAudioCache.init(worldRoot);
                 SpeechAudioAssetStore.init(worldRoot);
                 SpeechCatalog.init(worldRoot);

@@ -21,6 +21,22 @@ public final class AtomicFiles {
     }
 
     public static long write(Path target, InputStream content, long maxBytes) throws IOException {
+        return write(target, content, maxBytes, false, Files::move);
+    }
+
+    public static void replaceAtomically(Path target, byte[] content) throws IOException {
+        replaceAtomically(target, content, Files::move);
+    }
+
+    interface Move {
+        void move(Path source, Path target, StandardCopyOption... options) throws IOException;
+    }
+
+    static void replaceAtomically(Path target, byte[] content, Move move) throws IOException {
+        write(target, new java.io.ByteArrayInputStream(content), content.length, true, move);
+    }
+
+    private static long write(Path target, InputStream content, long maxBytes, boolean strict, Move move) throws IOException {
         if (maxBytes < 0) throw new IllegalArgumentException("maxBytes must not be negative");
         Path parent = target.toAbsolutePath().getParent();
         if (parent == null) {
@@ -43,10 +59,11 @@ public final class AtomicFiles {
                 channel.force(true);
             }
             try {
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE,
+                move.move(temporary, target, StandardCopyOption.ATOMIC_MOVE,
                         StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+                if (strict) throw e;
+                move.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
             }
         } finally {
             Files.deleteIfExists(temporary);
