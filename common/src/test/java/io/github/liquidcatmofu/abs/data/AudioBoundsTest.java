@@ -74,6 +74,35 @@ class AudioBoundsTest {
     }
 
     @Test
+    void everyShapeAndCurveMatchesAnInteriorExampleAndTheHardCutoff() {
+        record GainExample(BoundsShape shape, double... expectedGains) {}
+        FalloffCurve[] curves = {
+                FalloffCurve.LINEAR, FalloffCurve.LOGARITHMIC,
+                FalloffCurve.SMOOTH_STEP, FalloffCurve.INVERSE_SQUARE
+        };
+        GainExample[] examples = {
+                new GainExample(BoundsShape.SPHERE, 0.4375, 0.323727637417, 0.40673828125, 0.259898477157),
+                new GainExample(BoundsShape.BOX, 0.2, 0.135160274837, 0.104, 0.147928994083),
+                new GainExample(BoundsShape.CYLINDER, 1.0 / 3, 0.236617484610, 0.259259259259, 0.2),
+                new GainExample(BoundsShape.HEMISPHERE, 0.496108890731, 0.376295647547, 0.494163453925, 0.304399524376)
+        };
+        for (GainExample example : examples) {
+            AudioBounds bounds = new AudioBounds(example.shape(), 16, 20, 16, 12);
+            double interior = bounds.normalizedDistance(8, 4, 1);
+            double boundaryX = example.shape() == BoundsShape.BOX ? 10 : 16;
+            double boundary = bounds.normalizedDistance(boundaryX, 0, 0);
+            double outside = bounds.normalizedDistance(boundaryX + 0.125, 0, 0);
+            for (int index = 0; index < curves.length; index++) {
+                FalloffCurve curve = curves[index];
+                String combination = example.shape() + "/" + curve;
+                assertEquals(example.expectedGains()[index], curve.gain(interior), EPSILON, combination);
+                assertEquals(0.0, curve.gain(boundary), EPSILON, combination + " boundary");
+                assertEquals(0.0, curve.gain(outside), EPSILON, combination + " outside");
+            }
+        }
+    }
+
+    @Test
     void invalidDimensionsCannotProduceNonFinitePlaybackDistance() {
         AudioBounds bounds = new AudioBounds(null,
                 Double.NaN, 0.0, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY);

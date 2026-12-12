@@ -14,6 +14,11 @@ export async function markAudioBoundary(dir, wait, phase, window) {
   assert.equal(response.window, window);
 }
 
+export async function setAudioVolume(dir,wait,category,value) {
+  const response=await probeRequest(dir,wait,'audio-volume',[category,value]);
+  assert.equal(response.value,value);
+}
+
 async function probeRequest(dir, wait, kind, parameters) {
   const nonce = randomUUID();
   const request = join(dir, 'runtime-probe.request');

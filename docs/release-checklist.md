@@ -68,6 +68,7 @@ public server.
 ## Playback behavior
 
 - [ ] Run Real-client E2E with `suite=phase5` for Forge and Fabric and record the outcome. [Phase 5 verification](e2e-phase5ef-verification.md)
+- [ ] When changing the audio path, run the four manual PCM suites for Forge and Fabric and review the measurements. [Phase 6 commands and thresholds](e2e-phase6-verification.md)
 
 - [ ] Listener movement reaches silence at and outside every configured bounds shape.
 - [ ] LEVEL mode starts and stops with redstone state.

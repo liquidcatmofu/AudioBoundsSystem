@@ -1,5 +1,6 @@
 import {mkdir,writeFile,readFile,readdir,unlink,copyFile} from 'node:fs/promises';
 import {appendFileSync} from 'node:fs';
+import {addAbortListener} from 'node:events';
 import {join,dirname} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -22,6 +23,16 @@ import {authorizationScenario,persistenceScenario} from './scenarios/authorizati
 import {harness,installWorldFiles,setEnvironment,verifyEnvironment} from './scenarios/support.mjs';
 import {inputDigest,monitorInputs,pruneRuns} from './lib/records.mjs';
 import {countAudioTransferReads} from './lib/audio-transfer-reads.mjs';
+import {captureMonitor,configureWave,quietWaveOptions,waveDevice,waveFile,waveOptions} from './lib/wave-probe.mjs';
+import {acousticProbeScenario} from './scenarios/acoustic-probe.mjs';
+import {inspectCalibration,assertCalibration} from './lib/acoustic-calibration.mjs';
+import {acousticBoundsScenario} from './scenarios/acoustic-bounds.mjs';
+import {inspectBounds} from './lib/acoustic-bounds.mjs';
+import {acousticControlScenario} from './scenarios/acoustic-control.mjs';
+import {acousticSyncScenario} from './scenarios/acoustic-sync.mjs';
+import {inspectPlayback} from './lib/acoustic-playback.mjs';
+import {inspectToast} from './lib/toast-diagnostic.mjs';
+const waveSuites=['acoustic-probe','acoustic-bounds','acoustic-control','acoustic-sync'];
 const exec=promisify(execFile);
 
 function options(argv) {
@@ -33,7 +44,7 @@ function options(argv) {
     else if(['--prepare-only','--server-only','--raw-server'].includes(argv[i]))result[argv[i].slice(2)]=true;
     else throw Error(`Unknown argument: ${argv[i]}`);
   }
-  if(!['forge','fabric'].includes(result.loader)||!['ab','ba'].includes(result.order)||!['all','clean','persistence','minimal','audio-probe','audio','dimension','integration'].includes(result.suite))throw Error('Expected loader forge|fabric, order ab|ba, suite all|clean|persistence|minimal|audio-probe|audio|dimension|integration');
+  if(!['forge','fabric'].includes(result.loader)||!['ab','ba'].includes(result.order)||!['all','clean','persistence','minimal','audio-probe',...waveSuites,'audio','dimension','integration'].includes(result.suite))throw Error('Expected loader forge|fabric, order ab|ba, suite all|clean|persistence|minimal|audio-probe|acoustic-probe|acoustic-bounds|acoustic-control|acoustic-sync|audio|dimension|integration');
   result.serverHeap=Number(result.serverHeap);result.clientHeap=Number(result.clientHeap);
   if(result.serverHeap>1024||result.clientHeap>1536)throw Error('Heap budgets exceed approved limits');
   if(result['raw-server']&&!result['server-only'])throw Error('--raw-server requires --server-only');
@@ -65,7 +76,14 @@ async function run(args,signals) {
     },10000).unref());
     if(entry.direction==='response'&&connectionTimers.has(key)){clearTimeout(connectionTimers.get(key));connectionTimers.delete(key);}
   };
-  const scope=new ProcessScope({onSample:s=>appendFileSync(join(session,'runtime-resources.jsonl'),JSON.stringify(s)+'\n')});
+  const capture=waveSuites.includes(args.suite)?captureMonitor(session):null;
+  const captureSide=args.suite==='acoustic-sync'?'client-b':'client-a';
+  const runSignal=capture?AbortSignal.any([signals.signal,capture.signal]):signals.signal;
+  let capturePath;
+  const scope=new ProcessScope({onSample:s=>{
+    if(capture)Object.assign(s,capture.sample(capturePath));
+    appendFileSync(join(session,'runtime-resources.jsonl'),JSON.stringify(s)+'\n');
+  }});
   const clients={},managed={},serverRuns=[],fixtures=[];let tool,prepared,result,fixtureDir,serverGeneration=0;
   async function diagnose(rows) {
     for(const row of rows.filter(r=>Object.values(managed).some(m=>m.pid===r.pid)))try {
@@ -75,7 +93,7 @@ async function run(args,signals) {
   }
   async function validateInputs() {
     await monitor.flush();
-    signals.signal.throwIfAborted();
+    runSignal.throwIfAborted();
     if(monitor.errors.length||monitor.changed.size||(await inputDigest()).sha256!==inputs.sha256)throw Error(`Test inputs changed: ${[...monitor.changed].join(', ')} ${monitor.errors.join(', ')}`);
   }
   async function start(side) {
@@ -84,10 +102,20 @@ async function run(args,signals) {
     const launch={...source,cwd,jvm:source.jvm.map(rewrite),args:source.args.map(rewrite),environment:Object.fromEntries(Object.entries(source.environment).map(([k,v])=>[k,rewrite(v)]))};
     await mkdir(cwd,{recursive:true});const generation=side==='server'?++serverGeneration:1,label=`${fixture}-${side}-${generation}`;
     if(side==='server') {
-      if(fixture==='audio')launch.jvm.push('-Dabs.e2e.audioFileReads=true');
+      if(['audio','acoustic-sync'].includes(fixture))launch.jvm.push('-Dabs.e2e.audioFileReads=true');
       if(generation===1){await writeFile(join(cwd,'eula.txt'),'eula=true\n');await writeFile(join(cwd,'server.properties'),await readFile(join(root,'e2e/config/server.properties')));await installWorldFiles(cwd);}
       for(const name of ['stop-requested','server-lifecycle.json','runtime-probe.request','runtime-probe.json','post-server-threads.txt','thread-origins.jfr'])try{await unlink(join(cwd,name));}catch(error){if(error.code!=='ENOENT')throw error;}
-    }else await writeFile(join(cwd,'options.txt'),await readFile(join(root,'e2e/config/options.txt')));
+    }else {
+      const clientOptions=await readFile(join(root,'e2e/config/options.txt'),'utf8');
+      if(fixture==='acoustic-control')launch.jvm.push('-Dabs.e2e.audioControl=true');
+      const capture=waveSuites.includes(fixture)&&side===captureSide;
+      const toastDiagnostic=fixture==='acoustic-control'&&!!process.env.ABS_E2E_TOAST_EXCERPT;
+      await writeFile(join(cwd,'options.txt'),clientOptions+(capture?waveOptions+await quietWaveOptions(cwd,toastDiagnostic):''));
+      if(capture){
+        capturePath=join(cwd,waveFile);
+        Object.assign(launch.environment,await configureWave(cwd));
+      }
+    }
     await writeJson(join(fixtureDir,`${side}-${generation}.launch.json`),launch);
     const argfile=join(fixtureDir,`${side}-${generation}.args`),utf8=argfile+'.utf8';await writeFile(utf8,[...launch.jvm,launch.main,...launch.args].map(javaArg).join('\n')+'\n');
     const environment={...javaEnvironment(dirname(dirname(launch.java))),...launch.environment};
@@ -106,14 +134,15 @@ async function run(args,signals) {
         await writeFile(join(session,`${label}-vm-flags.txt`),flags.stdout);record({side,generation,observedMaxHeapBytes:heap});
         assert.equal(heap,(side==='server'?args.serverHeap:args.clientHeap)*1024*1024,'effective JVM heap differs from requested budget');return rpc;
       }catch(error){rpc?.close();if(error.kind==='connect')return false;throw error;}
-    },{timeoutMs:180000,intervalMs:250,signal:signals.signal,label:`${label} readiness`});
+    },{timeoutMs:180000,intervalMs:250,signal:runSignal,label:`${label} readiness`});
   }
   async function stopOne(side) {
-    const child=managed[side];if(!clients[side]||child.expectedComplete)return;
+    const child=managed[side];if(!child||child.expectedComplete||child.closed)return;
+    if(!clients[side]&&!(capture?.signal.aborted&&side===captureSide))return;
     let rpc=clients[side],temporary;const shutdown={side,pid:child.pid,requestedAt:Date.now()};
     if(side==='server'){await writeFile(join(child.launch.cwd,'stop-requested'),String(child.pid));Object.assign(serverRuns.find(r=>r.pid===child.pid),{stop:shutdown});}
     try {
-      if(rpc.failure){const original=rpc.failure;temporary=await RpcClient.connect(child.launch.port,{connectMs:1500,timeoutMs:3000});assertGameIdentity(await temporary.call('status'),child,child.launch.cwd,await scope.sample());rpc=temporary;shutdown.previousRpcFailure=describeError(original);}
+      if(!rpc||rpc.failure){const original=rpc?.failure;temporary=await RpcClient.connect(child.launch.port,{connectMs:1500,timeoutMs:3000});assertGameIdentity(await temporary.call('status'),child,child.launch.cwd,await scope.sample());rpc=temporary;if(original)shutdown.previousRpcFailure=describeError(original);}
       shutdown.response=await rpc.call(side==='server'?'stop':'quit',{}, {timeoutMs:5000});shutdown.acknowledgedAt=Date.now();
       if(side==='server')assert.equal(shutdown.response.stopping,true);
       if(shutdown.previousRpcFailure)throw Error('Cleanup reconnected after a failed RPC; original failure remains');
@@ -132,9 +161,17 @@ async function run(args,signals) {
     const errors=[];for(const side of ['client-b','client-a','server'])try{await stopOne(side);}catch(error){errors.push(error);}
     if(errors.length)throw new AggregateError(errors,'Normal stop requests failed');
   }
-  let provider;
-  const singleClient=['audio-probe','integration'].includes(args.suite);
-  const context=()=>({server:clients.server,a:clients['client-a'],b:clients['client-b'],signal:signals.signal,record,assertRunning:()=>scope.assertRunning(),order:args.order,serverDir:managed.server.launch.cwd,clientDirs:{a:managed['client-a']?.launch.cwd,b:managed['client-b']?.launch.cwd},provider});
+  let provider, partialControl;
+  const singleClient=['audio-probe',...waveSuites.filter(suite=>suite!=='acoustic-sync'),'integration'].includes(args.suite);
+  async function connectClient(client) {
+    runSignal.throwIfAborted();
+    let listener;
+    try {
+      await Promise.race([client.call('connect',{address:'127.0.0.1:25665'},{timeoutMs:45000}),
+        new Promise((_,reject)=>{listener=addAbortListener(runSignal,()=>reject(runSignal.reason));})]);
+    } finally {listener?.[Symbol.dispose]();}
+  }
+  const context=()=>({server:clients.server,a:clients['client-a'],b:clients['client-b'],signal:runSignal,record,assertRunning:()=>{runSignal.throwIfAborted();scope.assertRunning();},order:args.order,serverDir:managed.server.launch.cwd,clientDirs:{a:managed['client-a']?.launch.cwd,b:managed['client-b']?.launch.cwd},provider,connectClient,controlProgress:value=>{partialControl=value;}});
   try {
     await validateInputs();
     const ports=singleClient?[25665,25698,25699]:[25665,25698,25699,25700];
@@ -159,7 +196,9 @@ async function run(args,signals) {
           await start('client-a');
           if(!singleClient)await start('client-b');
           const begin=Date.now();
-          const scenarios={minimal:minimalScenario,'audio-probe':audioProbeScenario,audio:audioScenario,dimension:dimensionScenario,integration:integrationScenario};
+          const scenarios={minimal:minimalScenario,'audio-probe':audioProbeScenario,'acoustic-probe':acousticProbeScenario,
+            'acoustic-bounds':acousticBoundsScenario,'acoustic-control':acousticControlScenario,'acoustic-sync':acousticSyncScenario,
+            audio:audioScenario,dimension:dimensionScenario,integration:integrationScenario};
           const value=await (scenarios[fixture]??authorizationScenario)(context());
           const entry={name:fixture,value};fixtures.push(entry);
           if(fixture==='persistence') {
@@ -184,10 +223,36 @@ async function run(args,signals) {
         throw error;
       }},stop:stopAll});
     if(!args['prepare-only']) {
+      const acoustic=fixtures.find(entry=>waveSuites.includes(entry.name))??
+        (partialControl?.stages.length?{name:'acoustic-control',value:{...partialControl,partial:true}}:null);
+      if(acoustic){
+        try {
+          await harness(context()).check(`${acoustic.name}-finalized-pcm`,async()=>{
+            assert(result.cleanup?.roots.some(row=>row.label===`${acoustic.name}-${captureSide}-1`&&row.closed&&row.code===0)&&!result.cleanup.forced,'Missing normal client exit');
+            // The native logfile is buffered on Linux until OpenAL exits.
+            const device=await waveDevice(dirname(capturePath));
+            record({waveDevice:device});
+            const bounds=acoustic.name==='acoustic-bounds';
+            const calibration=acoustic.name==='acoustic-probe';
+            if(acoustic.value.toastReference) {
+              await writeJson(join(session,'toast-comparison.json'),await inspectToast(capturePath,{...acoustic.value,device}));
+              return;
+            }
+            const measurement=await (bounds?inspectBounds:calibration?inspectCalibration:inspectPlayback)(capturePath,{...acoustic.value,device},session);
+            await writeJson(join(session,`${acoustic.name}.json`),measurement);
+            if(bounds) {
+              const failed=measurement.points.filter(point=>point.error);
+              assert(!failed.length,failed.map(({name,error})=>`${name}: ${error}`).join('\n'));
+            }else if(calibration)assertCalibration(measurement);
+            else assert(!measurement.errors.length,measurement.errors.join('\n'));
+          });
+        }catch(error){result.ok=false;result.errors.push(describeError(error));}
+      }
       for(const run of serverRuns)try{await collectServer(run);}catch(error){result.ok=false;result.errors.push(describeError(error));}
-      const windows=fixtures.find(entry=>entry.name==='audio')?.value.transferWindows;
+      const transfer=fixtures.find(entry=>entry.value?.transferWindows);
+      const windows=transfer?.value.transferWindows;
       if(windows){
-        const audioRun=serverRuns.find(run=>run.fixture==='audio');
+        const audioRun=serverRuns.find(run=>run.fixture===transfer.name);
         try {
           const capture=await json(join(audioRun.cwd,'audio-transfer-reads.json'));
           for(const {id,files} of countAudioTransferReads(capture,windows)){
@@ -210,6 +275,16 @@ async function run(args,signals) {
   }catch(error) {
     result={ok:false,errors:[describeError(error)]};try{await scope.finish({timeoutMs:0,diagnose});}catch(cleanup){result.errors.push(describeError(cleanup));result.cleanup=cleanup.details;}
   }finally{
+    if(capture)try {
+      capture.sample(capturePath);
+      result.captureResources=capture.summary(scope.sampleMs);
+      if(capture.signal.aborted&&!result.errors.some(error=>error.message===capture.signal.reason.message)){
+        result.ok=false;result.errors.push(describeError(capture.signal.reason));
+      }
+      if(capturePath&&result.cleanup?.remaining?.length===0&&managed[captureSide]?.closed){
+        try{await unlink(capturePath);}catch(error){if(error.code!=='ENOENT')throw error;}
+      }
+    }catch(error){result.ok=false;result.errors.push(describeError(error));}
     if(provider)try{await provider.close();}catch(error){result.ok=false;result.errors.push(describeError(error));}
     for(const timer of connectionTimers.values())clearTimeout(timer);connectionTimers.clear();await Promise.allSettled([...diagnosticTasks]);
     for(const rpc of Object.values(clients))rpc.close();

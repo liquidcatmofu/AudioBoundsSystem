@@ -11,7 +11,7 @@ on:
       suite:
         description: Development E2E scenario suite
         type: choice
-        options: [all, clean, persistence, minimal, audio, dimension, integration, phase5]
+        options: [all, clean, persistence, minimal, audio, dimension, integration, phase5, acoustic-probe, acoustic-bounds, acoustic-control, acoustic-sync]
         default: all
       order:
         description: Connection order (no automatic retry)
@@ -125,13 +125,21 @@ jobs:
           verify() {
             xvfb-run -a -s '-screen 0 1280x720x24' node e2e/verify.mjs "$1" --loader "$2" --suite "$3" --order "$SELECTED_ORDER"
           }
-          if [[ "$SELECTED_SUITE" != phase5 ]]; then
-            verify verifyAll "$SELECTED_LOADER" "$SELECTED_SUITE"
-            exit
-          fi
           loaders=("$SELECTED_LOADER")
           if [[ "$SELECTED_LOADER" == all ]]; then
             loaders=(forge fabric)
+          fi
+          if [[ "$SELECTED_SUITE" == acoustic-* ]]; then
+            node --test e2e/tests/pcm.test.mjs e2e/tests/acoustic-bounds.test.mjs e2e/tests/acoustic-playback.test.mjs
+            status=0
+            for loader in "${loaders[@]}"; do
+              verify e2eTest "$loader" "$SELECTED_SUITE" || status=1
+            done
+            exit "$status"
+          fi
+          if [[ "$SELECTED_SUITE" != phase5 ]]; then
+            verify verifyAll "$SELECTED_LOADER" "$SELECTED_SUITE"
+            exit
           fi
           status=0
           verify verifyAll "$SELECTED_LOADER" all || status=1

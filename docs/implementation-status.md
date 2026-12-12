@@ -192,6 +192,8 @@ Remaining gaps are authenticated organization administration WebUI and static Au
 
 Playback synchronization uses the audio selected at start, including Controller playback. A compatible client entering a dimension can receive active speaker sessions, and obsolete downloads are invalidated on transition. [Verification and remaining coverage](e2e-phase5ef-verification.md)
 
+The manual PCM suites cover calibrated spatial attenuation, listener rotation, independent mixed sources, playback controls, and cached playback after reconnect or dimension changes. They run with isolated Wave Writer settings on the recording client. [Phase 6 verification and outstanding observations](e2e-phase6-verification.md)
+
 ## Build and modules
 
 - Target: Minecraft 1.20.1, Architectury 9.2.14, Forge 47.4.10, Fabric Loader 0.19.3.
