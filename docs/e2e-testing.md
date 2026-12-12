@@ -49,7 +49,7 @@ WSLではLinux側のファイルシステムにcheckoutを置くことを推奨�
 
 Phase 5A の音声観測 PoC は `node e2e/verify.mjs e2eTest --loader forge --suite audio-probe` で実行する。専用サーバーと 1 クライアントで、配信データのハッシュ、ABS の状態、Minecraft のチャンネル、OpenAL ソースの進行と停止を観測する。Linux の Null バックエンドを使う場合は上記の `ALSOFT_DRIVERS=null` を設定する。既定の `--suite all` は認可 E2E を実行する。[Phase 5A の判定条件と音源](e2e-phase5-verification.md)
 
-Phase 6A の PCM 収録 PoC は `node e2e/verify.mjs e2eTest --loader forge --suite acoustic-probe` で実行する。専用サーバーと 1 クライアントを使用し、このクライアントに限って OpenAL Soft Wave Writer を選択する。実 PCM の 440 Hz 成分を再生前・再生中・停止後の各 1 秒で測る。結果は実行ディレクトリの `acoustic-probe.json` に保存される。[Phase 6A の再現手順と実測結果](e2e-phase6-verification.md)
+PCM 校正は `node e2e/verify.mjs e2eTest --loader forge --suite acoustic-probe` で実行する。専用サーバーと 1 クライアントを使用し、このクライアントに限って OpenAL Soft Wave Writer を選択する。GitHub Actions では既存の手動 Real-client E2E の `suite=acoustic-probe` を選ぶ。測定値とサンプル位置は実行ディレクトリの `acoustic-probe.json` に保存する。[Phase 6A・6B の再現手順と実測結果](e2e-phase6-verification.md)
 
 Phase 5B〜5C の `node e2e/verify.mjs e2eTest --loader fabric --suite audio` は FFmpeg と実クライアント 2 台を使用し、音声登録、GUI 設定、再生、字幕、キャッシュ、Controller を検証する。次元移動による同期不具合は修正前に `--suite dimension` で再現した。[Phase 5B〜5C の結果と修正前再現](e2e-phase5bc-verification.md)
 
