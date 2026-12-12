@@ -161,7 +161,7 @@ test('artificial calibration rejects missing tones, wrong gain, channel reversal
   const levels={
     silent:[[0,0],[0,0]],a:[[0.02,0.04],[0,0]],
     quiet:[[0.02*gainRatio,0.04*gainRatio],[0,0]],
-    reversed:[[0.04*gainRatio,0.02*gainRatio],[0,0]],
+    mirrored:[[0.04*gainRatio,0.02*gainRatio],[0,0]],
     both:[[0.04*gainRatio,0.02*gainRatio],[0.02,0.02]],
     b:[[0,0],[0.02,0.02]],stopped:[[0,0],[0,0]]
   };
