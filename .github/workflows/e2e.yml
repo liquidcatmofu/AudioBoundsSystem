@@ -11,7 +11,7 @@ on:
       suite:
         description: Development E2E scenario suite
         type: choice
-        options: [all, clean, persistence, minimal, audio, dimension, integration, phase5]
+        options: [all, clean, persistence, minimal, audio, dimension, integration, phase5, acoustic-probe]
         default: all
       order:
         description: Connection order (no automatic retry)
@@ -125,6 +125,10 @@ jobs:
           verify() {
             xvfb-run -a -s '-screen 0 1280x720x24' node e2e/verify.mjs "$1" --loader "$2" --suite "$3" --order "$SELECTED_ORDER"
           }
+          if [[ "$SELECTED_SUITE" == acoustic-probe ]]; then
+            verify e2eTest "$SELECTED_LOADER" acoustic-probe
+            exit
+          fi
           if [[ "$SELECTED_SUITE" != phase5 ]]; then
             verify verifyAll "$SELECTED_LOADER" "$SELECTED_SUITE"
             exit
