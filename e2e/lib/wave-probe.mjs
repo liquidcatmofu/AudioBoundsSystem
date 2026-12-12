@@ -10,6 +10,17 @@ const rate = 48000;
 export const maxWaveBytes = 48 * 1024 * 1024;
 
 export const waveFile = 'acoustic-probe.wav';
+export const settleFrames = 24000;
+export const windowFrames = 24000;
+
+export async function collectWaveWindows(frame,wait,name,observed) {
+  const start=observed+settleFrames, end=start+2*windowFrames;
+  await wait(async()=>(await frame())>=end,`Wave Writer fills ${name} windows`);
+  return [
+    {name:`${name}/1`,start,end:start+windowFrames},
+    {name:`${name}/2`,start:start+windowFrames,end}
+  ];
+}
 export const waveOptions = ['soundCategory_master:1.0','soundCategory_blocks:1.0']
   .concat(['record','weather','hostile','neutral','player','voice'].map(category=>`soundCategory_${category}:0.0`))
   .concat('directionalAudio:false', 'soundDevice:""').join('\n') + '\n';

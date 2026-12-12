@@ -3,7 +3,7 @@ import {copyFile,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setInterval} from 'node:timers/promises';
 import {fileHash,root,writeJson} from '../lib/util.mjs';
-import {waveFrame} from '../lib/wave-probe.mjs';
+import {collectWaveWindows,waveFrame} from '../lib/wave-probe.mjs';
 import {observe,playingSource} from './audio-observation.mjs';
 import {harness} from './support.mjs';
 
@@ -20,8 +20,7 @@ const sources = [
 const near = 4, far = 8;
 const gainAt = (distance,z=0) => 1-Math.hypot(distance,0.5,z)/16;
 export const gainRatio = gainAt(far)/gainAt(near);
-export const settleFrames = 24000;
-export const windowFrames = 24000;
+export {settleFrames,windowFrames} from '../lib/wave-probe.mjs';
 
 export async function acousticProbeScenario(context) {
   const {a,command,wait,check,record,serverDir} = harness(context);
@@ -83,12 +82,10 @@ export async function acousticProbeScenario(context) {
       const observed = await frame();
       transitions[name] = {before,acknowledged,observed,operations,written,
         observedMs:performance.now()-began,openAlGains:expected.map(index=>playingSource(state,sources[index]).openAlGain)};
-      start = observed+settleFrames;
-      end = start+2*windowFrames;
-      await wait(async()=>(await frame()) >= end,`Wave Writer fills ${name} windows`);
-      for (let index=0; index<2; index++) {
-        windows.push({name:`${name}/${index+1}`,start:start+index*windowFrames,end:start+(index+1)*windowFrames});
-      }
+      const pair=await collectWaveWindows(frame,wait,name,observed);
+      start=pair[0].start;
+      end=pair[1].end;
+      windows.push(...pair);
     } finally {
       sampler.abort();
       await sampling;
