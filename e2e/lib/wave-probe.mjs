@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readdirSync,statSync} from 'node:fs';
-import {open, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, open, readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {waveLayout} from './pcm.mjs';
 
@@ -24,6 +24,19 @@ export async function collectWaveWindows(frame,wait,name,observed) {
 export const waveOptions = ['soundCategory_master:1.0','soundCategory_blocks:1.0']
   .concat(['record','weather','hostile','neutral','player','voice'].map(category=>`soundCategory_${category}:0.0`))
   .concat('directionalAudio:false', 'soundDevice:""').join('\n') + '\n';
+
+export async function quietWaveOptions(cwd, toastDiagnostic) {
+  const tutorial='tutorialStep:none\n';
+  if(toastDiagnostic)return tutorial;
+  const name='abs-e2e-quiet';
+  const pack=join(cwd,'resourcepacks',name);
+  const assets=join(pack,'assets','minecraft');
+  await mkdir(assets,{recursive:true});
+  await writeFile(join(pack,'pack.mcmeta'),JSON.stringify({pack:{pack_format:15,description:'ABS E2E: suppress unrelated toast audio'}}));
+  const sounds=Object.fromEntries(['in','out','challenge_complete'].map(name=>[`ui.toast.${name}`,{replace:true,sounds:[]}]));
+  await writeFile(join(assets,'sounds.json'),JSON.stringify(sounds));
+  return tutorial+`resourcePacks:["file/${name}"]\n`;
+}
 
 export async function configureWave(cwd) {
   const config = join(cwd, 'acoustic-probe.conf');

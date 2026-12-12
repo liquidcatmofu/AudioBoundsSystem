@@ -23,7 +23,7 @@ import {authorizationScenario,persistenceScenario} from './scenarios/authorizati
 import {harness,installWorldFiles,setEnvironment,verifyEnvironment} from './scenarios/support.mjs';
 import {inputDigest,monitorInputs,pruneRuns} from './lib/records.mjs';
 import {countAudioTransferReads} from './lib/audio-transfer-reads.mjs';
-import {captureMonitor,configureWave,waveDevice,waveFile,waveOptions} from './lib/wave-probe.mjs';
+import {captureMonitor,configureWave,quietWaveOptions,waveDevice,waveFile,waveOptions} from './lib/wave-probe.mjs';
 import {acousticProbeScenario} from './scenarios/acoustic-probe.mjs';
 import {inspectCalibration,assertCalibration} from './lib/acoustic-calibration.mjs';
 import {acousticBoundsScenario} from './scenarios/acoustic-bounds.mjs';
@@ -109,8 +109,8 @@ async function run(args,signals) {
       const clientOptions=await readFile(join(root,'e2e/config/options.txt'),'utf8');
       if(fixture==='acoustic-control')launch.jvm.push('-Dabs.e2e.audioControl=true');
       const capture=waveSuites.includes(fixture)&&side===captureSide;
-      const toastOptions=fixture==='acoustic-control'&&process.env.ABS_E2E_TOAST_EXCERPT?'tutorialStep:none\n':'';
-      await writeFile(join(cwd,'options.txt'),clientOptions+(capture?waveOptions:'')+toastOptions);
+      const toastDiagnostic=fixture==='acoustic-control'&&!!process.env.ABS_E2E_TOAST_EXCERPT;
+      await writeFile(join(cwd,'options.txt'),clientOptions+(capture?waveOptions+await quietWaveOptions(cwd,toastDiagnostic):''));
       if(capture){
         capturePath=join(cwd,waveFile);
         Object.assign(launch.environment,await configureWave(cwd));
