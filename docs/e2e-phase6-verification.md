@@ -335,3 +335,18 @@ Phase 5 の全体ジョブでは通常ビルド、Java 単体 284 件、GameTest
 Linux の PCM 4 スイート、計 8 実行で強制終了と残存プロセスは 0 件。最大 WAV は 23.31 MiB で、48 MiB の上限内だった。
 
 GitHub Actions のジョブ経過は Probe 4 分 43 秒、Control 6 分 50 秒、Bounds 8 分 27 秒、Sync 7 分 59 秒（合計 27 分 59 秒、待機時間を除く）。ディスク表は起動・接続待ち・終了を含むシナリオディレクトリのサンプルピーク。共有 Gradle・MCTest・Minecraft キャッシュ全体のピークはこの計測の外にある。CI の診断成果物には全長の生 WAV を含めない。
+
+### PR #4 のマージ前最終確認
+
+検証対象の HEAD は `226ef2db37487ae3916594159b6e4d814ccf649f`。通常の Build ワークフローは push と pull request の両方で Java 17 ビルドと Forge GameTest が成功した。Phase 6E 以降に測定コードの変更はないため、通過済みの Linux PCM 4 スイートを再利用する。[push の通常 CI](https://github.com/liquidcatmofu/AudioBoundsSystem/actions/runs/48971521155) · [PR の通常 CI](https://github.com/liquidcatmofu/AudioBoundsSystem/actions/runs/48971553399)
+
+Windows の既定作業ディレクトリでは Forge `mxkda2fl-forge-4d1f33`、Fabric `mxkdev57-fabric-ac83d5` ともに 61 点の PCM 解析を完了し、個別の判定エラーは 0 件だった。どちらも以前の結果フォルダの履歴整理で `EBUSY` が出たため、実行全体は不合格。旧フォルダには手を加えず、再試行では `ABS_E2E_STATE_DIR` で実行履歴を分離し、既存の検証済みビルドキャッシュを再利用する。
+
+同じ HEAD の隔離再試行では、Windows Forge・Fabric ともに最終 61 点と全 10 ゲートを通過した。理論上無音の 13 点の最大 440 Hz 振幅は Forge `4.34e-7`、Fabric `5.06e-7`（既存上限 `3e-6`）。両ローダーで入力保全チェックが通過し、強制終了・残存プロセスは 0 件だった。
+
+| Windows Bounds | WAV／収録時間 | ピーク実行ディスク | ピーク合計 RSS | PCM 解析 |
+| --- | ---: | ---: | ---: | ---: |
+| Forge `mxkdjf7k-forge-afbf3b` | 23.65 MiB／129.14 秒 | 46.23 MiB | 4.49 GiB | 4.68 秒 |
+| Fabric `mxkdoxa0-fabric-bbc46e` | 23.31 MiB／127.32 秒 | 34.96 MiB | 3.37 GiB | 4.60 秒 |
+
+同じ HEAD の Linux `suite=phase5` 全体 CI は成功した。通常ビルド、Java 単体、Forge GameTest、Node ランナー、配布 JAR のビルドと smoke、両ローダーの認可が通過した。Null の `audio` は各 13/13、`dimension` は各 2/2、`integration` は各 4/4。初回全体ジョブと Windows の履歴整理の失敗は上記の記録に残す。[最新コードでの Phase 5 全体 CI](https://github.com/liquidcatmofu/AudioBoundsSystem/actions/runs/48971991708)
