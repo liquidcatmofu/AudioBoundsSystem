@@ -40,7 +40,7 @@ public final class RuntimeProbe {
         return "["+call(pos,"getX")+","+call(pos,"getY")+","+call(pos,"getZ")+"]";
     }
 
-    private static CompletableFuture<String> clientAudio(Class<?> bridge,String nonce) throws Exception {
+    private static CompletableFuture<String> clientAudio(Class<?> bridge,String nonce,boolean calibration) throws Exception {
         long renderSampleNanos=System.nanoTime();
         Object mc=bridge.getMethod("mc").invoke(null);
         ClassLoader loader=mc.getClass().getClassLoader();
@@ -82,6 +82,8 @@ public final class RuntimeProbe {
             observed.add(new AudioSource(renderJson,handle));
         }
         boolean loaded=(boolean)field(engine,"loaded");
+        Object player=calibration?mc.getClass().getField("player").get(mc):null;
+        String listenerObservation=player==null?"":",\"playerPosition\":"+position(player)+",\"playerYaw\":"+call(player,"getYRot");
         String base="{\"nonce\":"+q(nonce)+",\"dimension\":"+(level==null?"null":q(call(call(level,"dimension"),"location")))
             +",\"engineLoaded\":"+loaded+",\"activeSources\":"+sources.size()
             +",\"downloads\":"+((Map<?,?>)field(manager,"downloads")).size()
@@ -90,7 +92,8 @@ public final class RuntimeProbe {
             +",\"channels\":"+channelCount+",\"omittedSources\":"+(active.size()-observed.size())
             +",\"masterVolume\":"+volume.invoke(options,field(soundSource,"MASTER"))
             +",\"blocksVolume\":"+volume.invoke(options,field(soundSource,"BLOCKS"))
-            +",\"subtitle\":"+q(call(subtitle,"getSubtitle"))+",\"subtitleTicks\":"+field(subtitle,"ticksRemaining");
+            +",\"subtitle\":"+q(call(subtitle,"getSubtitle"))+",\"subtitleTicks\":"+field(subtitle,"ticksRemaining")
+            +listenerObservation;
         if(!loaded){
             String rows=String.join(",",observed.stream().map(s->s.renderJson()+",\"openAlSample\":\"engine-unavailable\",\"openAlState\":null,\"openAlBufferSeconds\":null}").toList());
             return CompletableFuture.completedFuture(base+",\"sources\":["+rows+"],\"audioSampleDelayNanos\":null}");
@@ -109,15 +112,17 @@ public final class RuntimeProbe {
                 for(AudioSource observation:observed){
                     Object handle=observation.handle();
                     Object channel=handle==null?null:field(handle,"channel");
-                    Object state=null,seconds=null;
+                    Object state=null,seconds=null,gain=null;
                     String status=handle==null?"unassigned":"released";
                     if(channel!=null){
                         int source=(int)field(channel,"source");
                         state=getInteger.invoke(null,source,0x1010); // AL_SOURCE_STATE
                         seconds=getFloat.invoke(null,source,0x1024); // AL_SEC_OFFSET
+                        if(calibration)gain=getFloat.invoke(null,source,0x100A); // AL_GAIN
                         status="sampled";
                     }
                     rows.add(observation.renderJson()+",\"openAlState\":"+state+",\"openAlBufferSeconds\":"+seconds
+                        +(calibration?",\"openAlGain\":"+gain:"")
                         +",\"openAlSample\":"+q(status)+"}");
                 }
                 Object pool=field(library,"streamingChannels");
@@ -195,6 +200,7 @@ public final class RuntimeProbe {
                     if(Files.exists(request)) {
                         String[] requestParts=Files.readString(request).trim().split("\\s+",7);
                         boolean audio=requestParts.length>1 && requestParts[1].equals("audio");
+                        boolean calibration=client && requestParts.length==2 && requestParts[1].equals("audio-calibration");
                         boolean web=client && requestParts.length==2 && requestParts[1].equals("web-session");
                         boolean boundary=!client && requestParts.length>1 && requestParts[1].equals("audio-boundary");
                         String nonce=requestParts[0];
@@ -204,7 +210,7 @@ public final class RuntimeProbe {
                                 Class<?> bridge=Class.forName(client?"com.coolerpromc.mctest.rpc.ClientThread":"com.coolerpromc.mctest.dedicated.ServerThread",true,serverThread.getContextClassLoader());
                                 Supplier<Object> read=()->{
                                     try {
-                                        if(audio)return client?clientAudio(bridge,nonce):serverAudio(bridge,nonce,requestParts);
+                                        if(audio||calibration)return client?clientAudio(bridge,nonce,calibration):serverAudio(bridge,nonce,requestParts);
                                         if(web)return localWebSession(bridge,nonce);
                                         if(boundary){
                                             if(requestParts.length!=4)throw new IllegalArgumentException("Expected boundary phase and window");

@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import {open} from 'node:fs/promises';
+import {measurePcm,validateWindows,waveLayout} from './pcm.mjs';
+import {acousticStates,gainRatio,windowFrames} from '../scenarios/acoustic-probe.mjs';
+
+const frequencies = [380,440,500,600,660,720];
+export const limits = Object.freeze({toneMin:0.005, silentToneMax:0.000003, activeAbsentToneMax:0.0001,
+  silentAcRms:0.00006, dcMax:0.00002,
+  repeatRelative:0.01, gainRelative:0.03, mixRelative:0.02, rotationRelative:0.12,
+  panRatio:1.5, transitionRelative:0.08, transitionAbsentToneMax:0.00025});
+const states = {
+  silent:[], a:[440], quiet:[440], reversed:[440], both:[440,660], b:[660], stopped:[]
+};
+
+const relativeError=(actual,expected)=>Math.abs(actual/expected-1);
+const first=(windows,state)=>windows[`${state}/1`];
+
+export async function inspectCalibration(path, {windows,transitions,device,sources}) {
+  const started=performance.now(), cpu=process.cpuUsage();
+  const file=await open(path,'r');
+  try {
+    const layout=await waveLayout(file);
+    assert.equal(layout.rate,48000);
+    const names=acousticStates.flatMap(state=>[`${state}/1`,`${state}/2`]);
+    validateWindows(windows,names,layout.frames);
+    const measured={};
+    for (const {name,start,end} of windows) {
+      assert.equal(end-start,windowFrames);
+      measured[name]=await measurePcm(file,layout,start,end,frequencies);
+    }
+    const delays={};
+    // 50 ms contains whole cycles at both fixture frequencies. Require two
+    // successive matching bins to reject one coincidentally matching transient.
+    const bin=layout.rate/20, scanFrequencies=[440,660];
+    for (const name of acousticStates.slice(1)) {
+      const {before,acknowledged,observed,written,operation,observedMs,openAlGains}=transitions[name];
+      const reference=first(measured,name);
+      assert(before<=acknowledged&&acknowledged<=observed&&observed<reference.start&&
+        written.every((sample,index)=>sample.frame<=layout.frames&&(!index||(
+          sample.frame>=written[index-1].frame&&sample.ms>written[index-1].ms))),
+        `${name}: invalid Wave Writer cursor sequence`);
+      const stereoMatches=(result,hz)=>states[name].includes(hz)
+        ? relativeError(result.stereo[hz],reference.stereo[hz])<=limits.transitionRelative
+        : result.stereo[hz]<=limits.transitionAbsentToneMax;
+      let prior=null, settled=null;
+      for (let start=before; start+bin<=reference.start+2*bin; start+=bin) {
+        const result=await measurePcm(file,layout,start,start+bin,scanFrequencies);
+        const channelsMatch=name!=='reversed'||dominant(result,440)===dominant(reference,440);
+        if(channelsMatch&&scanFrequencies.every(hz=>stereoMatches(result,hz))) {
+          if(prior!==null){settled=prior;break;}
+          prior=start;
+        }else prior=null;
+      }
+      const visible=settled===null?undefined:written.find(sample=>sample.frame>=settled+bin);
+      delays[name]={operation,before,acknowledged,observed,observedMs,openAlGains,settled,binFrames:bin,
+        fromDispatchFrames:settled===null?null:settled-before,
+        fromAcknowledgedFrames:settled===null?null:settled-acknowledged,
+        fromOpenAlObservationFrames:settled===null?null:settled-observed,
+        settleMarginFrames:settled===null?null:reference.start-(settled+bin),
+        firstVisibleMs:visible?.ms??null,
+        maxObservedWriteBatchFrames:Math.max(0,...written.slice(1).map((sample,index)=>sample.frame-written[index].frame))};
+    }
+    return {device,sources,...layout,frequencies,windowFunction:'rectangular',limits,gainRatio,
+      windows:measured,delays,analysisMs:performance.now()-started,analysisCpuUs:process.cpuUsage(cpu)};
+  } finally { await file.close(); }
+}
+
+function dominant(window,hz) {
+  return window.channels[0].tones[hz]>window.channels[1].tones[hz]?0:1;
+}
+
+export function assertCalibration({windows,delays}) {
+  for (const name of acousticStates) {
+    const reference=first(windows,name);
+    for (const index of [1,2]) {
+      const window=windows[`${name}/${index}`];
+      for (const hz of frequencies) {
+        const amplitude=window.stereo[hz];
+        if (states[name].includes(hz)) {
+          assert(amplitude>limits.toneMin,`${name}: missing ${hz} Hz`);
+          assert(relativeError(amplitude,reference.stereo[hz])<=limits.repeatRelative,`${name}: inconsistent ${hz} Hz windows`);
+        } else if (hz===440||hz===660) {
+          const absentLimit=states[name].length?limits.activeAbsentToneMax:limits.silentToneMax;
+          assert(amplitude<=absentLimit,`${name}: unexpected ${hz} Hz`);
+        }
+      }
+      for (const channel of window.channels) {
+        assert.equal(channel.clipped,0,`${name}: clipped PCM`);
+        assert(Math.abs(channel.dc)<=limits.dcMax,`${name}: excessive DC`);
+        if (!states[name].length) assert(channel.acRms<=limits.silentAcRms,`${name}: excessive broadband floor`);
+      }
+    }
+  }
+  const amplitude=(name,hz)=>first(windows,name).stereo[hz];
+  assert(relativeError(amplitude('quiet',440)/amplitude('a',440),gainRatio)<=limits.gainRelative,'Gain step differs from calibration ratio');
+  const quiet=first(windows,'quiet'), rotated=first(windows,'reversed');
+  assert.equal(dominant(quiet,440),1,'Expected right channel before rotation');
+  assert.equal(dominant(rotated,440),0,'Expected left channel after rotation');
+  for(const window of [quiet,rotated]) {
+    const primary=dominant(window,440);
+    assert(window.channels[primary].tones[440]>limits.panRatio*window.channels[1-primary].tones[440],'Insufficient channel contrast');
+  }
+  assert(relativeError(amplitude('reversed',440),amplitude('quiet',440))<=limits.rotationRelative,'Rotation altered stereo amplitude');
+  assert(relativeError(amplitude('both',440),amplitude('reversed',440))<=limits.mixRelative,'440 Hz changed in the mix');
+  assert(relativeError(amplitude('both',660),amplitude('b',660))<=limits.mixRelative,'660 Hz changed in the mix');
+  for(const name of acousticStates.slice(1)) {
+    const delay=delays[name];
+    assert(delay,`${name}: missing PCM transition`);
+    assert(delay.settleMarginFrames>=0&&delay.settled!==null&&delay.firstVisibleMs!==null,`${name}: PCM did not settle before the measurement window`);
+  }
+}
