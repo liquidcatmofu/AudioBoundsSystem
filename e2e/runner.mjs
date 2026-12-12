@@ -106,6 +106,7 @@ async function run(args,signals) {
       for(const name of ['stop-requested','server-lifecycle.json','runtime-probe.request','runtime-probe.json','post-server-threads.txt','thread-origins.jfr'])try{await unlink(join(cwd,name));}catch(error){if(error.code!=='ENOENT')throw error;}
     }else {
       const clientOptions=await readFile(join(root,'e2e/config/options.txt'),'utf8');
+      if(fixture==='acoustic-control')launch.jvm.push('-Dabs.e2e.audioVolume=true');
       const capture=waveSuites.includes(fixture)&&side===captureSide;
       await writeFile(join(cwd,'options.txt'),clientOptions+(capture?waveOptions:''));
       if(capture){

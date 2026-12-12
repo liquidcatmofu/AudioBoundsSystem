@@ -6,6 +6,7 @@ const dimension='minecraft:overworld';
 const left={x:0,y:-58,z:0,dimension}, right={x:10,y:-58,z:0,dimension};
 const controller={x:0,y:-58,z:5};
 const coordinates=({x,y,z})=>`${x} ${y} ${z}`;
+const publicOwner=id=>`WorldObjectId:[I;0,0,0,${id}],WorldObjectOwner:{Kind:"PUBLIC"},OwnershipRevision:0L`;
 const power=({x,y,z},on)=>`setblock ${x-1} ${y} ${z} minecraft:${on?'redstone_block':'air'}`;
 const relocate=(x=4.5,yaw=0)=>`tp PlayerOne ${x} -57.5 0.5 ${yaw} 0`;
 const stopped=state=>state.channels===0&&state.activeSources===0;
@@ -16,7 +17,7 @@ const positioned=(state,x,yaw)=>state.playerPosition?.[0]===x&&state.playerPosit
 
 export async function acousticControlScenario(context) {
   const p=pcmPlayback(context), {h,frame,waitFor,sample}=p;
-  const speaker=(target,entry,radius=16)=>`setblock ${coordinates(target)} abs:speaker{AudioFile:"${entry.reference}",Bounds:{Shape:"SPHERE",Radius:${radius}.0d,Width:16.0d,Depth:16.0d,Height:16.0d},FalloffCurve:"LINEAR"}`;
+  const speaker=(target,entry,radius=16)=>`setblock ${coordinates(target)} abs:speaker{${publicOwner(target.x+1)},AudioFile:"${entry.reference}",Bounds:{Shape:"SPHERE",Radius:${radius}.0d,Width:16.0d,Depth:16.0d,Height:16.0d},FalloffCurve:"LINEAR"}`;
   const source=(state,target=left)=>playingSource(state,target);
   const same=(state,original,target=left)=>source(state,target)?.playbackId===original.playbackId;
   const active=(state,target,entry)=>source(state,target)?.dynamicBytes===entry.bytes;
@@ -63,12 +64,13 @@ export async function acousticControlScenario(context) {
     const initial=await stage('volume-reference',[440],[power(left,true)],state=>active(state,left,a),'start');
     const original=source(initial);
     await stage('master-half',[440],[set('MASTER',0.5)],state=>same(state,original)&&state.masterVolume===0.5&&state.listenerGain===0.5,'volume');
-    await stage('master-muted',[],[set('MASTER',0)],state=>state.masterVolume===0&&state.listenerGain===0,'volume');
-    await stage('master-restored',[440],[set('MASTER',1)],state=>same(state,original)&&state.masterVolume===1&&state.listenerGain===1,'volume');
-    await stage('blocks-half',[440],[set('BLOCKS',0.5)],state=>same(state,original)&&state.blocksVolume===0.5&&gain(state,left,0.375),'volume');
+    await stage('master-muted',[],[set('MASTER',0)],state=>state.masterVolume===0&&state.listenerGain===0&&state.channels===0,'volume');
+    const restored=await stage('master-restored',[440],[power(left,false),set('MASTER',1),power(left,true)],state=>
+      active(state,left,a)&&!same(state,original)&&state.masterVolume===1&&state.listenerGain===1,'retrigger');
+    await stage('blocks-half',[440],[set('BLOCKS',0.5)],state=>same(state,source(restored))&&state.blocksVolume===0.5&&gain(state,left,0.375),'volume');
     await stage('blocks-muted',[],[set('BLOCKS',0)],state=>state.blocksVolume===0&&state.channels===0,'volume');
     await stage('blocks-restored',[440],[power(left,false),set('BLOCKS',1),power(left,true)],state=>
-      active(state,left,a)&&!same(state,original)&&state.blocksVolume===1,'retrigger');
+      active(state,left,a)&&!same(state,source(restored))&&state.blocksVolume===1,'retrigger');
     await stage('volume-stopped',[],[power(left,false)],stopped,'stop');
   });
 
@@ -79,7 +81,7 @@ export async function acousticControlScenario(context) {
     await stage('natural-ended',[],[],stopped,'natural-stop');
     assert.equal((await p.serverAt(left)).playing,false);
     await h.command(power(left,false));
-    const configure=(mode,entries)=>`setblock ${coordinates(controller)} abs:audio_controller{TargetSpeakers:[{X:0,Y:0,Z:-5}],RedstoneMode:"${mode}",RetriggerMode:"RESTART",RedstoneQueues:{"15":[${entries.map(entry=>JSON.stringify(entry.reference)).join(',')}]}}`;
+    const configure=(mode,entries)=>`setblock ${coordinates(controller)} abs:audio_controller{${publicOwner(mode==='PULSE'?31:32)},TargetSpeakers:[{X:0,Y:0,Z:-5}],RedstoneMode:"${mode}",RetriggerMode:"RESTART",RedstoneQueues:{"15":[${entries.map(entry=>JSON.stringify(entry.reference)).join(',')}]}}`;
     await h.command(configure('PULSE',[short,alternate]));
     const first=await stage('controller-first',[440],[power(controller,true)],state=>active(state,left,short),'start');
     const next=await stage('controller-next',[660],[],state=>active(state,left,alternate)&&!same(state,source(first)),'switch');

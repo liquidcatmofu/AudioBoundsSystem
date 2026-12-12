@@ -243,7 +243,8 @@ public final class RuntimeProbe {
                         boolean bounds=client && requestParts.length==2 && requestParts[1].equals("audio-bounds");
                         boolean calibration=bounds || (client && requestParts.length==2 && requestParts[1].equals("audio-calibration"));
                         boolean audio=calibration || (requestParts.length>1 && requestParts[1].equals("audio"));
-                        boolean volume=client && requestParts.length==4 && requestParts[1].equals("audio-volume");
+                        boolean volume=client && Boolean.getBoolean("abs.e2e.audioVolume")
+                            && requestParts.length==4 && requestParts[1].equals("audio-volume");
                         boolean web=client && requestParts.length==2 && requestParts[1].equals("web-session");
                         boolean boundary=!client && requestParts.length>1 && requestParts[1].equals("audio-boundary");
                         String nonce=requestParts[0];
