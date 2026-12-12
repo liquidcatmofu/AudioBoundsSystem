@@ -249,7 +249,7 @@ async function run(args,signals) {
         }catch(error){result.ok=false;result.errors.push(describeError(error));}
       }
       for(const run of serverRuns)try{await collectServer(run);}catch(error){result.ok=false;result.errors.push(describeError(error));}
-      const transfer=fixtures.find(entry=>entry.value.transferWindows);
+      const transfer=fixtures.find(entry=>entry.value?.transferWindows);
       const windows=transfer?.value.transferWindows;
       if(windows){
         const audioRun=serverRuns.find(run=>run.fixture===transfer.name);
