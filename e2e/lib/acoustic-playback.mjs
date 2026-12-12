@@ -120,7 +120,7 @@ async function saveExcerpt(file,layout,event,path){
   return {start,end:start+frames,bytes:44+bytes};
 }
 
-export async function inspectPlayback(path,{stages,windows,device,pattern,patternSegments},session) {
+export async function inspectPlayback(path,{stages,windows,device,pattern,patternSegments,partial=false},session) {
   const start=performance.now(), cpu=process.cpuUsage();
   const file=await open(path,'r');
   try {
@@ -151,11 +151,11 @@ export async function inspectPlayback(path,{stages,windows,device,pattern,patter
     }
     let comparisons, decoded, excerpt;
     if(!pattern){
-      try{comparisons=comparePlayback(measured);}catch(error){errors.push(error.message);}
+      if(!partial)try{comparisons=comparePlayback(measured);}catch(error){errors.push(error.message);}
       decoded=await decodeComparison();
       if(strongest)excerpt={...strongest,...await saveExcerpt(file,layout,strongest,join(session,'acoustic-excerpt.wav'))};
     }
-    return {device,...layout,limits,pattern,patternSegments,diagnosticFloor,decoded,excerpt,comparisons,
+    return {device,...layout,limits,pattern,patternSegments,diagnosticFloor,decoded,excerpt,comparisons,partial,
       stages:measured,errors,analysisMs:performance.now()-start,analysisCpuUs:process.cpuUsage(cpu)};
   } finally { await file.close(); }
 }

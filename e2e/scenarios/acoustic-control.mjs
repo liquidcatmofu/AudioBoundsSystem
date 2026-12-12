@@ -17,7 +17,9 @@ const positioned=(state,x,yaw)=>state.playerPosition?.[0]===x&&state.playerPosit
 
 export async function acousticControlScenario(context) {
   const p=pcmPlayback(context), {h,frame,waitFor,sample}=p;
-  const speaker=(target,entry,radius=16)=>`setblock ${coordinates(target)} abs:speaker{${publicOwner(target.x+1)},AudioFile:"${entry.reference}",Bounds:{Shape:"SPHERE",Radius:${radius}.0d,Width:16.0d,Depth:16.0d,Height:16.0d},FalloffCurve:"LINEAR"}`;
+  const capture={stages:p.stages,windows:p.windows};
+  context.controlProgress(capture);
+  const speaker=(target,entry,radius=16,mode='LEVEL')=>`setblock ${coordinates(target)} abs:speaker{${publicOwner(target.x+1)},AudioFile:"${entry.reference}",Bounds:{Shape:"SPHERE",Radius:${radius}.0d,Width:16.0d,Depth:16.0d,Height:16.0d},FalloffCurve:"LINEAR",RedstoneMode:"${mode}"}`;
   const source=(state,target=left)=>playingSource(state,target);
   const same=(state,original,target=left)=>source(state,target)?.playbackId===original.playbackId;
   const active=(state,target,entry)=>source(state,target)?.dynamicBytes===entry.bytes;
@@ -76,7 +78,7 @@ export async function acousticControlScenario(context) {
 
   await h.check('acoustic-control-natural-end-and-controller',async()=>{
     await h.command(`setblock ${coordinates(left)} minecraft:air`);
-    await h.command(speaker(left,short));
+    await h.command(speaker(left,short,16,'PULSE'));
     await stage('natural-playing',[440],[power(left,true)],state=>active(state,left,short),'start');
     await stage('natural-ended',[],[],stopped,'natural-stop');
     assert.equal((await p.serverAt(left)).playing,false);
@@ -97,5 +99,5 @@ export async function acousticControlScenario(context) {
     await stage('loop-next',[660],[],state=>active(state,left,alternate)&&!same(state,source(loop)),'loop');
     await stage('loop-stopped',[],[power(controller,false)],stopped,'stop');
   });
-  return {stages:p.stages,windows:p.windows};
+  return capture;
 }
