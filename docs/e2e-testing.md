@@ -53,6 +53,8 @@ PCM 校正は `node e2e/verify.mjs e2eTest --loader forge --suite acoustic-probe
 
 音響範囲と減衰の PCM 検証は `node e2e/verify.mjs e2eTest --loader forge --suite acoustic-bounds` で実行する。手動 Real-client E2E では `suite=acoustic-bounds` を選ぶ。実行ディレクトリの `acoustic-bounds.json` に、基準 PCM、理論ゲイン、ABS と OpenAL の観測値、判定を保存する。[Phase 6C の測定点と判定](e2e-phase6-verification.md#phase-6c-の測定方法)
 
+定位・ミキシング・再生制御は `node e2e/verify.mjs e2eTest --loader forge --suite acoustic-control`、キャッシュ済みの途中参加と次元同期は同じ入口の `--suite acoustic-sync` で実行する。手動 Linux CI にも同名の選択肢がある。Control は 1 クライアント、Sync は 2 クライアントで PlayerTwo のみを録音する。[Phase 6D の再現手順と結果](e2e-phase6-verification.md#phase-6d-の測定方法)
+
 Phase 5B〜5C の `node e2e/verify.mjs e2eTest --loader fabric --suite audio` は FFmpeg と実クライアント 2 台を使用し、音声登録、GUI 設定、再生、字幕、キャッシュ、Controller を検証する。次元移動による同期不具合は修正前に `--suite dimension` で再現した。[Phase 5B〜5C の結果と修正前再現](e2e-phase5bc-verification.md)
 
 Phase 5D 修正後の `--suite dimension` は、修正前からの到着時同期の判定に加え、同じ座標の音源がある次元への往復と離脱時の解放を確認する。配布の互換性試験は `smokeTest --legacy-manifest` で旧版 JAR と現行 JAR の4組み合わせを起動する。[Phase 5D の実装と配布試験](e2e-phase5d-verification.md)
