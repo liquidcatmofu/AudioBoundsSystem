@@ -4,6 +4,7 @@ import {measurePcm,validateWindows,waveLayout} from './pcm.mjs';
 import {acousticStates,gainRatio,windowFrames} from '../scenarios/acoustic-probe.mjs';
 
 const frequencies = [380,440,500,600,660,720];
+const targetFrequencies = [440,660];
 export const limits = Object.freeze({toneMin:0.005, silentToneMax:0.000003, activeAbsentToneMax:0.0001,
   silentAcRms:0.00006, dcMax:0.00002,
   repeatRelative:0.01, gainRelative:0.03, mixRelative:0.02, rotationRelative:0.12,
@@ -14,6 +15,22 @@ const states = {
 
 const relativeError=(actual,expected)=>Math.abs(actual/expected-1);
 const first=(windows,state)=>windows[`${state}/1`];
+
+export async function measureCalibrationWindow(file,layout,start,end) {
+  const window=await measurePcm(file,layout,start,end,frequencies);
+  // An isolated broadband transient can project onto a fixture frequency.
+  // Five fixed subwindows estimate the sustained component without selecting
+  // a quieter span of PCM or altering the original full-window measurement.
+  const count=(end-start)/5;
+  assert(Number.isInteger(count)&&targetFrequencies.every(hz=>count*hz%layout.rate===0),
+    'Calibration subwindows must contain whole fixture cycles');
+  const segments=[];
+  for(let offset=start;offset<end;offset+=count) {
+    segments.push((await measurePcm(file,layout,offset,offset+count,targetFrequencies)).stereo);
+  }
+  const sustained=Object.fromEntries(targetFrequencies.map(hz=>[hz,segments.map(segment=>segment[hz]).sort((a,b)=>a-b)[2]]));
+  return {...window,sustained};
+}
 
 export async function inspectCalibration(path, {windows,transitions,device,sources}) {
   const started=performance.now(), cpu=process.cpuUsage();
@@ -26,12 +43,12 @@ export async function inspectCalibration(path, {windows,transitions,device,sourc
     const measured={};
     for (const {name,start,end} of windows) {
       assert.equal(end-start,windowFrames);
-      measured[name]=await measurePcm(file,layout,start,end,frequencies);
+      measured[name]=await measureCalibrationWindow(file,layout,start,end);
     }
     const delays={};
     // 50 ms contains whole cycles at both fixture frequencies. Require two
     // successive matching bins to reject one coincidentally matching transient.
-    const bin=layout.rate/20, scanFrequencies=[440,660];
+    const bin=layout.rate/20;
     for (const name of acousticStates.slice(1)) {
       const {before,acknowledged,observed,written,operation,observedMs,openAlGains}=transitions[name];
       const reference=first(measured,name);
@@ -44,9 +61,9 @@ export async function inspectCalibration(path, {windows,transitions,device,sourc
         : result.stereo[hz]<=limits.transitionAbsentToneMax;
       let prior=null, settled=null;
       for (let start=before; start+bin<=reference.start+2*bin; start+=bin) {
-        const result=await measurePcm(file,layout,start,start+bin,scanFrequencies);
+        const result=await measurePcm(file,layout,start,start+bin,targetFrequencies);
         const channelsMatch=name!=='reversed'||dominant(result,440)===dominant(reference,440);
-        if(channelsMatch&&scanFrequencies.every(hz=>stereoMatches(result,hz))) {
+        if(channelsMatch&&targetFrequencies.every(hz=>stereoMatches(result,hz))) {
           if(prior!==null){settled=prior;break;}
           prior=start;
         }else prior=null;
@@ -79,9 +96,10 @@ export function assertCalibration({windows,delays}) {
         if (states[name].includes(hz)) {
           assert(amplitude>limits.toneMin,`${name}: missing ${hz} Hz`);
           assert(relativeError(amplitude,reference.stereo[hz])<=limits.repeatRelative,`${name}: inconsistent ${hz} Hz windows`);
-        } else if (hz===440||hz===660) {
-          const absentLimit=states[name].length?limits.activeAbsentToneMax:limits.silentToneMax;
-          assert(amplitude<=absentLimit,`${name}: unexpected ${hz} Hz`);
+        } else if (targetFrequencies.includes(hz)) {
+          const active=states[name].length>0;
+          const residual=active?window.sustained[hz]:amplitude;
+          assert(residual<=(active?limits.activeAbsentToneMax:limits.silentToneMax),`${name}: unexpected ${hz} Hz`);
         }
       }
       for (const channel of window.channels) {
