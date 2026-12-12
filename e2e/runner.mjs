@@ -31,6 +31,7 @@ import {inspectBounds} from './lib/acoustic-bounds.mjs';
 import {acousticControlScenario} from './scenarios/acoustic-control.mjs';
 import {acousticSyncScenario} from './scenarios/acoustic-sync.mjs';
 import {inspectPlayback} from './lib/acoustic-playback.mjs';
+import {inspectToast} from './lib/toast-diagnostic.mjs';
 const waveSuites=['acoustic-probe','acoustic-bounds','acoustic-control','acoustic-sync'];
 const exec=promisify(execFile);
 
@@ -108,7 +109,8 @@ async function run(args,signals) {
       const clientOptions=await readFile(join(root,'e2e/config/options.txt'),'utf8');
       if(fixture==='acoustic-control')launch.jvm.push('-Dabs.e2e.audioControl=true');
       const capture=waveSuites.includes(fixture)&&side===captureSide;
-      await writeFile(join(cwd,'options.txt'),clientOptions+(capture?waveOptions:''));
+      const toastOptions=fixture==='acoustic-control'&&process.env.ABS_E2E_TOAST_EXCERPT?'tutorialStep:none\n':'';
+      await writeFile(join(cwd,'options.txt'),clientOptions+(capture?waveOptions:'')+toastOptions);
       if(capture){
         capturePath=join(cwd,waveFile);
         Object.assign(launch.environment,await configureWave(cwd));
@@ -232,6 +234,10 @@ async function run(args,signals) {
             record({waveDevice:device});
             const bounds=acoustic.name==='acoustic-bounds';
             const calibration=acoustic.name==='acoustic-probe';
+            if(acoustic.value.toastReference) {
+              await writeJson(join(session,'toast-comparison.json'),await inspectToast(capturePath,{...acoustic.value,device}));
+              return;
+            }
             const measurement=await (bounds?inspectBounds:calibration?inspectCalibration:inspectPlayback)(capturePath,{...acoustic.value,device},session);
             await writeJson(join(session,`${acoustic.name}.json`),measurement);
             if(bounds) {

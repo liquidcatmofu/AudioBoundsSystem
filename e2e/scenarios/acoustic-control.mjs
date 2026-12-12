@@ -40,6 +40,47 @@ export async function acousticControlScenario(context) {
   await h.command(speaker(left,a));
   await h.command(speaker(right,b,7));
 
+  if(process.env.ABS_E2E_TOAST_EXCERPT) {
+    const reference=[];
+    const play=(name,category='master')=>h.command(`execute at PlayerOne run playsound minecraft:ui.toast.${name} ${category} PlayerOne ~ ~ ~ 1 1`);
+    async function collect(name,operations,seconds) {
+      const start=await frame(), end=start+seconds*48000;
+      for(const operation of operations)await operation();
+      const otherSounds=[];
+      await h.wait(async()=>{
+        const cursor=await frame(), state=await p.snapshot();
+        if(state.otherSounds?.length)otherSounds.push({cursor,sounds:state.otherSounds});
+        return cursor>=end;
+      },name);
+      reference.push({name,start,end,otherSounds});
+    }
+    for(const name of ['in','out']) {
+      await collect(name,[()=>play(name)],4);
+      await h.command(`stopsound PlayerOne master minecraft:ui.toast.${name}`);
+    }
+    await collect('in-out',[
+      ()=>play('in'),async()=>{
+        const target=await frame()+24000;
+        await h.wait(async()=>await frame()>=target,'toast interval');
+        await play('out');
+      }
+    ],4);
+    await h.command(power(left,true));
+    const initial=await waitFor(state=>active(state,left,a),'440 Hz before toast controls');
+    for(const category of ['record','master','record','master']) {
+      await h.command(relocate());
+      await waitFor(state=>positioned(state,4.5,0),'reset yaw');
+      await collect(category,[()=>h.command(relocate(4.5,180)),()=>play('out',category)],3);
+      const state=await waitFor(state=>same(state,source(initial))&&positioned(state,4.5,180),'same source after toast control');
+      reference.at(-1).state={masterVolume:state.masterVolume,playbackId:source(state).playbackId};
+    }
+    await h.command(power(left,false));
+    // Keep the longer challenge fanfare clear of the startup notification tail.
+    await waitFor(state=>stopped(state)&&!state.otherSounds?.length,'quiet before challenge fanfare');
+    await collect('challenge_complete',[()=>play('challenge_complete')],6);
+    return {toastReference:reference,excerpt:process.env.ABS_E2E_TOAST_EXCERPT};
+  }
+
   await h.check('acoustic-control-rotation-and-mix',async()=>{
     await stage('no-abs-fixed',[],[],state=>stopped(state)&&positioned(state,4.5,0),'no-abs');
     await stage('no-abs-rotate',[],[relocate(4.5,180)],state=>stopped(state)&&positioned(state,4.5,180),'no-abs-rotation');
