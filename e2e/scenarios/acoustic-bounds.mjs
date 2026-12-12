@@ -33,12 +33,13 @@ export async function acousticBoundsScenario(context) {
 
   async function sample(name,location,bounds,baseline=false) {
     const {offset,feet}=await position(location);
-    if(bounds)assert.equal((await a.call('block',{...block,source:'client'})).id,'abs:speaker','Speaker missing from the client chunk');
+    const clientBlock=bounds?await a.call('block',{...block,source:'client'}):null;
+    if(clientBlock)assert(clientBlock.loaded&&clientBlock.id==='abs:speaker','Speaker missing from the loaded client chunk');
     let latest;
     try {
       const state=await wait(async()=>{
         latest=await snapshot();
-        if(!latest.engineLoaded||!close(latest.playerPosition,feet)||!close(latest.cameraYawPitch,[0,0])||
+        if(!latest.engineLoaded||!latest.playerPosition?.every((value,i)=>Math.abs(value-feet[i])<5e-5)||!close(latest.cameraYawPitch,[0,0])||
           !close(latest.cameraPosition,latest.listenerPosition)||
           !close(latest.cameraOrientation,latest.listenerOrientation))return false;
         assert.equal(latest.audioDevice,'Wave File Writer');
@@ -64,7 +65,7 @@ export async function acousticBoundsScenario(context) {
       const pose={feet:state.playerPosition,camera:state.cameraPosition,cameraYawPitch:state.cameraYawPitch,
         cameraOrientation:state.cameraOrientation,listener:state.listenerPosition,listenerOrientation:state.listenerOrientation};
       points.push({name,location,offset,center,bounds,reference:baseline,observed,server,
-        client:{pose,engineLoaded:state.engineLoaded,clientSpeakerPresent:!!source,source}});
+        client:{pose,engineLoaded:state.engineLoaded,chunkLoaded:clientBlock?.loaded,speaker:clientBlock?.id,source}});
       windows.push(...await collectWaveWindows(frame,wait,name,observed));
       if(source) {
         const tail=playingSource(await snapshot(),speaker);

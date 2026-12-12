@@ -10,17 +10,17 @@ export const offsets = {
   near:[2,0,0], quarter:[4,0,0], mid:[8,0,0], far:[12,0,0],
   edge:[15.75,0,0], tiny:[15.984375,0,0], boundary:[16,0,0], outside:[17,0,0],
   corner:[8,4,8], boxFace:[4,0,7], below:[6,-2,0], top:[4,8,0],
-  upperRim:[12,5,0], cap:[4,12,0]
+  upperRim:[12,5,0], cylinderCap:[4,6,0], cap:[4,12,0], aboveCap:[4,13,0], vertical:[0,8,0]
 };
 const profile=(shape,curve,points)=>({name:`${shape}/${curve}`,bounds:{...size,shape,curve},points});
 export const profiles = [
-  profile('SPHERE','LINEAR',['quarter','mid','far','corner','top','below','outside']),
-  profile('SPHERE','LOGARITHMIC',['quarter','far','edge']),
-  profile('SPHERE','SMOOTH_STEP',['quarter','far','edge','tiny']),
+  profile('SPHERE','LINEAR',['quarter','mid','far','edge','corner','top','vertical','below','outside']),
+  profile('SPHERE','LOGARITHMIC',['quarter','far','edge','outside']),
+  profile('SPHERE','SMOOTH_STEP',['quarter','far','edge','tiny','outside']),
   profile('SPHERE','INVERSE_SQUARE',['near','quarter','far','edge','boundary','outside','return']),
   profile('BOX','LINEAR',['near','boxFace','corner','top','below']),
-  profile('CYLINDER','LINEAR',['near','corner','upperRim','top','below']),
-  profile('HEMISPHERE','LINEAR',['near','corner','upperRim','top','below','cap'])
+  profile('CYLINDER','LINEAR',['near','corner','upperRim','cylinderCap','top','below']),
+  profile('HEMISPHERE','LINEAR',['near','corner','upperRim','top','below','cap','aboveCap'])
 ];
 
 export function expectedDistance({shape,radius,width,depth,height},[x,y,z]) {
@@ -81,7 +81,10 @@ export async function inspectBounds(path,{points,windows,device}) {
   try {
     const layout=await waveLayout(file);
     assert.equal(layout.rate,48000);
-    validateWindows(windows,points.flatMap(({name})=>[`${name}/1`,`${name}/2`]),layout.frames);
+    const plan=['silent',...Object.keys(offsets).map(location=>`reference/${location}`),
+      ...profiles.flatMap(({name,points})=>points.map(location=>`${name}/${location}`))];
+    assert.deepEqual(points.map(point=>point.name),plan,'Incomplete or reordered acoustic measurement plan');
+    validateWindows(windows,plan.flatMap(name=>[`${name}/1`,`${name}/2`]),layout.frames);
     const reference=new Map(), measured=[];
     for(const [index,point] of points.entries()) {
       const pcm=[];
@@ -100,8 +103,10 @@ export async function inspectBounds(path,{points,windows,device}) {
         }
         row.distance=expectedDistance(point.bounds,point.offset);
         row.gain=expectedGain(point.bounds.curve,row.distance);
-        assert(Math.abs(point.client.source.gain-row.gain)<=5e-7,'ABS gain differs from theory');
-        assert(Math.abs(point.client.source.openAlGain-row.gain)<=5e-7,'OpenAL gain differs from theory');
+        for(const source of [point.client.source,point.client.windowEndSource]) {
+          assert(Math.abs(source.gain-row.gain)<=5e-7,'ABS gain differs from theory');
+          assert(Math.abs(source.openAlGain-row.gain)<=5e-7,'OpenAL gain differs from theory');
+        }
         if(point.reference) {
           const avg=average(pcm.map(window=>window.stereo[tone]));
           assert(avg>limits.toneMin,'Reference lacks an audible 440 Hz source');
@@ -117,6 +122,13 @@ export async function inspectBounds(path,{points,windows,device}) {
           row.referenceAmplitude=base.amplitude;
           row.expectedAmplitude=base.amplitude*row.gain;
           row.comparison=compareBoundsPoint(row.expectedAmplitude,pcm);
+          if(point.name==='SPHERE/INVERSE_SQUARE/return') {
+            const before=measured.find(entry=>entry.name==='SPHERE/INVERSE_SQUARE/near');
+            assert(before.comparison,'Missing successful pre-exit baseline');
+            assert.equal(point.client.source.playbackId,before.client.source.playbackId);
+            row.returnRatio=row.comparison.measured/before.comparison.measured;
+            assert(Math.abs(row.returnRatio-1)<=limits.repeatRelative,'Re-entry amplitude differs from the original in-range amplitude');
+          }
         }
       } catch(error) {
         row.error=error.message;
