@@ -36,9 +36,10 @@ export function pcmPlayback(context,side='a') {
   async function sample(name,tones,before,state,{continuing,group}={}) {
     const observed=await frame();
     const bufferObservations=[];
-    const trace=(cursor,snapshot)=>bufferObservations.push({cursor,sources:snapshot.sources.map(source=>({
-      id:source.playbackId, seconds:source.openAlBufferSeconds, queued:source.buffersQueued, processed:source.buffersProcessed
-    }))});
+    const trace=(cursor,snapshot)=>bufferObservations.push({cursor,otherSounds:snapshot.otherSounds,
+      omittedOtherSounds:snapshot.omittedOtherSounds,sources:snapshot.sources.map(source=>({
+        id:source.playbackId,seconds:source.openAlBufferSeconds,queued:source.buffersQueued,processed:source.buffersProcessed
+      }))});
     const pair=await collectWaveWindows(async()=>{
       const cursor=await frame();
       if(group!=='seek')trace(cursor,await snapshot());

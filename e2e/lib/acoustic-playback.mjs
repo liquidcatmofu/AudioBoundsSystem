@@ -128,7 +128,7 @@ export async function inspectPlayback(path,{stages,windows,device,pattern,patter
     validateWindows(windows,stages.flatMap(stage=>[`${stage.name}/1`,`${stage.name}/2`]),layout.frames);
     assert.equal(layout.rate,48000);
     const measured=[], errors=[];
-    let strongest;
+    let strongest, strongestSteady;
     for (const [i,stage] of stages.entries()) {
       const pcm=[];
       for(const window of windows.slice(i*2,i*2+2)){
@@ -146,6 +146,7 @@ export async function inspectPlayback(path,{stages,windows,device,pattern,patter
         };
         for(const [phase,interval] of Object.entries(row.broadband))for(const event of interval.events) {
           if(!strongest||event.peak>strongest.peak)strongest={...event,stage:stage.name,phase};
+          if(phase==='steady'&&(!strongestSteady||event.peak>strongestSteady.peak))strongestSteady={...event,stage:stage.name,phase};
         }
       }
     }
@@ -153,7 +154,8 @@ export async function inspectPlayback(path,{stages,windows,device,pattern,patter
     if(!pattern){
       if(!partial)try{comparisons=comparePlayback(measured);}catch(error){errors.push(error.message);}
       decoded=await decodeComparison();
-      if(strongest)excerpt={...strongest,...await saveExcerpt(file,layout,strongest,join(session,'acoustic-excerpt.wav'))};
+      const event=strongestSteady??strongest;
+      if(event)excerpt={event,...await saveExcerpt(file,layout,event,join(session,'acoustic-excerpt.wav'))};
     }
     return {device,...layout,limits,pattern,patternSegments,diagnosticFloor,decoded,excerpt,comparisons,partial,
       stages:measured,errors,analysisMs:performance.now()-start,analysisCpuUs:process.cpuUsage(cpu)};

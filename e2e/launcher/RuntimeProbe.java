@@ -69,7 +69,22 @@ public final class RuntimeProbe {
             channelCount++;
         }
         var observed=new ArrayList<AudioSource>();
-        var isActive=soundManager.getClass().getMethod("isActive",loader.loadClass("net.minecraft.client.resources.sounds.SoundInstance"));
+        Class<?> soundInstance=loader.loadClass("net.minecraft.client.resources.sounds.SoundInstance");
+        var isActive=soundManager.getClass().getMethod("isActive",soundInstance);
+        String otherSounds="";
+        if(bounds&&Boolean.getBoolean("abs.e2e.audioControl")) {
+            var location=soundInstance.getMethod("getLocation");
+            var category=soundInstance.getMethod("getSource");
+            var rows=new ArrayList<String>();
+            for(Object instance:channels.keySet()) {
+                if(speakerClass.isInstance(instance))continue;
+                if(rows.size()==16)break;
+                rows.add("{\"id\":"+q(location.invoke(instance))+",\"category\":"+q(category.invoke(instance))
+                    +",\"active\":"+isActive.invoke(soundManager,instance)+"}");
+            }
+            otherSounds=",\"otherSounds\":["+String.join(",",rows)+"],\"omittedOtherSounds\":"
+                +(channels.size()-channelCount-rows.size());
+        }
         Map<?,?> offsets=(Map<?,?>)field(store,"PLAYBACK_STARTS");
         Map<?,?> resources=(Map<?,?>)field(store,"STORE");
         for(var entry:active.entrySet()){
@@ -107,7 +122,7 @@ public final class RuntimeProbe {
             +",\"masterVolume\":"+volume.invoke(options,field(soundSource,"MASTER"))
             +",\"blocksVolume\":"+volume.invoke(options,field(soundSource,"BLOCKS"))
             +",\"subtitle\":"+q(call(subtitle,"getSubtitle"))+",\"subtitleTicks\":"+field(subtitle,"ticksRemaining")
-            +listenerObservation+cameraObservation;
+            +listenerObservation+cameraObservation+otherSounds;
         if(!loaded){
             String rows=String.join(",",observed.stream().map(s->s.renderJson()+",\"openAlSample\":\"engine-unavailable\",\"openAlState\":null,\"openAlBufferSeconds\":null}").toList());
             return CompletableFuture.completedFuture(base+",\"sources\":["+rows+"],\"audioSampleDelayNanos\":null}");
@@ -243,7 +258,7 @@ public final class RuntimeProbe {
                         boolean bounds=client && requestParts.length==2 && requestParts[1].equals("audio-bounds");
                         boolean calibration=bounds || (client && requestParts.length==2 && requestParts[1].equals("audio-calibration"));
                         boolean audio=calibration || (requestParts.length>1 && requestParts[1].equals("audio"));
-                        boolean volume=client && Boolean.getBoolean("abs.e2e.audioVolume")
+                        boolean volume=client && Boolean.getBoolean("abs.e2e.audioControl")
                             && requestParts.length==4 && requestParts[1].equals("audio-volume");
                         boolean web=client && requestParts.length==2 && requestParts[1].equals("web-session");
                         boolean boundary=!client && requestParts.length>1 && requestParts[1].equals("audio-boundary");
