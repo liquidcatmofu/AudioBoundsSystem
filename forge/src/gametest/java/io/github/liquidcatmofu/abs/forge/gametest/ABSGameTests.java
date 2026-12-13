@@ -19,6 +19,8 @@ import io.github.liquidcatmofu.abs.library.SequenceStep;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
 import io.github.liquidcatmofu.abs.server.BlockSettings;
 import io.github.liquidcatmofu.abs.server.ServerAudioCache;
+import io.github.liquidcatmofu.abs.server.SpeakerPlaybackSession;
+import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -46,7 +48,7 @@ public final class ABSGameTests {
                 "Speaker block did not create a SpeakerBlockEntity");
         SpeakerBlockEntity speaker = (SpeakerBlockEntity) helper.getBlockEntity(position);
         helper.assertTrue(!speaker.isSubtitleEnabled(), "Subtitles should be disabled by default");
-        helper.succeed();
+        passed(helper, "speakerBlockCreatesItsBlockEntity");
     }
 
     @GameTest(template = "empty")
@@ -82,7 +84,7 @@ public final class ABSGameTests {
                 "Owner was not restored");
         helper.assertTrue(restored.getWorldObjectIdentity().ownershipRevision() == 0,
                 "Ownership revision was not restored");
-        helper.succeed();
+        passed(helper, "speakerConfigurationSurvivesNbtRoundTrip");
     }
 
     @GameTest(template = "empty")
@@ -116,7 +118,7 @@ public final class ABSGameTests {
                 "Owner was not restored");
         helper.assertTrue(restored.getWorldObjectIdentity().ownershipRevision() == 0,
                 "Ownership revision was not restored");
-        helper.succeed();
+        passed(helper, "controllerConfigurationSurvivesNbtRoundTrip");
     }
 
     @GameTest(template = "empty", timeoutTicks = 80)
@@ -132,6 +134,11 @@ public final class ABSGameTests {
         controller.initializePersonalOwnership(owner);
         speaker.initializePersonalOwnership(owner);
 
+        BlockPos secondPos = new BlockPos(1, 1, 2);
+        helper.setBlock(secondPos, ABSBlocks.SPEAKER.get());
+        var second = (SpeakerBlockEntity) helper.getBlockEntity(secondPos);
+        second.initializePersonalOwnership(owner);
+
         AudioFixture fixture;
         try {
             fixture = createAudioFixture(owner, "controller_fixture", 20);
@@ -140,18 +147,18 @@ public final class ABSGameTests {
             return;
         }
 
-        controller.applyLoadedConfig("gametest-controller", List.of(new BlockPos(1, 0, 0)),
+        controller.applyLoadedConfig("gametest-controller", List.of(new BlockPos(1, 0, 0), new BlockPos(0, 0, 1)),
                 Map.of(15, List.of(fixture.ref())),
                 RedstoneMode.PULSE, ControllerRetriggerMode.RESTART);
         controller.triggerSignal(helper.getLevel(), 15);
-        helper.assertTrue(speaker.isPlaying(), "Controller did not start its target speaker");
+        helper.assertTrue(speaker.isPlaying() && second.isPlaying(), "Controller did not start both speakers");
         helper.assertTrue(speaker.getAudioFile().isEmpty(), "Controller did not restore the speaker audio ref");
 
         helper.runAfterDelay(25, () -> {
             try {
-                helper.assertTrue(!speaker.isPlaying(), "Target speaker did not finish fixture playback");
+                helper.assertTrue(!speaker.isPlaying() && !second.isPlaying(), "Target speakers did not finish fixture playback");
                 fixture.close();
-                helper.succeed();
+                passed(helper, "controllerPlaysConfiguredSpeakerQueue");
             } catch (Exception e) {
                 helper.fail("Could not complete controller fixture test: " + e);
             }
@@ -172,12 +179,19 @@ public final class ABSGameTests {
 
             speaker.syncRedstoneState(helper.getLevel(), true);
             helper.assertTrue(speaker.isPlaying(), "LEVEL did not start when powered");
+            long previous = speaker.playbackId();
+            var original = new AtomicReference<SpeakerPlaybackSession>();
+            helper.assertTrue(speaker.deliver(previous, original::set), "Initial delivery failed");
             speaker.syncRedstoneState(helper.getLevel(), false);
             helper.assertTrue(!speaker.isPlaying(), "LEVEL did not stop when power was removed");
+            helper.assertTrue(!speaker.beginTransfer(previous, fixture.cache(), original.get().hash(),
+                    () -> helper.fail("Stopped transfer sent")), "Stopped transfer was admitted");
 
             speaker.setRedstoneMode(RedstoneMode.PULSE);
             speaker.syncRedstoneState(helper.getLevel(), true);
             helper.assertTrue(speaker.isPlaying(), "PULSE rising edge did not start playback");
+            helper.assertTrue(!speaker.beginTransfer(previous, fixture.cache(), original.get().hash(),
+                    () -> helper.fail("Stale transfer sent")), "Old token admitted on retrigger");
             speaker.syncRedstoneState(helper.getLevel(), true);
             helper.assertTrue(speaker.isPlaying(), "Steady PULSE signal retriggered playback");
             speaker.syncRedstoneState(helper.getLevel(), false);
@@ -185,7 +199,7 @@ public final class ABSGameTests {
             speaker.syncRedstoneState(helper.getLevel(), true);
             helper.assertTrue(!speaker.isPlaying(), "Second PULSE rising edge did not toggle playback");
 
-            helper.succeed();
+            passed(helper, "speakerHonorsLevelAndPulseTransitions");
         } catch (Exception e) {
             helper.fail("Could not verify speaker signal transitions: " + e);
         }
@@ -222,7 +236,7 @@ public final class ABSGameTests {
             helper.assertTrue(speaker.isPlaying(), "RESTART retrigger did not restart playback");
 
             controller.stopPlayback(helper.getLevel());
-            helper.succeed();
+            passed(helper, "controllerHonorsStopAndRestartRetriggers");
         } catch (Exception e) {
             helper.fail("Could not verify controller retrigger behavior: " + e);
         }
@@ -252,8 +266,21 @@ public final class ABSGameTests {
                 "Private Library name was broadcast to observers");
         long active = speaker.playbackId();
         helper.assertTrue(active != 0, "Shared track did not start");
-        var original = new java.util.concurrent.atomic.AtomicReference<io.github.liquidcatmofu.abs.server.SpeakerPlaybackSession>();
+        var original = new AtomicReference<SpeakerPlaybackSession>();
         helper.assertTrue(speaker.deliver(active, original::set), "Initial synchronization rejected");
+        var admitted = new java.util.concurrent.atomic.AtomicInteger();
+        Runnable firstPacket = () -> {
+            helper.assertTrue(Thread.holdsLock(ABSLibrary.class)
+                    && Thread.holdsLock(io.github.liquidcatmofu.abs.authorization.ManagementState.class),
+                    "First packet was queued outside authorization");
+            admitted.incrementAndGet();
+        };
+        var hash = original.get().hash();
+        helper.assertTrue(speaker.beginTransfer(active, file.cache(), hash, firstPacket) && admitted.get() == 1,
+                "First packet must be admitted synchronously");
+        helper.assertTrue(!speaker.beginTransfer(active + 1, file.cache(), hash, firstPacket)
+                && !speaker.beginTransfer(active, file.cache(), "wrong", firstPacket)
+                && !speaker.beginTransfer(active, file.metadata(), hash, firstPacket), "Mismatched transfer accepted");
         String initialMetadata = Files.readString(file.metadata());
         try (var replacement = createAudioFixture(owner, "replacement", 60)) {
             String next = Files.readString(replacement.metadata()).replace("\"id\":\"replacement\"", "\"id\":\"speaker_revocation\"");
@@ -265,6 +292,8 @@ public final class ABSGameTests {
             }), "Replacement removed an otherwise authorized interval");
             Files.writeString(file.metadata(), initialMetadata);
             access.configure(folder, 1, 0, false, false);
+            helper.assertTrue(!speaker.beginTransfer(active, file.cache(), hash, firstPacket) && admitted.get() == 1,
+                    "Revoked queued transfer started");
             var before = speaker.saveWithoutMetadata();
             var toml = io.github.liquidcatmofu.abs.config.SpeakerTomlConfig.pathFor(helper.getLevel(), speaker.getBlockPos());
             io.github.liquidcatmofu.abs.config.SpeakerTomlConfig.save(helper.getLevel(), speaker);
@@ -283,7 +312,7 @@ public final class ABSGameTests {
         helper.runAfterDelay(24, () -> {
             helper.assertTrue(!speaker.isPlaying(), "Unauthorized level loop");
             try { file.close(); } catch (Exception failure) { helper.fail(failure.toString()); }
-            helper.succeed();
+            passed(helper, "deniedSaveAndRevokedSpeakerDoNotReplaceActiveInterval");
         });
     }
 
@@ -332,8 +361,13 @@ public final class ABSGameTests {
         helper.runAfterDelay(16, () -> {
             helper.assertTrue(!speaker.isPlaying(), "Second step started after loss of Sequence READ");
             try { file.close(); sequenceFile.close(); } catch (Exception failure) { helper.fail(failure.toString()); }
-            helper.succeed();
+            passed(helper, "controllerChecksPublicSpeakerAndRechecksSequence");
         });
+    }
+
+    private static void passed(GameTestHelper helper, String name) {
+        helper.succeed();
+        AudioBoundsSystem.LOGGER.info("ABS_GAME_TEST_PASS {}", name);
     }
 
     private static AudioFixture createAudioFixture(UUID owner, String audioId, int durationTicks) throws Exception {
@@ -351,11 +385,17 @@ public final class ABSGameTests {
         Path metadata = ABSLibrary.getRoot().resolve(folderId).resolve("audio").resolve(audioId + ".json");
         Path cache = ServerAudioCache.getDirectory().resolve(audioId + ".ogg");
         byte[] ogg = minimalOgg(48_000, 48_000L * durationTicks / 20L);
+        if (audioId.equals("controller_fixture")) ogg = java.util.Arrays.copyOf(ogg, 8 * 1024 * 1024);
+        if (io.github.liquidcatmofu.abs.audio.OggAudioDuration.readDurationTicks(ogg) != durationTicks)
+            throw new IllegalArgumentException("Invalid GameTest duration");
+        String hash = AudioContent.sha256(ogg);
         Files.createDirectories(metadata.getParent());
         Files.write(cache, ogg);
         String json = "{\"id\":\"" + audioId + "\",\"displayName\":\"GameTest\","
                 + "\"cacheFile\":\"" + cache.getFileName() + "\",\"contentHash\":\""
-                + AudioContent.sha256(ogg) + "\"}";
+                + hash + "\",\"durationTicks\":" + durationTicks
+                + ",\"playbackVerification\":\"v1:" + ogg.length + ":" + Files.getLastModifiedTime(cache).toMillis()
+                + ":" + hash + ":" + durationTicks + ":" + cache.getFileName() + "\"}";
         Files.writeString(metadata, json, StandardCharsets.UTF_8);
         return new AudioFixture("lib:" + folderId + "/audio/" + audioId, metadata, cache);
     }

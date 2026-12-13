@@ -90,6 +90,7 @@ public final class LibraryAudio {
                 entry.cacheFile = media.fileName();
                 entry.contentHash = media.hash();
                 entry.durationTicks = media.duration();
+                entry.playbackVerification = media.verification();
                 entry.uploadedBy = actor.player().toString();
                 entry.uploadedAt = System.currentTimeMillis();
                 return actor.publish(ticket, view -> {

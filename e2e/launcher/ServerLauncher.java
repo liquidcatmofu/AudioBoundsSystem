@@ -55,6 +55,30 @@ public final class ServerLauncher {
         System.out.println("ABS E2E: server lifecycle exit=" + code + " unknownThreads=" + unknown);
         System.exit(code);
     }
+    static String audioRead(RecordedEvent event) {
+        long bytes = event.getLong("bytesRead");
+        String raw = event.getString("path");
+        if (bytes <= 0 || raw == null) return null;
+        // Windows JFR may report extended paths which Path.of rejects.
+        String path = "/" + raw.replace('\\', '/');
+        String file = path.substring(path.lastIndexOf('/') + 1);
+        if (!file.endsWith(".ogg") && !"abs-audio-transfer".equals(event.getThread().getJavaName())) return null;
+        var stack = event.getStackTrace();
+        var frames = stack == null ? List.<String>of() : stack.getFrames().stream()
+                .map(f -> f.getMethod().getType().getName() + "." + f.getMethod().getName()).toList();
+        String abs = "io.github.liquidcatmofu.abs.";
+        boolean transfer = frames.contains(abs + "server.AudioTransferService.readAudio");
+        if (!transfer && !path.endsWith("/abs_cache/" + file)) return null;
+        String thread = event.getThread().getJavaName();
+        String kind = transfer && "abs-audio-transfer".equals(thread) ? "transfer"
+                : frames.contains(abs + "audio.AudioContent.hasOggHeader") && !transfer
+                ? (frames.contains(abs + "blockentity.SpeakerBlockEntity.startTrack") ? "start" : "header")
+                : "unexpected";
+        return "{\"file\":" + quote(file) + ",\"kind\":" + quote(kind)
+                + ",\"thread\":" + quote(thread) + ",\"start\":" + eventTime(event.getStartTime())
+                + ",\"end\":" + eventTime(event.getEndTime()) + ",\"bytes\":" + bytes + "}";
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length == 0) throw new IllegalArgumentException("Missing delegate main class");
         try (Recording recording = new Recording()) {
@@ -100,14 +124,10 @@ public final class ServerLauncher {
                     continue;
                 }
                 if(audioReads && event.getEventType().getName().equals("jdk.FileRead")){
-                    RecordedStackTrace trace=event.getStackTrace();
-                    if(event.getLong("bytesRead")>0 && trace!=null && trace.getFrames().stream().anyMatch(frame->
-                        frame.getMethod().getType().getName().equals("io.github.liquidcatmofu.abs.server.AudioTransferService")
-                            && frame.getMethod().getName().equals("readAudio"))){
-                        if(transferReads.size()>=256)throw new IllegalStateException("Too many audio transfer reads");
-                        String name=Path.of(event.getString("path")).getFileName().toString();
-                        transferReads.add("{\"file\":"+quote(name)+",\"start\":"+eventTime(event.getStartTime())
-                            +",\"end\":"+eventTime(event.getEndTime())+",\"bytes\":"+event.getLong("bytesRead")+"}");
+                    String read = audioRead(event);
+                    if (read != null) {
+                        if (transferReads.size() >= 4096) throw new IllegalStateException("Too many audio reads");
+                        transferReads.add(read);
                     }
                     continue;
                 }

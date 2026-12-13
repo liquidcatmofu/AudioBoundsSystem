@@ -4,7 +4,7 @@
 
 This plan implements Dynamic Speech Preparation and Manual Provider incrementally on top of the stable ABS Core and TTS addon path. The original comparison used `90ddd5d` and `d682b05`. The [post-Phase 6 audit and proposed review units](post-phase6-audit.md) use main `e303c3f`. A/B1/B2 were approved. The C/D1 baseline and D2 restrictions are approved. Recursive deletion remains disabled. The [D3 baseline](static-library-d3-design.md) is approved. E and F are staged for review.
 
-The following contracts remain in scope for preservation. During C/D review the static Library is unavailable on normal servers.
+The following contracts remain in scope for preservation. Until release approval the static Library is unavailable on normal servers.
 
 - loopback WebUI and Minecraft Web RPC;
 - synchronous `TTSBridge` v1 discovery and synthesis;
@@ -86,13 +86,13 @@ Exit: two organizations can safely maintain different readings for identical dis
 
 ### Static Library delivery order (ADR-034)
 
-The [static resource contract](static-audio-authorization.md) fixes independent Owner and optional Organization, first-match class selection and six permission bits. The former exclusive static owner model is retired. S1–S10 are approved. Stop for review after E and F. M and general availability remain pending. Only empty leaf folders can be detached atomically. The [review plan](post-phase6-audit.md) tracks these dependencies.
+The [static resource contract](static-audio-authorization.md) fixes independent Owner and optional Organization, first-match class selection and six permission bits. The former exclusive static owner model is retired. S1–S10 are approved. The E/F baseline is approved. Review playback I/O and the static part of M before a separate release decision. Only empty leaf folders can be detached atomically. The [review plan](post-phase6-audit.md) tracks these dependencies.
 
 1. A → B1. Agree on compatibility cases, then isolate the ABS decision function using existing identity and organization snapshots. Exercise the permission matrix without changing RBAC.
 2. B2 → C. Establish version detection, non-destructive rejection of old metadata and round-trip persistence before routing lists, previews and reference checks through READ.
 3. D1 and D2. Separate WRITE registration/editing from CONFIGURE sharing, permission changes and deletion. D3 covers bilateral transfer and organization association independently of block transfers.
 4. E → F. Check static READ alongside existing block checks at save and execution. Verify revocation, sequence steps and dimension resync. Keep normal Library access closed until all entry points for a new resource are ready.
-5. M. Check organizational lifecycle interactions. Release the new format only after isolation, lifecycle and concurrency checks. No silent conversion or additional background services.
+5. M. Restrict Archived organization access and block retirement on linked, pending or uncertain resources. Keep the global veto until speech and unloaded world objects can be checked. Release the new format only after isolation, lifecycle and concurrency checks. No silent conversion or additional background services.
 
 Static exit criteria include first-match denial even when Others has broader access, no role-based escalation, no legacy fallback or overwrite, validated transfer and deletion boundaries, and correct replay after permission changes. Existing speech and world-object acceptance conditions remain in force.
 

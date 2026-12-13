@@ -254,6 +254,80 @@ class LibraryChangesTest {
         assertNull(ABSLibrary.readFolder(id).organizationId());
     }
 
+    private void tombstone() throws IOException {
+        ManagementState.transact(SpeechActorRef.player(owner), GlobalAuthorizationScope.INSTANCE,
+                "organization.tombstone", org.value(), Map.of(), content -> new ManagementStateContent(
+                        List.of(new Organization(org, "Rail", OrganizationStatus.TOMBSTONED)),
+                        content.memberships(), content.grants(), content.ownershipTransfers(),
+                        content.catalog(), content.pronunciationDictionary()));
+    }
+
+    @Test void retirementChecksPendingBothDirectionsAndNeverApprovesOtherDomains() throws Exception {
+        organization();
+        assertThrows(IllegalStateException.class, this::tombstone);
+        LibraryChanges.Checkpoint pause = stage -> {
+            if (stage == AFTER_DECISION) throw new IOException("pause");
+        };
+        var link = as(owner).propose(id, 0, LINK, org.value(), ttl).request();
+        assertEquals("PENDING", as(owner, now, pause).commit(id, link).status());
+        assertTrue(assertThrows(IOException.class, this::tombstone).getMessage().contains("Pending"));
+        restart();
+        organizations.archive(SpeechActorRef.player(owner), true, org, "retire");
+        var snapshot = ManagementState.snapshot();
+        assertTrue(assertThrows(IOException.class, this::tombstone).getMessage().contains("Linked"));
+        assertEquals(snapshot, ManagementState.snapshot());
+        var unlink = as(owner).propose(id, 1, UNLINK, "-", ttl).request();
+        assertEquals("PENDING", as(owner, now, pause).commit(id, unlink).status());
+        assertTrue(assertThrows(IOException.class, this::tombstone).getMessage().contains("Pending"));
+        restart();
+        assertTrue(assertThrows(IllegalStateException.class, this::tombstone).getMessage().contains("Non-Library"));
+        assertEquals(OrganizationStatus.ARCHIVED, ManagementState.snapshot().content().organizations().get(0).status());
+        assertFalse(ManagementState.snapshot().content().memberships().isEmpty());
+    }
+
+    @Test void retirementWaitsForAssociationPublication() throws Exception {
+        organization();
+        var link = as(owner).propose(id, 0, LINK, org.value(), ttl).request();
+        var started = new CountDownLatch(1);
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var pending = new CompletableFuture<Future<?>>();
+            as(owner, now, stage -> {
+                if (stage != BEFORE_DECISION) return;
+                assertTrue(Thread.holdsLock(ManagementState.class) && Thread.holdsLock(ABSLibrary.class));
+                var attempt = executor.submit(() -> {
+                    started.countDown();
+                    assertTrue(assertThrows(IOException.class, this::tombstone).getMessage().contains("Linked"));
+                });
+                pending.complete(attempt);
+                try {
+                    assertTrue(started.await(5, TimeUnit.SECONDS));
+                    assertFalse(attempt.isDone());
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(e);
+                }
+            }).commit(id, link);
+            pending.get(5, TimeUnit.SECONDS).get(5, TimeUnit.SECONDS);
+            assertEquals(org, ABSLibrary.readFolder(id).organizationId());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test void incompleteRetirementScanDoesNotMutateResources() throws Exception {
+        organization();
+        var old = ManagementState.snapshot();
+        var dir = Files.createDirectory(ABSLibrary.getRoot().resolve("legacy"));
+        assertThrows(IOException.class, this::tombstone);
+        for (String json : List.of("{", "{\"allowedPlayers\":[]}")) {
+            Files.writeString(dir.resolve("meta.json"), json);
+            assertThrows(IOException.class, this::tombstone);
+            assertEquals(json, Files.readString(dir.resolve("meta.json")));
+        }
+        assertEquals(old, ManagementState.snapshot());
+    }
+
     @Test void linkAndUnlinkKeepOthersAndDoNotPropagate() throws Exception {
         organization();
         var configured = access(owner).configure(id, 0, 39, true, false);

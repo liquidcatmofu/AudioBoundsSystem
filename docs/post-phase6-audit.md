@@ -91,7 +91,7 @@ StaticAudioOwnership と StaticAudioAuthorizationScope は型・マッピング�
 | J 組織・メンバー WebUI | 既存の管理契約 | 既存管理サービスを RPC に接続。閲覧範囲、Manager の自組織限定、OP 作成・単回の期限付き archive 確認、本人性・CSRF を確認 |
 | K Public grant WebUI | J | OP 限定、既存 allowlist・期限・取消・監査をコマンドと照合。Automation／Integration に組織管理権を渡さない |
 | L 移転 WebUI | J、F | 可視依頼、双方の権限、期限、対象 ID・revision、OP 理由、未ロード時の拒否を既存サービスに合わせる。遠隔操作範囲は公開前に承認 |
-| M ライフサイクル | D3、H | 静的資源の組織関連付け・所有資源・未ロード物件を含む撤去確認の可否を判断。確認不能なら tombstone を許可しない。履歴保持と ID 再利用禁止を確認 |
+| M ライフサイクル | D3、H | 静的資源の組織関連付け・反映待ち検査は実装済み。Dynamic Speech と未ロード物件を含む撤去確認は未完了。確認不能なら tombstone を許可しない。履歴保持と ID 再利用禁止を確認 |
 | N Public 解決 | H、M、判断 5 | 承認済みだけを解決し、Anonymous／Archived で未承認・欠損から合成しない。SCOPE_ONLY と明示的な Public fallback を区別 |
 
 完了判定では、既存の組織仕様の Required tests と各差分の証拠を対応付ける。特に二組織で同じ表示名に異なる読みを保存し、一般・共有・管理者・連携の各経路で越境しないこと、失権や移転後にも成立することを確認する。未解決の出口条件を成功扱いにしない。

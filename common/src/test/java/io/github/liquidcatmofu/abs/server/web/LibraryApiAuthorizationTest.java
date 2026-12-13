@@ -45,7 +45,7 @@ class LibraryApiAuthorizationTest {
         TTSBridgeRegistry.set(new TTSBridge() {
             public boolean isAvailable() { return true; }
             public List<TTSEngine> listEngines() { return List.of(); }
-            public byte[] synthesize(TTSSynthesisRequest request) { return new byte[]{'O','g','g','S',4}; }
+            public byte[] synthesize(TTSSynthesisRequest request) { return io.github.liquidcatmofu.abs.audio.OggFixture.ogg(1); }
         });
     }
 

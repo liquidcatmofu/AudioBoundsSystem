@@ -3,7 +3,6 @@ package io.github.liquidcatmofu.abs.library;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
-import io.github.liquidcatmofu.abs.audio.AudioContent;
 import io.github.liquidcatmofu.abs.server.ServerAudioCache;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSSynthesisRequest;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSBridge;
@@ -92,6 +91,7 @@ public final class LibraryTts {
             entry.cacheFile = media.fileName();
             entry.contentHash = media.hash();
             entry.durationTicks = media.duration();
+            entry.playbackVerification = media.verification();
             if (create) {
                 entry.createdBy = actor.player().toString();
                 entry.createdAt = System.currentTimeMillis();
@@ -130,7 +130,8 @@ public final class LibraryTts {
         for (TtsEntry entry : list(folderId)) {
             if (!sameSynthesisRequest(entry, req)) continue;
             Path cached = cacheFilePath(entry).orElse(null);
-            if (cached != null && AudioContent.hasOggHeader(cached)) return Optional.of(entry);
+            if (cached != null && PreparedMedia.verified(cached, entry.contentHash, entry.durationTicks,
+                    entry.playbackVerification)) return Optional.of(entry);
         }
         return Optional.empty();
     }

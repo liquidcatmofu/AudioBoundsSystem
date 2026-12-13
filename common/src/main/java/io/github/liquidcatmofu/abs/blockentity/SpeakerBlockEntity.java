@@ -1,8 +1,5 @@
 package io.github.liquidcatmofu.abs.blockentity;
 
-import io.github.liquidcatmofu.abs.AudioBoundsSystem;
-import io.github.liquidcatmofu.abs.audio.OggAudioDuration;
-import io.github.liquidcatmofu.abs.audio.AudioContent;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectIdentity;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
 import io.github.liquidcatmofu.abs.data.AudioBounds;
@@ -26,7 +23,6 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.util.UUID;
 
@@ -223,16 +219,11 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
         Source next = controller == null ? new Source(track, null, null)
                 : new Source(track, controller.getBlockPos(), controller.getWorldObjectIdentity().objectId());
         try {
-            var media = BlockLibrary.locked(null, false, access -> next.resolve(level, this, access));
-            // Inspect the actual generation outside both locks, then reauthorize and compare before publishing.
-            byte[] bytes = AudioTransferService.readAudio(media.path());
-            if (!media.hash().equals(AudioContent.sha256(bytes))) return -1;
-            long ticks = OggAudioDuration.readDurationTicks(bytes);
             return BlockLibrary.locked(null, false, access -> {
-                if (!media.equals(next.resolve(level, this, access))) return -1;
+                var media = next.resolve(level, this, access);
                 stopPlaying(level);
                 source = next;
-                playback = SpeakerPlaybackSession.start(track.ref(), media.path(), media.hash(), ticks,
+                playback = SpeakerPlaybackSession.start(track.ref(), media.path(), media.hash(), media.durationTicks(),
                         level.getGameTime(), System.nanoTime(), subtitleEnabled ? displayTrackTitle() : "",
                         subtitleEnabled ? subtitle : "");
                 SpeakerPlaybackTracker.track(level, worldPosition);
@@ -243,10 +234,13 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
             });
         } catch (LibraryAccess.Denied denied) {
             return -1;
-        } catch (IOException invalid) {
-            AudioBoundsSystem.LOGGER.warn("ABS: invalid playback media at {}", worldPosition, invalid);
-            return -1;
         }
+    }
+
+    /** Only the first packet is passed here. Recheck the pinned generation after worker preparation. */
+    public boolean beginTransfer(long sessionId, java.nio.file.Path path, String hash, Runnable firstPacket) {
+        if (playback == null || !playback.path().equals(path) || !playback.hash().equals(hash)) return false;
+        return deliver(sessionId, ignored -> firstPacket.run());
     }
 
     /** A new listener or byte transfer must still be authorized for this exact running interval. */

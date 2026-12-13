@@ -63,7 +63,7 @@ export async function acousticSyncScenario(context) {
     for(const target of [surface,nether]) {
       await run(target,'forceload add 0 0');
       await run(target,'fill 0 179 0 5 179 2 minecraft:stone');
-      await run(target,`setblock 0 180 0 abs:speaker{AudioFile:"${pattern.reference}",SubtitleEnabled:1b,Subtitle:"${title[target.dimension]}",FalloffCurve:"LINEAR"}`);
+      await run(target,`setblock 0 180 0 abs:speaker{WorldObjectId:[I;0,0,0,${target===surface?91:92}],WorldObjectOwner:{Kind:"PUBLIC"},OwnershipRevision:0L,AudioFile:"${pattern.reference}",SubtitleEnabled:1b,Subtitle:"${title[target.dimension]}",FalloffCurve:"LINEAR"}`);
     }
     await move(surface,'PlayerOne');
     await move(surface,'PlayerTwo');

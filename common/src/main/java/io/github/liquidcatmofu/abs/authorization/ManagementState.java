@@ -95,7 +95,24 @@ public final class ManagementState {
     ) throws IOException {
         ensureInitialized();
         try {
-            var next = store.transact(actor, scope, action, targetId, details, mutation);
+            if (mutation == null) throw new IllegalArgumentException("management mutation is required");
+            var current = store.snapshot().content();
+            var proposed = mutation.apply(current);
+            if (proposed == null) throw new IllegalArgumentException("management mutation returned null");
+            for (var org : proposed.organizations()) {
+                if (org.status() != OrganizationStatus.TOMBSTONED || current.organizations().stream()
+                        .anyMatch(old -> old.id().equals(org.id()) && old.status() == OrganizationStatus.TOMBSTONED))
+                    continue;
+                synchronized (ABSLibrary.class) {
+                    ABSLibrary.requireDetached(org.id(), librarySnapshot().libraryChanges());
+                    // Keep the veto until Dynamic Speech and unloaded world objects have authoritative checks.
+                    throw new IllegalStateException("Non-Library organization retirement checks unavailable");
+                }
+            }
+            var next = store.transact(actor, scope, action, targetId, details, before -> {
+                if (before != current) throw new IllegalStateException("Management state changed during mutation");
+                return proposed;
+            });
             ABSLibrary.invalidateViews();
             return next;
         } finally {

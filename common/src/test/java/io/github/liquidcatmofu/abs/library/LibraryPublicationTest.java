@@ -23,6 +23,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static io.github.liquidcatmofu.abs.library.FolderAccess.Permission.*;
+import static io.github.liquidcatmofu.abs.audio.OggFixture.ogg;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LibraryPublicationTest {
@@ -36,7 +37,7 @@ class LibraryPublicationTest {
     private LibraryFolder folder;
     private LibraryAccess actor;
     private LibraryAccess admin;
-    private static final byte[] OGG = {'O', 'g', 'g', 'S', 1};
+    private static final byte[] OGG = ogg(1);
 
     @BeforeEach void start() throws Exception {
         ABSLibrary.init(world);
@@ -91,6 +92,37 @@ class LibraryPublicationTest {
         assertTrue(Files.exists(cached));
         assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, WorldObjectOwner.personal(member)));
         assertNotNull(resolve(ref, personal));
+    }
+
+    @Test void onlyVerifiedGenerationsCanStart() throws Exception {
+        ABSLibrary.published = true;
+        var subject = WorldObjectOwner.personal(owner);
+        var entry = upload((path, ext) -> OGG);
+        var ref = LibraryRef.of(folder.id(), "audio", entry.id);
+        assertEquals(20L, resolve(ref, subject).durationTicks());
+        Path metadata = ABSLibrary.getRoot().resolve(folder.id()).resolve("audio").resolve(entry.id + ".json");
+        var original = com.google.gson.JsonParser.parseString(Files.readString(metadata)).getAsJsonObject();
+        for (var key : List.of("durationTicks", "contentHash", "playbackVerification")) {
+            var changed = original.deepCopy();
+            changed.remove(key);
+            Files.writeString(metadata, changed.toString());
+            assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, subject));
+        }
+        for (long ticks : List.of(0L, -1L, 21L, Long.MAX_VALUE)) {
+            var changed = original.deepCopy();
+            changed.addProperty("durationTicks", ticks);
+            Files.writeString(metadata, changed.toString());
+            assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, subject));
+        }
+        var changed = original.deepCopy();
+        changed.addProperty("contentHash", "a".repeat(64));
+        Files.writeString(metadata, changed.toString());
+        assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, subject));
+        Files.writeString(metadata, original.toString());
+        Files.write(resolve(ref, subject).path(), java.util.Arrays.copyOf(OGG, 12));
+        assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, subject));
+        var invalid = upload((path, ext) -> java.util.Arrays.copyOf(OGG, 4));
+        assertThrows(LibraryAccess.Denied.class, () -> resolve(LibraryRef.of(folder.id(), "audio", invalid.id), subject));
     }
 
     @Test void organizationExecutionDoesNotBorrowOthersAndArchiveRetainsRead() throws Exception {
@@ -165,7 +197,7 @@ class LibraryPublicationTest {
             public boolean isAvailable() { return true; }
             public List<TTSEngine> listEngines() { return List.of(); }
             public byte[] synthesize(TTSSynthesisRequest request) {
-                return new byte[]{'O', 'g', 'g', 'S', (byte) request.text.length()};
+                return ogg(request.text.length());
             }
         };
         var request = new TTSSynthesisRequest();
@@ -180,7 +212,7 @@ class LibraryPublicationTest {
         var second = resolve(ref, subject);
         assertNotEquals(first.path(), second.path());
         assertNotEquals(first.hash(), second.hash());
-        assertArrayEquals(new byte[]{'O', 'g', 'g', 'S', 5}, Files.readAllBytes(first.path()));
+        assertArrayEquals(ogg(5), Files.readAllBytes(first.path()));
         change(Change.REVOKE);
         assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, subject));
     }

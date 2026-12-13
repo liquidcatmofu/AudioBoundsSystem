@@ -5,7 +5,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import {appendFileSync} from 'node:fs';
-import {createAudioFixtureDirectory, root,stateRoot,requireNode,json,writeJson,fileHash,javaEnvironment,javaArg,until} from './lib/util.mjs';
+import {createAudioFixtureDirectory, writeAudioFixture, root,stateRoot,requireNode,json,writeJson,fileHash,javaEnvironment,javaArg,until} from './lib/util.mjs';
 import {ProcessScope,command} from './lib/process.mjs';
 import {RpcClient,assertGameIdentity} from './lib/rpc.mjs';
 import {withRunLock} from './lib/lock.mjs';
@@ -131,7 +131,7 @@ try {await withRunLock(join(stateRoot,'run.lock'),async()=>{
           const metadata=join(serverDir,'world/abs_library/compat/audio');
           await createAudioFixtureDirectory(metadata);
           await copyFile(source,join(serverDir,'world/abs_cache/compat.ogg'));
-          await writeJson(join(metadata,'tone.json'),{id:'tone',displayName:'Compatibility',cacheFile:'compat.ogg',contentHash:hash,durationTicks:900});
+          await writeAudioFixture(join(metadata,'tone.json'),{id:'tone',displayName:'Compatibility',cacheFile:'compat.ogg',contentHash:hash,durationTicks:900});
           await command('setblock 0 -60 0 abs:speaker{AudioFile:"lib:compat/audio/tone"}');
           for(const player of players)await command(`tp ${player.name} 1.5 -60 2.5`);
           await command('setblock -1 -60 0 minecraft:redstone_block');

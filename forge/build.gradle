@@ -133,8 +133,12 @@ tasks.named('runGameTestServer').configure {
         def output = captured.toString('UTF-8')
         def completed = output =~ /([0-9]+) GAME TESTS COMPLETE/
         def passed = output =~ /All ([0-9]+) required tests passed/
-        if (!completed.find() || !passed.find() || completed.group(1).toInteger() < 6 || passed.group(1).toInteger() < 6) {
-            throw new GradleException('Expected at least six completed and passed Forge GameTests; see the server output.')
+        def required = file('src/gametest/required-gametests.txt').readLines('UTF-8')
+        def names = (output =~ /ABS_GAME_TEST_PASS (\w+)/).collect { it[1] }
+        if (required.size() < 8 || required.toSet().size() != required.size()
+                || !completed.find() || !passed.find() || completed.group(1).toInteger() < required.size()
+                || passed.group(1).toInteger() < required.size() || !names.containsAll(required)) {
+            throw new GradleException("Expected ${required.size()} required Forge GameTests. Missing: ${required - names}")
         }
     }
 }

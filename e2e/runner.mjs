@@ -14,6 +14,7 @@ import {executeSession,installInterrupts,describeError} from './lib/lifecycle.mj
 import {withRunLock} from './lib/lock.mjs';
 import {prepareTool,prepareAbs,javaBin} from './prepare.mjs';
 import {minimalScenario} from './scenarios/minimal.mjs';
+import {observe as observeFixture} from './scenarios/audio-observation.mjs';
 import {audioProbeScenario} from './scenarios/audio-probe.mjs';
 import {audioScenario} from './scenarios/audio.mjs';
 import {dimensionScenario} from './scenarios/dimension.mjs';
@@ -192,6 +193,12 @@ async function run(args,signals) {
             await writeFile(join(config,'abs-tts.toml'),provider.config);
           }
           await start('server');await setEnvironment(harness(context()));
+          if (['audio','dimension','audio-probe',...waveSuites].includes(fixture)) {
+            const h = harness(context());
+            const setup = await observeFixture(h.serverDir,h.wait,'library-fixture');
+            if (!setup.fixture) throw Error('Static Library fixture setup failed');
+            record({fixture, staticLibraryRollout:'isolated test server only'});
+          }
           if(args['server-only']){await verifyEnvironment(harness(context()),false);return {serverOnly:true};}
           await start('client-a');
           if(!singleClient)await start('client-b');
@@ -255,7 +262,14 @@ async function run(args,signals) {
         const audioRun=serverRuns.find(run=>run.fixture===transfer.name);
         try {
           const capture=await json(join(audioRun.cwd,'audio-transfer-reads.json'));
-          for(const {id,files} of countAudioTransferReads(capture,windows)){
+          const measured = countAudioTransferReads(capture,windows);
+          for (const kind of ['start','header','transfer']) {
+            const reads = capture.reads.filter(read => read.kind === kind);
+            record({audioReadKind:kind, count:reads.length, bytes:reads.reduce((n, read) => n + read.bytes, 0)});
+          }
+          for(const {id,files} of measured){
+            if (['cold','warm','cold-pattern'].includes(id) && files.some(file => file.startBytes === 0))
+              throw Error('Missing JFR playback start in ' + id);
             const mismatches=files.filter(({expected,observed})=>observed!==expected);
             record({testCase:`audio-server-reads: ${id}`,state:mismatches.length?'failed':'passed',files});
             for(const {file,expected,observed} of mismatches){

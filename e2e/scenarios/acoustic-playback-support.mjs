@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {copyFile,mkdir,stat} from 'node:fs/promises';
 import {join} from 'node:path';
-import {createAudioFixtureDirectory, fileHash,root,writeJson} from '../lib/util.mjs';
+import {createAudioFixtureDirectory, fileHash,root,writeAudioFixture} from '../lib/util.mjs';
 import {collectWaveWindows,waveFrame,windowFrames} from '../lib/wave-probe.mjs';
 import {observe} from './audio-observation.mjs';
 import {harness} from './support.mjs';
@@ -14,7 +14,7 @@ export async function seedPlayback(h,id,durationTicks,expectedHash) {
   await createAudioFixtureDirectory(library);
   await mkdir(join(h.serverDir,'world/abs_cache'),{recursive:true});
   await copyFile(file,join(h.serverDir,'world/abs_cache',cacheFile));
-  await writeJson(join(library,id+'.json'),{id,displayName:id,cacheFile,contentHash,durationTicks});
+  await writeAudioFixture(join(library,id+'.json'),{id,displayName:id,cacheFile,contentHash,durationTicks});
   return {reference:`lib:phase6d/audio/${id}`,bytes,contentHash,cacheFile,durationTicks};
 }
 

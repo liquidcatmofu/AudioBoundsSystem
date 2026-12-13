@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {access, copyFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {createAudioFixtureDirectory, fileHash, root, writeJson} from '../lib/util.mjs';
+import {createAudioFixtureDirectory, fileHash, root, writeAudioFixture} from '../lib/util.mjs';
 import {harness} from './support.mjs';
 import {observe, playingSource} from './audio-observation.mjs';
 
@@ -37,12 +37,12 @@ export async function audioProbeScenario(context) {
   const cacheFile = 'phase5a-long.ogg';
   await createAudioFixtureDirectory(audioDir);
   await copyFile(fixture, join(serverDir, 'world/abs_cache', cacheFile));
-  await writeJson(join(audioDir, 'long.json'), {id: 'long', displayName: 'Phase 5A', cacheFile, contentHash, durationTicks: 900});
+  await writeAudioFixture(join(audioDir, 'long.json'), {id: 'long', displayName: 'Phase 5A', cacheFile, contentHash, durationTicks: 900});
   const downloaded = join(clientDir, 'abs_client_cache/audio', contentHash + '.ogg');
   await assert.rejects(access(downloaded), {code: 'ENOENT'});
 
   await check('audio-probe-play-and-progress', async () => {
-    await command(`setblock 0 -60 0 abs:speaker{AudioFile:"${reference}",SubtitleEnabled:1b,Subtitle:"${subtitle}"}`);
+    await command(`setblock 0 -60 0 abs:speaker{WorldObjectId:[I;0,0,0,95],WorldObjectOwner:{Kind:"PUBLIC"},OwnershipRevision:0L,AudioFile:"${reference}",SubtitleEnabled:1b,Subtitle:"${subtitle}"}`);
     await wait(async () => (await a.call('block', {x: 0, y: -60, z: 0, source: 'client'})).id === 'abs:speaker', 'speaker chunk on client');
     await command('setblock -1 -60 0 minecraft:redstone_block');
     let latest;

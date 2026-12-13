@@ -1,6 +1,7 @@
 package io.github.liquidcatmofu.abs.library;
 
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
+import io.github.liquidcatmofu.abs.authorization.OrganizationId;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -165,6 +166,11 @@ public final class ABSLibrary {
         if (first != null) return first;
         if (incomplete)
             throw new IncompleteScan();
+        verifyParents(parents);
+        return create(LibraryFolder.root(owner, name));
+    }
+
+    private static void verifyParents(java.util.Map<String, String> parents) throws IncompleteScan {
         var verified = new java.util.HashSet<String>();
         for (String start : parents.keySet()) {
             var path = new java.util.HashSet<String>();
@@ -173,7 +179,44 @@ public final class ABSLibrary {
             }
             verified.addAll(path);
         }
-        return create(LibraryFolder.root(owner, name));
+    }
+
+    /** Called only by the world transaction, under ManagementState -> ABSLibrary. Never a retirement permit. */
+    public static synchronized void requireDetached(OrganizationId organization, List<LibraryChange> changes)
+            throws IOException {
+        Objects.requireNonNull(organization);
+        if (unavailable || !inconsistent.isEmpty() || !Files.isDirectory(libraryRoot, LinkOption.NOFOLLOW_LINKS))
+            throw new IncompleteScan();
+        for (var change : changes) {
+            if (change.status() == LibraryChange.Status.PENDING
+                    && (organization.equals(change.before().organizationId())
+                    || organization.equals(change.after().organizationId())))
+                throw new IOException("Pending Library association decision: " + change.id());
+        }
+        if (!pending.isEmpty()) throw new IncompleteScan();
+        var parents = new java.util.HashMap<String, String>();
+        try (var entries = Files.newDirectoryStream(libraryRoot)) {
+            for (Path dir : entries) {
+                String id = dir.getFileName().toString();
+                if (id.startsWith(".upload-") && Files.isRegularFile(dir, LinkOption.NOFOLLOW_LINKS)) continue;
+                if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)
+                        || !Files.isRegularFile(dir.resolve("meta.json"), LinkOption.NOFOLLOW_LINKS))
+                    throw new IncompleteScan();
+                var folder = readFolder(id);
+                for (String category : List.of("audio", "tts", "sequences")) {
+                    if (!Files.isDirectory(dir.resolve(category), LinkOption.NOFOLLOW_LINKS)) throw new IncompleteScan();
+                }
+                if (organization.equals(folder.organizationId())) throw new IOException("Linked Library folder: " + id);
+                parents.put(id, folder.parentId());
+            }
+        } catch (java.nio.file.DirectoryIteratorException failed) {
+            throw failed.getCause();
+        }
+        verifyParents(parents);
+        for (var change : changes) {
+            if (change.status() == LibraryChange.Status.COMPLETE && change.after().isRoot()
+                    && !parents.containsKey(change.after().id())) throw new IncompleteScan();
+        }
     }
 
     public static synchronized LibraryFolder createSubFolder(LibraryFolder parent, String name) throws IOException {

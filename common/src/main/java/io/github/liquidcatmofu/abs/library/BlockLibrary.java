@@ -1,12 +1,9 @@
 package io.github.liquidcatmofu.abs.library;
 
-import io.github.liquidcatmofu.abs.audio.AudioContent;
 import io.github.liquidcatmofu.abs.authorization.ManagementState;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectAccessPolicy;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
 
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
@@ -16,7 +13,7 @@ import static io.github.liquidcatmofu.abs.library.FolderAccess.Permission.READ;
 
 /** One authorization boundary for configuration, queue expansion, starts and new deliveries. */
 public final class BlockLibrary {
-    public record Media(Path path, String hash, String name) {}
+    public record Media(Path path, String hash, String name, long durationTicks) {}
     public record Track(String ref, String sequence, int index) {
         public Track(String ref) { this(ref, null, -1); }
     }
@@ -96,15 +93,16 @@ public final class BlockLibrary {
 
     public Media audio(String ref, WorldObjectOwner owner) {
         String[] parts = require(ref, owner);
-        Media media = switch (parts[1]) {
+        return switch (parts[1]) {
             case "audio" -> LibraryAudio.load(parts[0], parts[2]).flatMap(e -> LibraryAudio.cacheFilePath(e)
-                    .map(path -> new Media(path, e.contentHash, e.displayName))).orElseThrow(LibraryAccess.Denied::new);
+                    .filter(path -> PreparedMedia.verified(path, e.contentHash, e.durationTicks, e.playbackVerification))
+                    .map(path -> new Media(path, e.contentHash, e.displayName, e.durationTicks)))
+                    .orElseThrow(LibraryAccess.Denied::new);
             case "tts" -> LibraryTts.load(parts[0], parts[2]).flatMap(e -> LibraryTts.cacheFilePath(e)
-                    .map(path -> new Media(path, e.contentHash, e.displayName))).orElseThrow(LibraryAccess.Denied::new);
+                    .filter(path -> PreparedMedia.verified(path, e.contentHash, e.durationTicks, e.playbackVerification))
+                    .map(path -> new Media(path, e.contentHash, e.displayName, e.durationTicks)))
+                    .orElseThrow(LibraryAccess.Denied::new);
             default -> throw new LibraryAccess.Denied();
         };
-        if (!AudioContent.isSha256(media.hash()) || !Files.isRegularFile(media.path(), LinkOption.NOFOLLOW_LINKS)
-                || !AudioContent.hasOggHeader(media.path())) throw new LibraryAccess.Denied();
-        return media;
     }
 }
