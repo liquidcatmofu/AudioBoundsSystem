@@ -371,10 +371,6 @@ public final class ABSGameTests {
     }
 
     private static AudioFixture createAudioFixture(UUID owner, String audioId, int durationTicks) throws Exception {
-        // Enable only the rollout switch in this isolated JVM. Use normal ownership and READ checks.
-        var rollout = ABSLibrary.class.getDeclaredField("published");
-        rollout.setAccessible(true);
-        rollout.setBoolean(null, true);
         var folder = LibraryFolder.root(owner, "GameTest");
         String folderId = folder.id();
         Path dir = Files.createDirectory(ABSLibrary.getRoot().resolve(folderId));

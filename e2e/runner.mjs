@@ -14,7 +14,6 @@ import {executeSession,installInterrupts,describeError} from './lib/lifecycle.mj
 import {withRunLock} from './lib/lock.mjs';
 import {prepareTool,prepareAbs,javaBin} from './prepare.mjs';
 import {minimalScenario} from './scenarios/minimal.mjs';
-import {observe as observeFixture} from './scenarios/audio-observation.mjs';
 import {audioProbeScenario} from './scenarios/audio-probe.mjs';
 import {audioScenario} from './scenarios/audio.mjs';
 import {dimensionScenario} from './scenarios/dimension.mjs';
@@ -172,7 +171,7 @@ async function run(args,signals) {
         new Promise((_,reject)=>{listener=addAbortListener(runSignal,()=>reject(runSignal.reason));})]);
     } finally {listener?.[Symbol.dispose]();}
   }
-  const context=()=>({server:clients.server,a:clients['client-a'],b:clients['client-b'],signal:runSignal,record,assertRunning:()=>{runSignal.throwIfAborted();scope.assertRunning();},order:args.order,serverDir:managed.server.launch.cwd,clientDirs:{a:managed['client-a']?.launch.cwd,b:managed['client-b']?.launch.cwd},provider,connectClient,controlProgress:value=>{partialControl=value;}});
+  const context=()=>({persistence:fixture==='persistence',server:clients.server,a:clients['client-a'],b:clients['client-b'],signal:runSignal,record,assertRunning:()=>{runSignal.throwIfAborted();scope.assertRunning();},order:args.order,serverDir:managed.server.launch.cwd,clientDirs:{a:managed['client-a']?.launch.cwd,b:managed['client-b']?.launch.cwd},provider,connectClient,controlProgress:value=>{partialControl=value;}});
   try {
     await validateInputs();
     const ports=singleClient?[25665,25698,25699]:[25665,25698,25699,25700];
@@ -193,12 +192,6 @@ async function run(args,signals) {
             await writeFile(join(config,'abs-tts.toml'),provider.config);
           }
           await start('server');await setEnvironment(harness(context()));
-          if (['audio','dimension','audio-probe',...waveSuites].includes(fixture)) {
-            const h = harness(context());
-            const setup = await observeFixture(h.serverDir,h.wait,'library-fixture');
-            if (!setup.fixture) throw Error('Static Library fixture setup failed');
-            record({fixture, staticLibraryRollout:'isolated test server only'});
-          }
           if(args['server-only']){await verifyEnvironment(harness(context()),false);return {serverOnly:true};}
           await start('client-a');
           if(!singleClient)await start('client-b');

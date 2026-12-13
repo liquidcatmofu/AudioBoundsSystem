@@ -132,7 +132,7 @@ try {await withRunLock(join(stateRoot,'run.lock'),async()=>{
           await createAudioFixtureDirectory(metadata);
           await copyFile(source,join(serverDir,'world/abs_cache/compat.ogg'));
           await writeAudioFixture(join(metadata,'tone.json'),{id:'tone',displayName:'Compatibility',cacheFile:'compat.ogg',contentHash:hash,durationTicks:900});
-          await command('setblock 0 -60 0 abs:speaker{AudioFile:"lib:compat/audio/tone"}');
+          await command('setblock 0 -60 0 abs:speaker{WorldObjectId:[I;0,0,0,94],WorldObjectOwner:{Kind:"PUBLIC"},OwnershipRevision:0L,AudioFile:"lib:compat/audio/tone"}');
           for(const player of players)await command(`tp ${player.name} 1.5 -60 2.5`);
           await command('setblock -1 -60 0 minecraft:redstone_block');
           for(const [index,dir] of clientDirs.entries())await until(async()=>{

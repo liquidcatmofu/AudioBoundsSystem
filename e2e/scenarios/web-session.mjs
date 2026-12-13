@@ -11,8 +11,8 @@ export async function localRequest(origin, path, {cookie, timeoutMs = 10000, ...
   }
 }
 
-export async function openWebUi(h, clientDir, previousCookie) {
-  await h.playerCommand(h.a, 'abs ui');
+export async function openWebUi(h, clientDir, previousCookie, player = h.a) {
+  await h.playerCommand(player, 'abs ui');
   const {port, token} = await h.wait(async () => {
     const snapshot = await observe(clientDir, h.wait, 'web-session');
     return snapshot.ready && 'abs_local=' + snapshot.token !== previousCookie && snapshot;
@@ -58,4 +58,14 @@ export async function verifyWebSession(h, clientDir) {
   assert.equal((await localRequest(reconnected.origin, '/api/library', {cookie:rotated.cookie})).status, 401);
   assert.equal((await reconnected.request('/api/library')).status, 200);
   return reconnected;
+}
+
+export async function ownedRoot(web, uuid) {
+  const response = await web.request('/api/library');
+  assert.equal(response.status, 200);
+  const folders = await response.json();
+  const folder = folders.filter(item => item.root && item.ownerUuid === uuid)
+    .sort((a,b) => a.id.localeCompare(b.id))[0];
+  assert(folder, 'owned root missing');
+  return folder;
 }

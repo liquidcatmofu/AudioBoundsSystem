@@ -57,7 +57,6 @@ class LibraryPublicationTest {
     }
 
     @AfterEach void stop() {
-        ABSLibrary.published = false;
         SpeechAuthorizationServiceRegistry.clear(service);
         ManagementState.resetForTests(Clock.systemUTC());
     }
@@ -71,13 +70,12 @@ class LibraryPublicationTest {
         return BlockLibrary.locked(null, false, check -> check.audio(ref, subject));
     }
 
-    @Test void rolloutSetterAndCurrentBlockAreThreeIndependentChecks() throws Exception {
+    @Test void setterAndCurrentBlockAreIndependentChecks() throws Exception {
         String ref = playable();
         var personal = WorldObjectOwner.personal(owner);
         var stranger = UUID.randomUUID();
         var unrelated = WorldObjectOwner.personal(stranger);
-        assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, personal));
-        ABSLibrary.published = true;
+        assertNotNull(resolve(ref, personal));
         assertNotNull(BlockLibrary.locked(member, false, check -> check.audio(ref, personal)));
         assertThrows(LibraryAccess.Denied.class, () ->
                 BlockLibrary.locked(stranger, false, check -> check.audio(ref, personal)));
@@ -95,7 +93,6 @@ class LibraryPublicationTest {
     }
 
     @Test void onlyVerifiedGenerationsCanStart() throws Exception {
-        ABSLibrary.published = true;
         var subject = WorldObjectOwner.personal(owner);
         var entry = upload((path, ext) -> OGG);
         var ref = LibraryRef.of(folder.id(), "audio", entry.id);
@@ -121,13 +118,13 @@ class LibraryPublicationTest {
         Files.writeString(metadata, original.toString());
         Files.write(resolve(ref, subject).path(), java.util.Arrays.copyOf(OGG, 12));
         assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, subject));
-        var invalid = upload((path, ext) -> java.util.Arrays.copyOf(OGG, 4));
-        assertThrows(LibraryAccess.Denied.class, () -> resolve(LibraryRef.of(folder.id(), "audio", invalid.id), subject));
+        int count = LibraryAudio.list(folder.id()).size();
+        assertThrows(IOException.class, () -> upload((path, ext) -> java.util.Arrays.copyOf(OGG, 4)));
+        assertEquals(count, LibraryAudio.list(folder.id()).size());
     }
 
     @Test void organizationExecutionDoesNotBorrowOthersAndArchiveRetainsRead() throws Exception {
         String ref = playable();
-        ABSLibrary.published = true;
         var company = WorldObjectOwner.organization(org);
         var second = new OrganizationId("other");
         management.create(op, true, second, "Other");
@@ -160,7 +157,6 @@ class LibraryPublicationTest {
 
     @Test void sequenceAndEveryTargetMustAuthorizeTheActualStep() throws Exception {
         String ref = playable();
-        ABSLibrary.published = true;
         var step = new SequenceStep();
         step.audioRef = ref;
         var sequence = LibrarySequence.create(folder.parentId(), "Show", List.of(step), owner);
@@ -192,12 +188,11 @@ class LibraryPublicationTest {
     }
 
     @Test void staticTtsResynthesisKeepsTheOldGenerationUntilNewAccessIsAuthorized() throws Exception {
-        ABSLibrary.published = true;
         TTSBridge bridge = new TTSBridge() {
             public boolean isAvailable() { return true; }
             public List<TTSEngine> listEngines() { return List.of(); }
             public byte[] synthesize(TTSSynthesisRequest request) {
-                return ogg(request.text.length());
+                return request.text.equals("broken") ? java.util.Arrays.copyOf(OGG, 4) : ogg(request.text.length());
             }
         };
         var request = new TTSSynthesisRequest();
@@ -207,6 +202,14 @@ class LibraryPublicationTest {
         var subject = WorldObjectOwner.organization(org);
         String ref = LibraryRef.of(folder.id(), "tts", entry.id);
         var first = resolve(ref, subject);
+        request.text = "broken";
+        for (String id : new String[] {null, entry.id}) {
+            assertThrows(IOException.class, () -> LibraryTts.synthesize(admin, ticket, id, "Broken", request, "", bridge));
+            assertEquals(1, LibraryTts.list(folder.id()).size());
+            assertEquals(first, resolve(ref, subject));
+            assertEquals("first", LibraryTts.load(folder.id(), entry.id).orElseThrow().text);
+            assertArrayEquals(ogg(5), Files.readAllBytes(first.path()));
+        }
         request.text = "second";
         LibraryTts.synthesize(admin, ticket, entry.id, "Second", request, "", bridge);
         var second = resolve(ref, subject);
@@ -219,7 +222,6 @@ class LibraryPublicationTest {
 
     @Test void ownerTransferFencesPlaybackEvenWhenTheAudioIsCached() throws Exception {
         String ref = playable();
-        ABSLibrary.published = true;
         var ownerBlock = WorldObjectOwner.personal(owner);
         var cached = resolve(ref, ownerBlock).path();
         var operator = new LibraryChanges(new LibraryAccess(member, () -> true), x -> true, x -> "New",

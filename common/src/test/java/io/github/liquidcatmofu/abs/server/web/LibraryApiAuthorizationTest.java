@@ -64,7 +64,7 @@ class LibraryApiAuthorizationTest {
 
     private String call(UUID session, String method, String path, String body, int status) throws Exception {
         var exchange = request(session, method, path, body);
-        api.dispatch(exchange, true);
+        api.handle(exchange);
         String result = new String(exchange.responseBytes(), StandardCharsets.UTF_8);
         assertEquals(status, exchange.getResponseCode(), result);
         return result;
@@ -125,14 +125,14 @@ class LibraryApiAuthorizationTest {
         }
     }
 
-    @Test void publicationSessionAndCsrfRemainIndependentGates() throws Exception {
+    @Test void normalHandlerChecksSessionAndCsrf() throws Exception {
         var exchange = request(ownerSession, "GET", "", "");
         api.handle(exchange);
-        assertEquals(503, exchange.getResponseCode());
-        assertTrue(ABSLibrary.listAccessible(owner, true).isEmpty());
+        assertEquals(200, exchange.getResponseCode());
+        assertFalse(ABSLibrary.listAccessible(owner, true).isEmpty());
         exchange = request(ownerSession, "PATCH", "/" + child, "{\"displayName\":\"wrong\"}");
         exchange.getRequestHeaders().remove(WebAuthHelper.CSRF_HEADER);
-        api.dispatch(exchange, true);
+        api.handle(exchange);
         assertEquals(403, exchange.getResponseCode());
         WebSessionStore.invalidate(ownerSession);
         call(ownerSession, "GET", "", "", 401);
@@ -256,7 +256,7 @@ class LibraryApiAuthorizationTest {
         });
         String path = "/" + child + "/audio/tone";
         var exchange = request(ownerSession, "DELETE", path, "");
-        failing.dispatch(exchange, true);
+        failing.handle(exchange);
         assertTrue(attempted.get());
         assertEquals(200, exchange.getResponseCode());
         assertEquals("{\"deleted\":true}", new String(exchange.responseBytes(), StandardCharsets.UTF_8));
@@ -306,7 +306,7 @@ class LibraryApiAuthorizationTest {
             public List<TTSEngine> listEngines() { return List.of(); }
             public byte[] synthesize(TTSSynthesisRequest request) {
                 WebSessionStore.invalidate(ownerSession);
-                return new byte[]{'O','g','g','S',7};
+                return io.github.liquidcatmofu.abs.audio.OggFixture.ogg(1);
             }
         });
         call(ownerSession, "POST", "/" + child + "/tts", tts("private"), 404);

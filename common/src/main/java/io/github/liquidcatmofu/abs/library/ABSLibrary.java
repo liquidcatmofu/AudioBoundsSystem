@@ -61,19 +61,16 @@ public final class ABSLibrary {
         });
     }
 
-    static volatile boolean published;
-
     private ABSLibrary() {}
 
     public static synchronized void init(Path serverDir) {
-        published = false;
         libraryRoot = serverDir.resolve("abs_library");
         unavailable = false;
         inconsistent.clear();
         fence(List.of());
         try {
             Files.createDirectories(libraryRoot);
-            // Diagnose incompatible folders even while normal Library requests are gated.
+            // Diagnose incompatible folders.
             try (Stream<Path> dirs = Files.list(libraryRoot)) {
                 dirs.filter(Files::isDirectory).forEach(dir -> loadFolder(dir.getFileName().toString()));
             }
@@ -81,9 +78,6 @@ public final class ABSLibrary {
             AudioBoundsSystem.LOGGER.error("ABS: failed to initialize abs_library", e);
         }
     }
-
-    /** Publication stays closed through M and release review. Authorization is always mandatory. */
-    public static boolean isPublished() { return published; }
 
     public static synchronized void invalidateViews() { generation++; }
 
@@ -244,7 +238,7 @@ public final class ABSLibrary {
     }
 
     public static FolderAccess access(LibraryFolder folder, UUID player, boolean operator) {
-        if (!isPublished() || folder == null || player == null) return FolderAccess.DENIED;
+        if (folder == null || player == null) return FolderAccess.DENIED;
         try {
             return new LibraryAccess(player, () -> operator).begin(folder.id(), FolderAccess.Permission.READ).access();
         } catch (IOException | LibraryAccess.Denied unavailable) {
@@ -253,7 +247,7 @@ public final class ABSLibrary {
     }
 
     public static List<LibraryFolder> listAccessible(UUID player, boolean operator) {
-        if (!isPublished() || player == null) return List.of();
+        if (player == null) return List.of();
         try {
             return new LibraryAccess(player, () -> operator).list();
         } catch (IOException | LibraryAccess.Denied unavailable) {

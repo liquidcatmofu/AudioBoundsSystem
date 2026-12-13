@@ -141,7 +141,7 @@ class LibraryFolderMetadataTest {
     }
 
     @Test
-    void stagedMetadataIsNotPublishedEvenToOperator() throws IOException {
+    void unverifiedAudioCannotPlayEvenForOperator() throws IOException {
         var root = createRoot();
         ServerAudioCache.init(world);
         Files.writeString(metadata.resolveSibling("audio").resolve("tone.json"),
@@ -149,9 +149,9 @@ class LibraryFolderMetadataTest {
         Files.writeString(ServerAudioCache.getDirectory().resolve("tone.ogg"), "fixture");
         String ref = LibraryRef.of(root.id(), "audio", "tone");
         assertTrue(LibraryAudio.load(root.id(), "tone").isPresent());
-        assertFalse(ABSLibrary.isPublished());
-        assertEquals(FolderAccess.DENIED, ABSLibrary.access(root, owner, true));
-        assertTrue(ABSLibrary.listAccessible(owner, true).isEmpty());
+        assertTrue(ABSLibrary.listAccessible(owner, true).contains(root));
+        assertThrows(LibraryAccess.Denied.class, () -> BlockLibrary.locked(owner, true,
+                check -> check.audio(ref, io.github.liquidcatmofu.abs.authorization.WorldObjectOwner.personal(owner))));
     }
 
     private JsonObject json() throws IOException {

@@ -18,18 +18,17 @@ import java.util.UUID;
 record PreparedMedia(Path staging, String fileName, String hash, long duration, String verification) implements AutoCloseable {
     static PreparedMedia stage(String id, byte[] ogg) throws IOException {
         AudioContent.requireOgg(ogg);
+        if (ogg.length > AudioTransferService.MAX_AUDIO_BYTES) throw new IOException("Audio exceeds transfer limit");
+        long ticks = OggAudioDuration.readDurationTicks(ogg);
         String hash = AudioContent.sha256(ogg);
         Path temp = Files.createTempFile(ServerAudioCache.getDirectory(), ".abs-", ".tmp");
         try {
             AtomicFiles.write(temp, ogg);
-            long ticks;
-            try {
-                ticks = OggAudioDuration.readDurationTicks(ogg);
-            } catch (IOException missingDuration) {
-                ticks = 0;
-            }
             String file = id + "-" + hash.substring(0, 16) + "-" + UUID.randomUUID() + ".ogg";
-            return new PreparedMedia(temp, file, hash, ticks, verification(temp, file, hash, ticks));
+            String stamp = verification(temp, file, hash, ticks);
+            if (stamp == null || !AudioContent.isSha256(hash) || Files.size(temp) != ogg.length)
+                throw new IOException("Unverifiable audio generation");
+            return new PreparedMedia(temp, file, hash, ticks, stamp);
         } catch (IOException | RuntimeException failed) {
             Files.deleteIfExists(temp);
             throw failed;
@@ -58,6 +57,8 @@ record PreparedMedia(Path staging, String fileName, String hash, long duration, 
         Path playable = staging.resolveSibling(fileName);
         Files.move(staging, playable);
         try {
+            if (!verified(playable, hash, duration, verification))
+                throw new IOException("Published audio generation differs from staging");
             AtomicFiles.writeString(metadata, json, StandardCharsets.UTF_8);
         } catch (IOException failure) {
             Files.deleteIfExists(playable);

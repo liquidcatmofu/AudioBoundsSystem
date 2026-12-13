@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {fileHash, root} from '../lib/util.mjs';
 import {harness} from './support.mjs';
 import {markAudioBoundary, observe, playingSource} from './audio-observation.mjs';
-import {openWebUi} from './web-session.mjs';
+import {openWebUi, ownedRoot} from './web-session.mjs';
 
 const primary = {dimension: 'minecraft:overworld', x: 0, y: -60, z: 0};
 const secondary = {...primary, x: 3};
@@ -16,9 +16,7 @@ async function registerAudio(h, clientDir) {
   const actor = (await h.server.call('players')).players.find(p => p.name === 'PlayerOne');
   assert(actor && !actor.op);
   const web = await openWebUi(h, clientDir);
-  const folders = await (await web.request('/api/library')).json();
-  const folder = folders.find(item => item.root && item.ownerUuid === actor.uuid);
-  assert(folder, 'owned root was not created');
+  const folder = await ownedRoot(web, actor.uuid);
   const endpoint = '/api/library/' + folder.id + '/audio';
   const entries = [];
   for (const name of ['long', 'alternate']) {

@@ -35,7 +35,7 @@ public final class BlockLibrary {
     }
 
     private String[] require(String ref, WorldObjectOwner owner) {
-        if (!ABSLibrary.isPublished() || !LibraryRef.isLibRef(ref)) throw new LibraryAccess.Denied();
+        if (!LibraryRef.isLibRef(ref)) throw new LibraryAccess.Denied();
         String[] parts = ref.substring(LibraryRef.PREFIX.length()).split("/", -1);
         if (parts.length != 3 || !ABSLibrary.isSafeId(parts[2])) throw new LibraryAccess.Denied();
         var folder = configuring ? view.require(parts[0], READ).folder() : view.checked(parts[0]);

@@ -5,7 +5,7 @@ import {fileHash} from '../lib/util.mjs';
 import {configureSpeaker} from './audio.mjs';
 import {observe, playingSource} from './audio-observation.mjs';
 import {harness} from './support.mjs';
-import {verifyWebSession} from './web-session.mjs';
+import {ownedRoot, verifyWebSession} from './web-session.mjs';
 
 const target = {dimension:'minecraft:overworld', x:0, y:-60, z:0};
 const requestHeaders = {'Content-Type':'application/json', 'X-ABS-CSRF':'1'};
@@ -18,6 +18,7 @@ export async function integrationScenario(context) {
   const web = await h.check('webui-access-rotation-and-disconnect', () => verifyWebSession(h, dir));
   const actor = (await h.server.call('players')).players.find(player=>player.name==='PlayerOne');
   assert(actor && !actor.op);
+  const rootId = (await ownedRoot(web, actor.uuid)).id;
   const synthesis = async (folder, text) => web.request(`/api/library/${folder}/tts`, {
     method:'POST', timeoutMs:90000, headers:requestHeaders,
     body:JSON.stringify({engineId:'voicevox', speakerId:'1', text, displayName:'Phase5 TTS', params:{speedScale:1.2}}),
@@ -31,12 +32,12 @@ export async function integrationScenario(context) {
     assert(catalog.installed && catalog.available);
     assert.deepEqual(catalog.engines.map(engine=>engine.id), ['voicevox']);
     for (const [text, status] of [['provider error',502], ['provider timeout',504]]) {
-      const response = await synthesis(actor.uuid, text);
+      const response = await synthesis(rootId, text);
       assert.equal(response.status,status);
       assert(!(await response.text()).includes('provider diagnostic sentinel'), 'Provider body must stay private');
       assert(provider.requests.some(request=>request.kind==='query' && request.text===text));
     }
-    const response = await synthesis(actor.uuid, normalText);
+    const response = await synthesis(rootId, normalText);
     assert.equal(response.status,201);
     entry = await response.json();
     assert.match(entry.contentHash, /^[a-f0-9]{64}$/);
@@ -47,11 +48,11 @@ export async function integrationScenario(context) {
       [{kind:'synthesis',speaker:'1',speedScale:1.2}]);
   });
   await h.check('tts-library-and-provider-cache-reuse', async () => {
-    const repeated = await synthesis(actor.uuid, normalText);
+    const repeated = await synthesis(rootId, normalText);
     assert.equal(repeated.status,200);
     assert.equal((await repeated.json()).id,entry.id);
     const folder = await web.request('/api/library', {method:'POST',headers:requestHeaders,
-      body:JSON.stringify({parentId:actor.uuid,displayName:'Phase5 cache'})});
+      body:JSON.stringify({parentId:rootId,displayName:'Phase5 cache'})});
     assert.equal(folder.status,201);
     const created = await synthesis((await folder.json()).id, normalText);
     assert.equal(created.status,201);
@@ -65,7 +66,7 @@ export async function integrationScenario(context) {
   await h.check('tts-delivery-playback-and-subtitles', async () => {
     await h.command('tp PlayerOne 1.5 -60 2.5');
     await h.playerCommand(h.a, 'abs ownership place personal');
-    await configureSpeaker(h,target,{...entry,reference:`lib:${actor.uuid}/tts/${entry.id}`});
+    await configureSpeaker(h,target,{...entry,reference:`lib:${rootId}/tts/${entry.id}`});
     const cached = join(dir,'abs_client_cache/audio',entry.contentHash+'.ogg');
     await assert.rejects(access(cached),{code:'ENOENT'});
     await h.command('setblock 0 -60 -1 minecraft:redstone_block');

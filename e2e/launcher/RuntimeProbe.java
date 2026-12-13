@@ -9,7 +9,7 @@ import java.util.Arrays;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-/** Test-only observations and isolated fixture setup dispatched through MCTest's game threads. */
+/** Read-only, test-only observations dispatched through MCTest's game threads. */
 public final class RuntimeProbe {
     private static Object call(Object value,String method) throws Exception {return value.getClass().getMethod(method).invoke(value);}
     private static String q(Object value) {return "\""+String.valueOf(value).replace("\\","\\\\").replace("\"","\\\"").replace("\n","\\n").replace("\r","\\r")+"\"";}
@@ -261,7 +261,6 @@ public final class RuntimeProbe {
                         boolean volume=client && Boolean.getBoolean("abs.e2e.audioControl")
                             && requestParts.length==4 && requestParts[1].equals("audio-volume");
                         boolean web=client && requestParts.length==2 && requestParts[1].equals("web-session");
-                        boolean library=!client && requestParts.length==2 && requestParts[1].equals("library-fixture");
                         boolean boundary=!client && requestParts.length>1 && requestParts[1].equals("audio-boundary");
                         String nonce=requestParts[0];
                         if(!nonce.equals(previous)) {
@@ -270,14 +269,6 @@ public final class RuntimeProbe {
                                 Class<?> bridge=Class.forName(client?"com.coolerpromc.mctest.rpc.ClientThread":"com.coolerpromc.mctest.dedicated.ServerThread",true,serverThread.getContextClassLoader());
                                 Supplier<Object> read=()->{
                                     try {
-                                        if(library){
-                                            // Same rollout gate as GameTest. Never bypass a resource or block permission.
-                                            var type=bridge.getClassLoader().loadClass(ABS+"library.ABSLibrary");
-                                            var gate=type.getDeclaredField("published");
-                                            gate.setAccessible(true);
-                                            gate.setBoolean(null,true);
-                                            return "{\"nonce\":"+q(nonce)+",\"fixture\":true}";
-                                        }
                                         if(audio)return client?clientAudio(bridge,nonce,calibration,bounds):serverAudio(bridge,nonce,requestParts);
                                         if(volume)return audioVolume(bridge,nonce,requestParts);
                                         if(web)return localWebSession(bridge,nonce);
@@ -300,7 +291,7 @@ public final class RuntimeProbe {
                                 if(snapshot instanceof CompletableFuture<?> pending)snapshot=pending.get(2,TimeUnit.SECONDS);
                                 result=String.valueOf(snapshot);
                             } catch(Exception error) {result="{\"nonce\":"+q(nonce)+",\"error\":"+q(error.toString())+"}";}
-                            String response=(audio||web||boundary||volume||library) && nonce.matches("[0-9a-f-]{36}")
+                            String response=(audio||web||boundary||volume) && nonce.matches("[0-9a-f-]{36}")
                                 ?"runtime-probe-"+nonce+(web?".private":".json")
                                 :web?"runtime-probe.private":"runtime-probe.json";
                             Path temp=Path.of(response+".tmp");Files.writeString(temp,result+"\n");Files.move(temp,Path.of(response),StandardCopyOption.REPLACE_EXISTING);

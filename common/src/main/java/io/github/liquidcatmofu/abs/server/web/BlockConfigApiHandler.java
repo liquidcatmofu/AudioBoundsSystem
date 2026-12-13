@@ -11,7 +11,6 @@ import io.github.liquidcatmofu.abs.blockentity.AudioControllerBlockEntity;
 import io.github.liquidcatmofu.abs.blockentity.SpeakerBlockEntity;
 import io.github.liquidcatmofu.abs.config.SpeakerTomlConfig;
 import io.github.liquidcatmofu.abs.config.AudioControllerTomlConfig;
-import io.github.liquidcatmofu.abs.library.ABSLibrary;
 import io.github.liquidcatmofu.abs.library.LibraryAccess;
 import io.github.liquidcatmofu.abs.library.LibraryRef;
 import io.github.liquidcatmofu.abs.server.BlockSettings;
@@ -178,7 +177,7 @@ public class BlockConfigApiHandler implements HttpHandler {
 
     /** lib: 参照から音声エントリの displayName を取得する。解決できなければ空文字を返す。 */
     private String resolveAudioDisplayName(String ref, UUID playerUuid) {
-        if (!ABSLibrary.isPublished() || !LibraryRef.isLibRef(ref)) return "";
+        if (!LibraryRef.isLibRef(ref)) return "";
         try {
             return new LibraryAccess(playerUuid, () -> isOp(playerUuid)).viewForRead().displayName(ref);
         } catch (LibraryAccess.Denied hidden) {

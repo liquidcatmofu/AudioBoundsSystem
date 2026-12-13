@@ -401,7 +401,6 @@ public final class ABSNetwork {
                 Player player = ctx.getPlayer();
                 if (!(player instanceof ServerPlayer sp)) return;
                 boolean isOp = sp.getServer().getPlayerList().isOp(sp.getGameProfile());
-                if (!ABSLibrary.isPublished()) return;
                 LibraryAccess.View view = new LibraryAccess(player.getUUID(), () -> isOp).viewForRead();
                 if (!view.readable(folderId)) return;
 

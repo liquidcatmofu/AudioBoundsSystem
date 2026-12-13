@@ -66,10 +66,6 @@ public final class LibraryApiHandler implements HttpHandler {
 
     @Override
     public void handle(HttpExchange exchange) throws IOException {
-        dispatch(exchange, ABSLibrary.isPublished());
-    }
-
-    void dispatch(HttpExchange exchange, boolean published) throws IOException {
         UUID token = WebAuthHelper.extractSessionToken(exchange).orElse(null);
         UUID player = WebSessionStore.getPlayerUuid(token).orElse(null);
         if (player == null) {
@@ -77,10 +73,6 @@ public final class LibraryApiHandler implements HttpHandler {
             return;
         }
         if (!WebAuthHelper.validateMutationHeader(exchange)) return;
-        if (!published) {
-            sendError(exchange, 503, "Static Library unavailable pending authorization rollout");
-            return;
-        }
         LibraryAccess actor = new LibraryAccess(player, () -> {
             if (WebSessionStore.getPlayerUuid(token).filter(player::equals).isEmpty()) throw new LibraryAccess.Denied();
             return online.apply(player).operator();
