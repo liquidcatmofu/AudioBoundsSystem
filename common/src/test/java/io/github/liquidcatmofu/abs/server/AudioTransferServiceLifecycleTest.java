@@ -10,6 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AudioTransferServiceLifecycleTest {
+    private static UUID token(Path file, UUID player) {
+        var session = SpeakerPlaybackSession.start("ref", file, "hash", 80, 0, 0, "", "");
+        return TokenStore.generate(net.minecraft.core.BlockPos.ZERO, session, player);
+    }
+
     @AfterEach
     void stopService() {
         AudioTransferService.stop();
@@ -35,11 +40,11 @@ class AudioTransferServiceLifecycleTest {
     void stoppingServiceRevokesOutstandingTransferTokens() {
         AudioTransferService.start();
         UUID player = UUID.randomUUID();
-        UUID token = AudioTransferService.generateToken(Path.of("audio.ogg"), player);
+        UUID token = token(Path.of("audio.ogg"), player);
 
         AudioTransferService.stop();
 
-        assertTrue(TokenStore.consume(token, player).isEmpty());
+        assertTrue(TokenStore.claim(token, player, System.currentTimeMillis()).isEmpty());
     }
 
     @Test
@@ -47,12 +52,12 @@ class AudioTransferServiceLifecycleTest {
         AudioTransferService.start();
         UUID disconnected = UUID.randomUUID();
         UUID connected = UUID.randomUUID();
-        UUID disconnectedToken = AudioTransferService.generateToken(Path.of("left.ogg"), disconnected);
-        UUID connectedToken = AudioTransferService.generateToken(Path.of("stayed.ogg"), connected);
+        UUID disconnectedToken = token(Path.of("left.ogg"), disconnected);
+        UUID connectedToken = token(Path.of("stayed.ogg"), connected);
 
         AudioTransferService.playerDisconnected(disconnected);
 
-        assertTrue(TokenStore.consume(disconnectedToken, disconnected).isEmpty());
-        assertTrue(TokenStore.consume(connectedToken, connected).isPresent());
+        assertTrue(TokenStore.claim(disconnectedToken, disconnected, System.currentTimeMillis()).isEmpty());
+        assertTrue(TokenStore.claim(connectedToken, connected, System.currentTimeMillis()).isPresent());
     }
 }

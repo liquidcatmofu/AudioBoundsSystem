@@ -1,7 +1,7 @@
 package io.github.liquidcatmofu.abs.blockentity;
 
-import io.github.liquidcatmofu.abs.AudioBoundsSystem;
-import io.github.liquidcatmofu.abs.audio.OggAudioDuration;
+import io.github.liquidcatmofu.abs.library.BlockLibrary;
+import io.github.liquidcatmofu.abs.library.LibraryAccess;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectIdentity;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectAccessPolicy;
@@ -9,9 +9,6 @@ import io.github.liquidcatmofu.abs.data.ControllerRetriggerMode;
 import io.github.liquidcatmofu.abs.data.RedstoneMode;
 import io.github.liquidcatmofu.abs.init.ABSBlockEntities;
 import io.github.liquidcatmofu.abs.library.LibraryRef;
-import io.github.liquidcatmofu.abs.library.ABSLibrary;
-import io.github.liquidcatmofu.abs.library.LibrarySequence;
-import io.github.liquidcatmofu.abs.server.AudioTransferService;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -23,9 +20,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -89,6 +83,8 @@ public class AudioControllerBlockEntity extends BlockEntity implements OwnedWorl
         return worldObjectIdentity;
     }
 
+    public boolean ownershipReady() { return !needsOwnershipReconciliation; }
+
     public void initializePersonalOwnership(UUID playerId) {
         initializeOwnership(WorldObjectOwner.personal(playerId));
     }
@@ -98,6 +94,7 @@ public class AudioControllerBlockEntity extends BlockEntity implements OwnedWorl
             throw new IllegalStateException("controller ownership is already initialized");
         }
         worldObjectIdentity = WorldObjectIdentity.placed(owner);
+        needsOwnershipReconciliation = false;
         setChanged();
     }
 
@@ -167,7 +164,7 @@ public class AudioControllerBlockEntity extends BlockEntity implements OwnedWorl
                 stopPlayback(level);
                 return;
             }
-            case RESTART -> stopPlayback(level);
+            case RESTART -> stopQueue();
             case START -> {
             }
             case NONE -> throw new IllegalStateException("Trigger transition cannot be NONE");
@@ -191,8 +188,15 @@ public class AudioControllerBlockEntity extends BlockEntity implements OwnedWorl
             return;
         }
 
-        activeQueue = ControllerQueuePlan.expand(queue, (folder, id) ->
-                ABSLibrary.canResolve(folder) ? LibrarySequence.load(folder, id) : java.util.Optional.empty());
+        if (!ownershipReady() || worldObjectIdentity == null) { stopQueue(); return; }
+        try {
+            activeQueue = BlockLibrary.locked(null, false, access ->
+                    ControllerQueuePlan.expand(queue, (folder, id) -> java.util.Optional.of(
+                            access.expand(LibraryRef.of(folder, "sequence", id), worldObjectIdentity.owner(), List.of()))));
+        } catch (LibraryAccess.Denied denied) {
+            stopQueue();
+            return;
+        }
         activeQueueIndex = 0;
         activeQueueHadPlayableTrack = false;
         pendingRestartSignal = 0;
@@ -208,7 +212,8 @@ public class AudioControllerBlockEntity extends BlockEntity implements OwnedWorl
                 continue;
             }
 
-            int durationTicks = playTrackOnTargets(level, audioFile);
+            int durationTicks = playTrackOnTargets(level,
+                    new BlockLibrary.Track(audioFile, step.sequence(), step.index()));
             if (durationTicks > 0) {
                 activeQueueHadPlayableTrack = true;
                 nextTrackTick = ControllerQueueTiming.afterTrack(
@@ -224,59 +229,16 @@ public class AudioControllerBlockEntity extends BlockEntity implements OwnedWorl
         }
     }
 
-    private int playTrackOnTargets(ServerLevel level, String audioFile) {
-        if (!AudioTransferService.isRunning()) {
-            return -1;
+    private int playTrackOnTargets(ServerLevel level, BlockLibrary.Track track) {
+        if (!ownershipReady() || worldObjectIdentity == null) return -1;
+        int duration = -1;
+        for (BlockPos offset : targetSpeakerOffsets) {
+            BlockPos pos = worldPosition.offset(offset);
+            if (!level.hasChunkAt(pos) || !(level.getBlockEntity(pos) instanceof SpeakerBlockEntity speaker)) continue;
+            int started = speaker.startTrack(level, track, this);
+            if (started > 0) duration = started;
         }
-
-        Path path = LibraryRef.resolve(audioFile).orElse(null);
-        if (path == null) {
-            AudioBoundsSystem.LOGGER.warn("ABS: Controller at {} could not resolve audio ref: {}", worldPosition, audioFile);
-            return -1;
-        }
-
-        int durationTicks;
-        try {
-            durationTicks = (int) Math.max(1L, OggAudioDuration.readDurationTicks(path));
-        } catch (IOException e) {
-            AudioBoundsSystem.LOGGER.warn("ABS: Controller at {} failed to read duration for {}", worldPosition, path, e);
-            return -1;
-        }
-
-        int startedSpeakers = 0;
-        List<BlockPos> missingTargets = new ArrayList<>();
-        for (BlockPos relativePos : targetSpeakerOffsets) {
-            BlockPos targetPos = worldPosition.offset(relativePos);
-            if (!(level.getBlockEntity(targetPos) instanceof SpeakerBlockEntity speaker)) {
-                missingTargets.add(targetPos);
-                continue;
-            }
-            if (worldObjectIdentity == null || speaker.getWorldObjectIdentity() == null
-                    || !WorldObjectAccessPolicy.linkOwnersCompatible(
-                    worldObjectIdentity.owner(), speaker.getWorldObjectIdentity().owner())) {
-                AudioBoundsSystem.LOGGER.warn(
-                        "ABS: Controller at {} skipped ownership-incompatible Speaker at {}",
-                        worldPosition, targetPos);
-                continue;
-            }
-
-            String previousAudioFile = speaker.getAudioFile();
-            speaker.setAudioFile(audioFile);
-            speaker.startPlaying(level);
-            speaker.setAudioFile(previousAudioFile);
-            startedSpeakers++;
-        }
-
-        if (startedSpeakers == 0) {
-            AudioBoundsSystem.LOGGER.warn(
-                    "ABS: Controller at {} has no valid target speakers for {}. Checked positions: {}",
-                    worldPosition,
-                    audioFile,
-                    missingTargets
-            );
-        }
-
-        return durationTicks;
+        return duration;
     }
 
     private void stopQueue() {
@@ -336,6 +298,7 @@ public class AudioControllerBlockEntity extends BlockEntity implements OwnedWorl
         redstoneMode        = RedstoneMode.fromString(tag.getString(KEY_REDSTONE_MODE));
         retriggerMode       = ControllerRetriggerMode.fromString(tag.getString(KEY_RETRIGGER_MODE));
         worldObjectIdentity = WorldObjectIdentityNbt.load(tag).orElse(null);
+        needsOwnershipReconciliation = true;
     }
 
     public static void serverTick(Level level, BlockPos pos, BlockState state, AudioControllerBlockEntity controller) {
@@ -372,13 +335,13 @@ public class AudioControllerBlockEntity extends BlockEntity implements OwnedWorl
     public CompoundTag getUpdateTag() {
         CompoundTag tag = new CompoundTag();
         saveAdditional(tag);
-        // 表示名はセーブ不要。サーバー側で毎回動的解決してクライアントに送信する
+        // Preserve the update shape without broadcasting private Library names.
         CompoundTag names = new CompoundTag();
-        for (Map.Entry<Integer, List<String>> e : redstoneQueues.entrySet()) {
-            ListTag list = new ListTag();
-            for (String ref : e.getValue()) list.add(StringTag.valueOf(LibraryRef.resolveDisplayName(ref)));
-            names.put(Integer.toString(e.getKey()), list);
-        }
+        redstoneQueues.forEach((signal, refs) -> {
+            ListTag labels = new ListTag();
+            refs.forEach(ref -> labels.add(StringTag.valueOf("")));
+            names.put(signal.toString(), labels);
+        });
         tag.put(KEY_QUEUE_DISPLAY_NAMES, names);
         return tag;
     }

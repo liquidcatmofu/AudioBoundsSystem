@@ -3,6 +3,7 @@ package io.github.liquidcatmofu.abs.library;
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
 import io.github.liquidcatmofu.abs.authorization.ManagementState;
 import io.github.liquidcatmofu.abs.authorization.SpeechActorRef;
+import io.github.liquidcatmofu.abs.authorization.SpeechActorType;
 import io.github.liquidcatmofu.abs.io.AtomicFiles;
 
 import java.io.IOException;
@@ -178,7 +179,7 @@ public final class LibraryChanges {
             throw new IOException("Library replacement could not be verified: " + id);
         checkpoint.at(Stage.AFTER_FOLDER);
         var done = decision.transition(decision.approvals(), COMPLETE, decision.after());
-        ManagementState.recordLibrary(SpeechActorRef.anonymous("abs-library"), decision, done);
+        ManagementState.recordLibrary(new SpeechActorRef(SpeechActorType.SYSTEM, "abs", "library"), decision, done);
         checkpoint.at(Stage.AFTER_COMPLETION);
         return done;
     }

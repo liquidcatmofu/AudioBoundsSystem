@@ -2,7 +2,7 @@
 
 ## Scope and compatibility baseline
 
-This plan implements Dynamic Speech Preparation and Manual Provider incrementally on top of the stable ABS Core and TTS addon path. The original comparison used `90ddd5d` and `d682b05`. The [post-Phase 6 audit and proposed review units](post-phase6-audit.md) use main `e303c3f`. A/B1/B2 were approved. The C/D1 baseline and D2 restrictions are approved. Recursive deletion remains disabled. [D3 root handling, transfers and recovery](static-library-d3-design.md) are implemented behind the gate and await review.
+This plan implements Dynamic Speech Preparation and Manual Provider incrementally on top of the stable ABS Core and TTS addon path. The original comparison used `90ddd5d` and `d682b05`. The [post-Phase 6 audit and proposed review units](post-phase6-audit.md) use main `e303c3f`. A/B1/B2 were approved. The C/D1 baseline and D2 restrictions are approved. Recursive deletion remains disabled. The [D3 baseline](static-library-d3-design.md) is approved. E and F are staged for review.
 
 The following contracts remain in scope for preservation. During C/D review the static Library is unavailable on normal servers.
 
@@ -86,7 +86,7 @@ Exit: two organizations can safely maintain different readings for identical dis
 
 ### Static Library delivery order (ADR-034)
 
-The [static resource contract](static-audio-authorization.md) fixes independent Owner and optional Organization, first-match class selection and six permission bits. The former exclusive static owner model is retired. S1–S10 are approved. Stop at D3 for implementation review before E, F or M. Only empty leaf folders can be detached atomically. The [review plan](post-phase6-audit.md) tracks these dependencies.
+The [static resource contract](static-audio-authorization.md) fixes independent Owner and optional Organization, first-match class selection and six permission bits. The former exclusive static owner model is retired. S1–S10 are approved. Stop for review after E and F. M and general availability remain pending. Only empty leaf folders can be detached atomically. The [review plan](post-phase6-audit.md) tracks these dependencies.
 
 1. A → B1. Agree on compatibility cases, then isolate the ABS decision function using existing identity and organization snapshots. Exercise the permission matrix without changing RBAC.
 2. B2 → C. Establish version detection, non-destructive rejection of old metadata and round-trip persistence before routing lists, previews and reference checks through READ.

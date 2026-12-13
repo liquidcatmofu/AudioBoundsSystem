@@ -294,6 +294,7 @@ public final class LibraryApiHandler implements HttpHandler {
             Path file = type.equals("audio")
                     ? LibraryAudio.load(folder, id).flatMap(LibraryAudio::cacheFilePath).orElseThrow(LibraryAccess.Denied::new)
                     : LibraryTts.load(folder, id).flatMap(LibraryTts::cacheFilePath).orElseThrow(LibraryAccess.Denied::new);
+            if (!view.current()) throw new LibraryAccess.Denied();
             serveOgg(exchange, file);
             return;
         }
@@ -307,6 +308,7 @@ public final class LibraryApiHandler implements HttpHandler {
                     : LibrarySequence.load(folder, id).filter(view::canReadSteps).orElseThrow(LibraryAccess.Denied::new);
             default -> throw new LibraryAccess.Denied();
         };
+        if (!view.current()) throw new LibraryAccess.Denied();
         respond(exchange, 200, result);
     }
 

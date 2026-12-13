@@ -149,10 +149,7 @@ class LibraryFolderMetadataTest {
         Files.writeString(ServerAudioCache.getDirectory().resolve("tone.ogg"), "fixture");
         String ref = LibraryRef.of(root.id(), "audio", "tone");
         assertTrue(LibraryAudio.load(root.id(), "tone").isPresent());
-        assertTrue(LibraryRef.resolve(ref).isEmpty());
-        assertEquals("", LibraryRef.resolveDisplayName(ref));
         assertFalse(ABSLibrary.isPublished());
-        assertFalse(ABSLibrary.canResolve(root.id()));
         assertEquals(FolderAccess.DENIED, ABSLibrary.access(root, owner, true));
         assertTrue(ABSLibrary.listAccessible(owner, true).isEmpty());
     }

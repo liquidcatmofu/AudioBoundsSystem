@@ -38,8 +38,17 @@ public final class LibraryAccess {
     }
 
     public View viewForRead() {
-        if (root == null || root != ABSLibrary.getRoot()) throw new Denied();
-        boolean op = operator.getAsBoolean();
+        synchronized (ManagementState.class) {
+            synchronized (ABSLibrary.class) {
+                if (root == null || root != ABSLibrary.getRoot()) throw new Denied();
+                return snapshot(player, operator.getAsBoolean());
+            }
+        }
+    }
+
+    static View snapshot(UUID player, boolean op) {
+        if (!Thread.holdsLock(ManagementState.class) || !Thread.holdsLock(ABSLibrary.class))
+            throw new IllegalStateException("Library snapshot outside authorization boundary");
         OrganizationDirectory.Snapshot directory;
         try {
             directory = SpeechAuthorizationServiceRegistry.management().directory().snapshot();
@@ -173,11 +182,19 @@ public final class LibraryAccess {
             return result;
         }
 
+        public boolean current() {
+            synchronized (ManagementState.class) {
+                return generation == ABSLibrary.generation();
+            }
+        }
+
         private LibraryFolder load(String id) {
             if (!ABSLibrary.isSafeId(id)) throw new Denied();
-            synchronized (ABSLibrary.class) {
-                if (generation != ABSLibrary.generation()) throw new Denied();
-                return ABSLibrary.loadFolder(id).orElseThrow(Denied::new);
+            synchronized (ManagementState.class) {
+                synchronized (ABSLibrary.class) {
+                    if (generation != ABSLibrary.generation()) throw new Denied();
+                    return ABSLibrary.loadFolder(id).orElseThrow(Denied::new);
+                }
             }
         }
 
@@ -229,13 +246,15 @@ public final class LibraryAccess {
             if (parts.length != 3 || !ABSLibrary.isSafeId(parts[2])) throw new Denied();
             if (!allowSequence && parts[1].equals("sequence")) throw new Denied();
             require(parts[0], READ);
-            return switch (parts[1]) {
+            String name = switch (parts[1]) {
                 case "audio" -> LibraryAudio.load(parts[0], parts[2]).map(e -> e.displayName).orElseThrow(Denied::new);
                 case "tts" -> LibraryTts.load(parts[0], parts[2]).map(e -> e.displayName).orElseThrow(Denied::new);
                 case "sequence" -> LibrarySequence.load(parts[0], parts[2]).filter(this::canReadSteps)
                         .map(e -> e.displayName).orElseThrow(Denied::new);
                 default -> throw new Denied();
             };
+            if (!current()) throw new Denied();
+            return name;
         }
 
         public void checkSteps(List<SequenceStep> steps) {

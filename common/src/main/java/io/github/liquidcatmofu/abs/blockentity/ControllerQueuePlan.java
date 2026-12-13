@@ -10,7 +10,9 @@ import java.util.Optional;
 
 /** Expands configured controller refs into immutable playback steps. */
 final class ControllerQueuePlan {
-    record Step(String audioRef, int delayAfterTicks) {}
+    record Step(String audioRef, int delayAfterTicks, String sequence, int index) {
+        Step(String ref, int delay) { this(ref, delay, null, -1); }
+    }
 
     @FunctionalInterface
     interface SequenceLoader {
@@ -28,18 +30,20 @@ final class ControllerQueuePlan {
                 continue;
             }
 
-            sequenceLoader.load(sequenceRef[0], sequenceRef[1]).ifPresent(sequence -> addSequenceSteps(result, sequence));
+            sequenceLoader.load(sequenceRef[0], sequenceRef[1]).ifPresent(sequence -> addSequenceSteps(result, sequence, ref));
         }
         return List.copyOf(result);
     }
 
-    private static void addSequenceSteps(List<Step> result, SequenceEntry sequence) {
+    private static void addSequenceSteps(List<Step> result, SequenceEntry sequence, String ref) {
         if (sequence.steps == null) {
             return;
         }
+        int index = -1;
         for (SequenceStep step : sequence.steps) {
+            index++;
             if (step != null && step.audioRef != null && !step.audioRef.isBlank()) {
-                result.add(new Step(step.audioRef, Math.max(0, step.delayTicks)));
+                result.add(new Step(step.audioRef, Math.max(0, step.delayTicks), ref, index));
             }
         }
     }

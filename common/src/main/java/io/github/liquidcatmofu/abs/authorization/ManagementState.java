@@ -32,6 +32,7 @@ public final class ManagementState {
             store = ManagementStateStore.open(worldRoot, clock);
             store.upgradeForServer();
             ABSLibrary.fence(store.snapshot().libraryChanges());
+            ABSLibrary.verifyHistory(store.snapshot().libraryChanges());
         } catch (IOException | RuntimeException e) {
             store = null;
             ABSLibrary.suspend();
@@ -94,7 +95,9 @@ public final class ManagementState {
     ) throws IOException {
         ensureInitialized();
         try {
-            return store.transact(actor, scope, action, targetId, details, mutation);
+            var next = store.transact(actor, scope, action, targetId, details, mutation);
+            ABSLibrary.invalidateViews();
+            return next;
         } finally {
             if (store.uncertain()) ABSLibrary.suspend();
         }

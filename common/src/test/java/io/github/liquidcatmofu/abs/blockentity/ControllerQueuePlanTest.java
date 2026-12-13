@@ -26,8 +26,8 @@ class ControllerQueuePlanTest {
 
         assertEquals(List.of(
                 new ControllerQueuePlan.Step("lib:music/audio/before", 0),
-                new ControllerQueuePlan.Step("lib:music/audio/intro", 4),
-                new ControllerQueuePlan.Step("lib:music/tts/message", 10),
+                new ControllerQueuePlan.Step("lib:music/audio/intro", 4, "lib:music/sequence/show", 0),
+                new ControllerQueuePlan.Step("lib:music/tts/message", 10, "lib:music/sequence/show", 1),
                 new ControllerQueuePlan.Step("lib:music/audio/after", 0)), plan);
     }
 
@@ -51,7 +51,7 @@ class ControllerQueuePlanTest {
                 List.of("lib:music/sequence/show"),
                 (folderId, sequenceId) -> Optional.of(sequence));
 
-        assertEquals(List.of(new ControllerQueuePlan.Step("lib:music/audio/valid", 0)), plan);
+        assertEquals(List.of(new ControllerQueuePlan.Step("lib:music/audio/valid", 0, "lib:music/sequence/show", 1)), plan);
     }
 
     @Test

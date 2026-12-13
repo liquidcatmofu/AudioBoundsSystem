@@ -14,10 +14,13 @@ public final class OggAudioDuration {
     }
 
     public static long readDurationTicks(Path path) throws IOException {
-        byte[] data = Files.readAllBytes(path);
+        return readDurationTicks(Files.readAllBytes(path));
+    }
+
+    public static long readDurationTicks(byte[] data) throws IOException {
         AudioInfo info = readInfo(data);
         if (info.sampleRate <= 0 || info.lastGranulePosition < 0) {
-            throw new IOException("Could not determine Ogg Vorbis duration: " + path);
+            throw new IOException("Could not determine Ogg Vorbis duration");
         }
 
         double seconds = (double) info.lastGranulePosition / (double) info.sampleRate;

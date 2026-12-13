@@ -1,8 +1,6 @@
 package io.github.liquidcatmofu.abs.library;
 
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
-import net.minecraft.gametest.framework.GameTestServer;
-import net.minecraft.server.MinecraftServer;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -20,13 +18,15 @@ public final class ABSLibrary {
     private static volatile Path libraryRoot;
     private static long generation;
     private static boolean unavailable;
-    // Reference to the immutable management snapshot list. No secondary folder index.
-    private static List<LibraryChange> changes = List.of();
+    // Only blocked resources need a live fence. Completed history is reconciled at startup.
+    private static List<String> pending = List.of();
+    private static final java.util.Set<String> inconsistent = new java.util.HashSet<>();
 
     static synchronized long generation() { return generation; }
 
     public static synchronized void fence(List<LibraryChange> records) {
-        changes = records;
+        pending = records.stream().filter(c -> c.status() == LibraryChange.Status.PENDING)
+                .map(c -> c.before().id()).toList();
         generation++;
     }
 
@@ -35,23 +35,41 @@ public final class ABSLibrary {
         generation++;
     }
 
-    private static boolean pending(String id) {
-        return changes.stream().anyMatch(c -> c.status() == LibraryChange.Status.PENDING
-                && (id == null || c.before().id().equals(id)));
+    public static synchronized void verifyHistory(List<LibraryChange> records) {
+        var latest = new java.util.HashMap<String, LibraryFolder>();
+        for (var c : records) {
+            if (c.status() == LibraryChange.Status.COMPLETE)
+                latest.merge(c.after().id(), c.after(), (x, y) -> x.revision() > y.revision() ? x : y);
+        }
+        latest.forEach((id, expected) -> {
+            if (pending.contains(id)) return;
+            try {
+                // Completed non-root leaves may have been retired by an authorized delete.
+                if (!expected.isRoot() && Files.notExists(directory(id), LinkOption.NOFOLLOW_LINKS)) return;
+                var actual = readStored(id);
+                if (actual.revision() >= expected.revision()
+                        && (actual.revision() != expected.revision() || actual.equals(expected))
+                        && actual.ownerUuid().equals(expected.ownerUuid())
+                        && Objects.equals(actual.organizationId(), expected.organizationId())
+                        && Objects.equals(actual.parentId(), expected.parentId())) return;
+            } catch (IOException ignored) {
+                // Fence missing and malformed resources as well as stale generations.
+            }
+            inconsistent.add(id);
+            AudioBoundsSystem.LOGGER.error("ABS: Library folder conflicts with committed history: {}", id);
+        });
     }
-    private static boolean gameTestServer;
+
+    static volatile boolean published;
 
     private ABSLibrary() {}
 
-    public static void init(Path serverDir) {
-        init(serverDir, null);
-    }
-
-    public static synchronized void init(Path serverDir, MinecraftServer server) {
+    public static synchronized void init(Path serverDir) {
+        published = false;
         libraryRoot = serverDir.resolve("abs_library");
         unavailable = false;
+        inconsistent.clear();
         fence(List.of());
-        gameTestServer = server instanceof GameTestServer;
         try {
             Files.createDirectories(libraryRoot);
             // Diagnose incompatible folders even while normal Library requests are gated.
@@ -63,15 +81,10 @@ public final class ABSLibrary {
         }
     }
 
-    /** C/D review barrier. Remove only after every operation enforces the resource policy. */
-    public static boolean isPublished() {
-        return false;
-    }
+    /** Publication stays closed through M and release review. Authorization is always mandatory. */
+    public static boolean isPublished() { return published; }
 
-    public static boolean canResolve(String id) {
-        // Only isolated headless GameTest fixtures may resolve before F supplies an execution subject.
-        return gameTestServer && loadFolder(id).isPresent();
-    }
+    public static synchronized void invalidateViews() { generation++; }
 
     public static Path getRoot() {
         return libraryRoot;
@@ -94,20 +107,9 @@ public final class ABSLibrary {
     }
 
     static synchronized LibraryFolder readFolder(String id) throws IOException {
-        if (unavailable || pending(id)) throw new IOException("Library resource suspended: " + id);
-        LibraryFolder folder = readStored(id);
-        LibraryFolder latest = null;
-        for (var c : changes) {
-            if (c.status() == LibraryChange.Status.COMPLETE && c.before().id().equals(id)
-                    && (latest == null || c.after().revision() > latest.revision())) latest = c.after();
-        }
-        if (latest != null && (folder.revision() < latest.revision()
-                || folder.revision() == latest.revision() && !folder.equals(latest)
-                || !folder.ownerUuid().equals(latest.ownerUuid())
-                || !Objects.equals(folder.organizationId(), latest.organizationId())
-                || !Objects.equals(folder.parentId(), latest.parentId())))
-            throw new IOException("Library folder conflicts with committed history: " + id);
-        return folder;
+        if (unavailable || pending.contains(id) || inconsistent.contains(id))
+            throw new IOException("Library resource suspended: " + id);
+        return readStored(id);
     }
 
     static LibraryFolder readStored(String id) throws IOException {
@@ -145,7 +147,7 @@ public final class ABSLibrary {
     public static synchronized LibraryFolder ensureRoot(UUID owner, String name) throws IOException {
         if (unavailable || Files.isSymbolicLink(libraryRoot)) throw new IOException("Unsafe Library");
         LibraryFolder first = null;
-        boolean incomplete = pending(null);
+        boolean incomplete = !pending.isEmpty() || !inconsistent.isEmpty();
         var parents = new java.util.HashMap<String, String>();
         try (var entries = Files.list(libraryRoot)) {
             for (Path dir : entries.toList()) {
@@ -161,8 +163,7 @@ public final class ABSLibrary {
             }
         }
         if (first != null) return first;
-        if (incomplete || changes.stream().anyMatch(c -> c.status() == LibraryChange.Status.COMPLETE
-                && c.after().isRoot() && !parents.containsKey(c.after().id())))
+        if (incomplete)
             throw new IncompleteScan();
         var verified = new java.util.HashSet<String>();
         for (String start : parents.keySet()) {
@@ -190,6 +191,7 @@ public final class ABSLibrary {
         }
         LibraryFolder next = proposed.nextRevision();
         LibraryFolderMetadata.write(directory(next.id()).resolve("meta.json"), next);
+        invalidateViews();
         return next;
     }
 

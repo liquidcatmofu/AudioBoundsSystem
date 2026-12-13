@@ -80,7 +80,7 @@ public class ABSServerLifecycle {
             WorldObjectLocator.clear();
             var worldRoot = server.getWorldPath(LevelResource.ROOT);
             WorldOwnershipConfig.load(worldRoot);
-            ABSLibrary.init(worldRoot, server);
+            ABSLibrary.init(worldRoot);
             try {
                 ManagementState.open(worldRoot);
                 LibraryChanges.recover();

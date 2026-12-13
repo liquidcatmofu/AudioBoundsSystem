@@ -56,8 +56,153 @@ class LibraryPublicationTest {
     }
 
     @AfterEach void stop() {
+        ABSLibrary.published = false;
         SpeechAuthorizationServiceRegistry.clear(service);
         ManagementState.resetForTests(Clock.systemUTC());
+    }
+
+    private String playable() throws Exception {
+        var entry = upload((path, ext) -> OGG);
+        return LibraryRef.of(folder.id(), "audio", entry.id);
+    }
+
+    private BlockLibrary.Media resolve(String ref, WorldObjectOwner subject) {
+        return BlockLibrary.locked(null, false, check -> check.audio(ref, subject));
+    }
+
+    @Test void rolloutSetterAndCurrentBlockAreThreeIndependentChecks() throws Exception {
+        String ref = playable();
+        var personal = WorldObjectOwner.personal(owner);
+        var stranger = UUID.randomUUID();
+        var unrelated = WorldObjectOwner.personal(stranger);
+        assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, personal));
+        ABSLibrary.published = true;
+        assertNotNull(BlockLibrary.locked(member, false, check -> check.audio(ref, personal)));
+        assertThrows(LibraryAccess.Denied.class, () ->
+                BlockLibrary.locked(stranger, false, check -> check.audio(ref, personal)));
+        assertThrows(LibraryAccess.Denied.class, () ->
+                BlockLibrary.locked(stranger, true, check -> check.audio(ref, unrelated)));
+        assertThrows(LibraryAccess.Denied.class, () ->
+                BlockLibrary.locked(owner, false, check -> check.audio(ref, WorldObjectOwner.publicOwnership())));
+        assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, null));
+        assertNotNull(resolve(ref, WorldObjectOwner.personal(member)));
+        var cached = resolve(ref, personal).path();
+        change(Change.LEAVE);
+        assertTrue(Files.exists(cached));
+        assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, WorldObjectOwner.personal(member)));
+        assertNotNull(resolve(ref, personal));
+    }
+
+    @Test void organizationExecutionDoesNotBorrowOthersAndArchiveRetainsRead() throws Exception {
+        String ref = playable();
+        ABSLibrary.published = true;
+        var company = WorldObjectOwner.organization(org);
+        var second = new OrganizationId("other");
+        management.create(op, true, second, "Other");
+        var different = WorldObjectOwner.organization(second);
+        assertNotNull(resolve(ref, company));
+        assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, different));
+        assertEquals(FolderAccess.DENIED, FolderAccess.execution(folder, company, null));
+        assertEquals(FolderAccess.DENIED, FolderAccess.execution(folder, WorldObjectOwner.publicOwnership(), null));
+        assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, WorldObjectOwner.organization(new OrganizationId("unknown"))));
+        change(Change.ARCHIVE);
+        assertNotNull(resolve(ref, company));
+        assertNotNull(resolve(ref, WorldObjectOwner.personal(member)));
+        admin.configure(folder.id(), folder.revision(), 8, false, false);
+        assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, company));
+        assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, WorldObjectOwner.personal(member)));
+        assertNotNull(resolve(ref, different));
+        assertNotNull(resolve(ref, WorldObjectOwner.publicOwnership()));
+    }
+
+    @Test void snapshotsCannotSurviveMembershipOrFolderChanges() throws Exception {
+        var before = actor.viewForRead();
+        assertTrue(before.readable(folder.id()));
+        change(Change.LEAVE);
+        assertFalse(before.readable(folder.id()));
+        var departed = actor.viewForRead();
+        admin.configure(folder.id(), folder.revision(), 8, false, false);
+        assertFalse(departed.readable(folder.id()));
+        assertTrue(actor.viewForRead().readable(folder.id()));
+    }
+
+    @Test void sequenceAndEveryTargetMustAuthorizeTheActualStep() throws Exception {
+        String ref = playable();
+        ABSLibrary.published = true;
+        var step = new SequenceStep();
+        step.audioRef = ref;
+        var sequence = LibrarySequence.create(folder.parentId(), "Show", List.of(step), owner);
+        String show = LibraryRef.of(folder.parentId(), "sequence", sequence.id);
+        var personal = WorldObjectOwner.personal(owner);
+        var publicSpeaker = WorldObjectOwner.publicOwnership();
+        var track = new BlockLibrary.Track(ref, show, 0);
+        assertThrows(LibraryAccess.Denied.class, () -> BlockLibrary.locked(owner, true, check ->
+                check.expand(show, personal, List.of(publicSpeaker))));
+        admin.configure(folder.id(), folder.revision(), 9, false, false);
+        assertNotNull(BlockLibrary.locked(owner, false, check -> check.expand(show, personal, List.of(publicSpeaker))));
+        assertNotNull(BlockLibrary.locked(null, false, check -> check.resolve(track, personal, publicSpeaker)));
+        assertThrows(LibraryAccess.Denied.class, () -> BlockLibrary.locked(null, false, check ->
+                check.resolve(track, personal, WorldObjectOwner.personal(member))));
+        var orgOwner = WorldObjectOwner.organization(org);
+        assertThrows(LibraryAccess.Denied.class, () -> BlockLibrary.locked(owner, true, check ->
+                check.expand(show, orgOwner, List.of(orgOwner))));
+        var missing = new SequenceStep();
+        missing.audioRef = LibraryRef.of(folder.id(), "audio", "missing");
+        LibrarySequence.update(folder.parentId(), sequence.id, "Show", List.of(missing, step));
+        assertThrows(LibraryAccess.Denied.class, () -> BlockLibrary.locked(null, false, check ->
+                check.resolve(track, personal, publicSpeaker)));
+        assertThrows(LibraryAccess.Denied.class, () -> BlockLibrary.locked(owner, true, check ->
+                check.expand(show, personal, List.of(personal))));
+        LibrarySequence.update(folder.parentId(), sequence.id, "Show", List.of(step));
+        admin.configure(folder.id(), folder.revision() + 1, 0, false, false);
+        assertThrows(LibraryAccess.Denied.class, () -> BlockLibrary.locked(null, false, check ->
+                check.resolve(track, personal, publicSpeaker)));
+    }
+
+    @Test void staticTtsResynthesisKeepsTheOldGenerationUntilNewAccessIsAuthorized() throws Exception {
+        ABSLibrary.published = true;
+        TTSBridge bridge = new TTSBridge() {
+            public boolean isAvailable() { return true; }
+            public List<TTSEngine> listEngines() { return List.of(); }
+            public byte[] synthesize(TTSSynthesisRequest request) {
+                return new byte[]{'O', 'g', 'g', 'S', (byte) request.text.length()};
+            }
+        };
+        var request = new TTSSynthesisRequest();
+        request.text = "first";
+        var ticket = admin.begin(folder.id(), WRITE);
+        var entry = LibraryTts.synthesize(admin, ticket, null, "First", request, "", bridge).entry();
+        var subject = WorldObjectOwner.organization(org);
+        String ref = LibraryRef.of(folder.id(), "tts", entry.id);
+        var first = resolve(ref, subject);
+        request.text = "second";
+        LibraryTts.synthesize(admin, ticket, entry.id, "Second", request, "", bridge);
+        var second = resolve(ref, subject);
+        assertNotEquals(first.path(), second.path());
+        assertNotEquals(first.hash(), second.hash());
+        assertArrayEquals(new byte[]{'O', 'g', 'g', 'S', 5}, Files.readAllBytes(first.path()));
+        change(Change.REVOKE);
+        assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, subject));
+    }
+
+    @Test void ownerTransferFencesPlaybackEvenWhenTheAudioIsCached() throws Exception {
+        String ref = playable();
+        ABSLibrary.published = true;
+        var ownerBlock = WorldObjectOwner.personal(owner);
+        var cached = resolve(ref, ownerBlock).path();
+        var operator = new LibraryChanges(new LibraryAccess(member, () -> true), x -> true, x -> "New",
+                Clock.systemUTC(), stage -> {
+                    if (stage == LibraryChanges.Stage.AFTER_DECISION) throw new IOException("interrupted");
+                });
+        var next = UUID.randomUUID();
+        assertEquals("PENDING", operator.overrideOwner(folder.id(), folder.revision(), next, "test").status());
+        assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, ownerBlock));
+        LibraryChanges.recover();
+        assertTrue(Files.exists(cached));
+        assertThrows(LibraryAccess.Denied.class, () -> resolve(ref, ownerBlock));
+        assertEquals(cached, resolve(ref, WorldObjectOwner.personal(next)).path());
+        assertEquals(SpeechActorType.SYSTEM, ManagementState.snapshot().auditEvents().get(
+                ManagementState.snapshot().auditEvents().size() - 1).actor().type());
     }
 
     enum Change { LEAVE, ARCHIVE, REVOKE, DELETE, SAME_BITS_NEW_REVISION }

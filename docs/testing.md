@@ -1000,6 +1000,15 @@ BlockEntity NBT is the sole automatic restore source for Speakers and Audio Cont
 - `ABSLibraryAccessTest` checks all 64 masks, independent and combined operations, precedence, overlapping memberships, roles, departure, missing organization data and archive behavior. `LibraryFolderMetadataTest` covers all masks on disk, child copies, stale revisions, missing and malformed fields, version rejection, non-destructive legacy refusal, cache retention and the publication barrier. Existing authorization compatibility, organization and transfer suites ran unchanged.
 - `node --test e2e/tests/*.test.mjs` passed all 60 runner tests. Changed JavaScript files passed `node --check`. These are not real-client results. Phase 5 and PCM suites are deferred until normal Library access is authorized and wired. No release acceptance is claimed.
 
+## Static Library E/F review
+
+2026-12-13, Windows 11 amd64, Temurin 17.0.21 and Gradle 8.8. The [D3 push build](https://github.com/liquidcatmofu/AudioBoundsSystem/actions/runs/49014311727) passed its java-17 job at 070948f. Local E/F verification used `gradlew.bat test build :forge:runGameTestServer --rerun-tasks`. All 350 Java tests passed (authorization-api 3, authorization-core 7, common 303, tts-addon 37), both loader builds succeeded and all eight required Forge GameTests passed.
+
+- Library cases exercise separate setter and execution rights, OP non-delegation, all three block owners, organization mismatch, missing directory, archive, departure, revocation, queued references, invalid steps, stale views, pending and completed ownership transfer, SYSTEM audit, cache presence and static TTS resynthesis.
+- The Forge fixtures create versioned private folders with independent IDs. Only the isolated test source sets the rollout flag. An initial helper in the common package caused a Forge split-package launch failure. The final tests keep fixture setup in the Forge test class and use the default test world, leaving old data intact. No GameTestServer branch remains in product code.
+- GameTests exercise the shared save callback and server delivery boundary. Rejection preserves speaker NBT, TOML bytes and the current playback ID. Tests check a pinned interval across a metadata replacement, delivery denial after revocation, no subsequent LEVEL loop, a Public speaker receiving from a Personal controller and denial of a later sequence step. Existing packet timing, token, readiness, stop and subtitle tests ran in the same build.
+- These checks do not establish real-client behavior for the C2S GUI, Web RPC, cache-hit playback, reconnects or dimension changes. Normal Library publication remains disabled. No multiplayer E2E run or performance benchmark was performed.
+
 ## Static Library D3 implementation
 
 Windows 11 amd64, Temurin 17.0.21, Gradle 8.8, 2026-12-13. The final rerun of test, build and :forge:runGameTestServer passed 343 Java tests (authorization-api 3, authorization-core 7, common 296, tts-addon 37), both loader builds and all six required Forge GameTests. Node 24.11.1 checked app.js syntax.

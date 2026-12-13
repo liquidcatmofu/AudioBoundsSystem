@@ -9,7 +9,9 @@ import io.github.liquidcatmofu.abs.data.AudioBounds;
 import io.github.liquidcatmofu.abs.data.FalloffCurve;
 import io.github.liquidcatmofu.abs.data.RedstoneMode;
 import io.github.liquidcatmofu.abs.init.ABSBlockEntities;
-import io.github.liquidcatmofu.abs.library.LibraryRef;
+import io.github.liquidcatmofu.abs.library.BlockLibrary;
+import io.github.liquidcatmofu.abs.library.LibraryAccess;
+import io.github.liquidcatmofu.abs.authorization.WorldObjectId;
 import io.github.liquidcatmofu.abs.server.AudioTransferService;
 import io.github.liquidcatmofu.abs.server.SpeakerPlaybackDelivery;
 import io.github.liquidcatmofu.abs.server.SpeakerPlaybackSession;
@@ -25,7 +27,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
-import java.nio.file.Path;
+import java.nio.file.Files;
 import java.util.UUID;
 
 public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject {
@@ -54,6 +56,23 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
 
     // 再生状態はトランジェント（NBT 保存しない）
     private SpeakerPlaybackSession playback;
+    private Source source;
+    private record Source(BlockLibrary.Track track, BlockPos controllerPos, WorldObjectId controllerId) {
+        BlockLibrary.Media resolve(ServerLevel level, SpeakerBlockEntity speaker, BlockLibrary access) {
+            if (!speaker.ownershipReady() || speaker.worldObjectIdentity == null) throw new LibraryAccess.Denied();
+            WorldObjectOwner controller = null;
+            if (controllerPos != null) {
+                if (!level.hasChunkAt(controllerPos)
+                        || !(level.getBlockEntity(controllerPos) instanceof AudioControllerBlockEntity be)
+                        || !be.ownershipReady() || be.getWorldObjectIdentity() == null
+                        || !controllerId.equals(be.getWorldObjectIdentity().objectId())
+                        || !be.getTargetSpeakerOffsets().contains(speaker.getBlockPos().subtract(controllerPos)))
+                    throw new LibraryAccess.Denied();
+                controller = be.getWorldObjectIdentity().owner();
+            }
+            return access.resolve(track, controller, speaker.worldObjectIdentity.owner());
+        }
+    }
     private boolean needsInitialRedstoneSync = true;
 
     public SpeakerBlockEntity(BlockPos pos, BlockState state) {
@@ -70,7 +89,7 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
     public long playbackId() { return playback == null ? 0 : playback.id(); }
 
     /** The server is shutting down and can no longer deliver playback notifications. */
-    public void clearPlayback() { playback = null; }
+    public void clearPlayback() { playback = null; source = null; }
     public boolean      isRedstonePowered() { return redstonePowered; }
     public RedstoneMode getRedstoneMode() { return redstoneMode; }
     public String       getDisplayName()      { return displayName;      }
@@ -120,6 +139,8 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
         setChanged();
     }
 
+    public boolean ownershipReady() { return !needsOwnershipReconciliation; }
+
     public void initializePersonalOwnership(UUID playerId) {
         initializeOwnership(WorldObjectOwner.personal(playerId));
     }
@@ -129,6 +150,7 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
             throw new IllegalStateException("speaker ownership is already initialized");
         }
         worldObjectIdentity = WorldObjectIdentity.placed(owner);
+        needsOwnershipReconciliation = false;
         setChanged();
     }
 
@@ -193,39 +215,54 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
 
     /** 範囲内の全プレイヤーへ PlayAudioPacket を送信して再生を開始する。 */
     public void startPlaying(ServerLevel level) {
-        if (audioFile.isEmpty()) {
-            AudioBoundsSystem.LOGGER.warn("ABS: audioFile not configured for SpeakerBlock at {}", worldPosition);
-            return;
-        }
-        if (!AudioTransferService.isRunning()) {
-            AudioBoundsSystem.LOGGER.warn("ABS: audio transfer service is not running");
-            return;
-        }
+        startTrack(level, new BlockLibrary.Track(audioFile), null);
+    }
 
-        LibraryRef.ResolvedAudio resolved = LibraryRef.resolveAudio(audioFile).orElse(null);
-        if (resolved == null) {
-            AudioBoundsSystem.LOGGER.warn("ABS: Could not resolve audio ref: {}", audioFile);
-            return;
-        }
-        Path path = resolved.path();
-        String contentHash = AudioContent.isSha256(resolved.contentHash()) ? resolved.contentHash() : "";
-
-        long durationTicks;
+    int startTrack(ServerLevel level, BlockLibrary.Track track, AudioControllerBlockEntity controller) {
+        if (!AudioTransferService.isRunning() || level != getLevel()) return -1;
+        Source next = controller == null ? new Source(track, null, null)
+                : new Source(track, controller.getBlockPos(), controller.getWorldObjectIdentity().objectId());
         try {
-            durationTicks = OggAudioDuration.readDurationTicks(path);
-        } catch (IOException e) {
-            AudioBoundsSystem.LOGGER.warn("ABS: failed to read audio duration for SpeakerBlock at {}: {}", worldPosition, path, e);
-            return;
+            var media = BlockLibrary.locked(null, false, access -> next.resolve(level, this, access));
+            // Inspect the actual generation outside both locks, then reauthorize and compare before publishing.
+            byte[] bytes = AudioTransferService.readAudio(media.path());
+            if (!media.hash().equals(AudioContent.sha256(bytes))) return -1;
+            long ticks = OggAudioDuration.readDurationTicks(bytes);
+            return BlockLibrary.locked(null, false, access -> {
+                if (!media.equals(next.resolve(level, this, access))) return -1;
+                stopPlaying(level);
+                source = next;
+                playback = SpeakerPlaybackSession.start(track.ref(), media.path(), media.hash(), ticks,
+                        level.getGameTime(), System.nanoTime(), subtitleEnabled ? displayTrackTitle() : "",
+                        subtitleEnabled ? subtitle : "");
+                SpeakerPlaybackTracker.track(level, worldPosition);
+                for (ServerPlayer player : level.players()) {
+                    if (isWithinDeliveryRange(player)) SpeakerPlaybackDelivery.start(player, worldPosition, playback, 0L);
+                }
+                return playback.durationTicks();
+            });
+        } catch (LibraryAccess.Denied denied) {
+            return -1;
+        } catch (IOException invalid) {
+            AudioBoundsSystem.LOGGER.warn("ABS: invalid playback media at {}", worldPosition, invalid);
+            return -1;
         }
+    }
 
-        stopPlaying(level);
-        playback = SpeakerPlaybackSession.start(audioFile, path, contentHash, durationTicks,
-                level.getGameTime(), System.nanoTime(), subtitleEnabled ? displayTrackTitle() : "",
-                subtitleEnabled ? subtitle : "");
-        SpeakerPlaybackTracker.track(level, worldPosition);
-
-        for (ServerPlayer player : level.players()) {
-            if (isWithinDeliveryRange(player)) SpeakerPlaybackDelivery.start(player, worldPosition, playback, 0L);
+    /** A new listener or byte transfer must still be authorized for this exact running interval. */
+    public boolean deliver(long sessionId, java.util.function.Consumer<SpeakerPlaybackSession> send) {
+        if (!(level instanceof ServerLevel serverLevel) || playback == null || playback.id() != sessionId
+                || source == null || serverLevel.getGameTime() >= playback.endsAtTick()
+                || playback.offsetMillis(System.nanoTime()) >= playback.durationTicks() * 50L) return false;
+        try {
+            return BlockLibrary.locked(null, false, access -> {
+                source.resolve(serverLevel, this, access);
+                if (!Files.isRegularFile(playback.path(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return false;
+                send.accept(playback);
+                return true;
+            });
+        } catch (LibraryAccess.Denied denied) {
+            return false;
         }
     }
 
@@ -238,14 +275,14 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
         }
         long offsetMillis = current.offsetMillis(System.nanoTime());
         if (serverLevel.getGameTime() >= current.endsAtTick() || offsetMillis >= current.durationTicks() * 50L) return;
-        SpeakerPlaybackDelivery.start(player, worldPosition, current, offsetMillis);
+        deliver(current.id(), session -> SpeakerPlaybackDelivery.start(player, worldPosition, session, offsetMillis));
     }
 
     /** 範囲内の全プレイヤーへ StopAudioPacket を送信して再生を停止する。 */
     public void stopPlaying(ServerLevel level) {
         SpeakerPlaybackSession stopped = playback;
         if (stopped == null) return;
-        playback = null;
+        clearPlayback();
         SpeakerPlaybackTracker.untrack(level, worldPosition);
 
         for (ServerPlayer player : level.players()) {
@@ -326,6 +363,7 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
             audioDisplayName = tag.getString(KEY_AUDIO_DISPLAY_NAME);
         }
         worldObjectIdentity = WorldObjectIdentityNbt.load(tag).orElse(null);
+        needsOwnershipReconciliation = true;
     }
 
     public static void serverTick(Level level, BlockPos pos, BlockState state, SpeakerBlockEntity speaker) {
@@ -366,6 +404,9 @@ public class SpeakerBlockEntity extends BlockEntity implements OwnedWorldObject 
     public CompoundTag getUpdateTag() {
         CompoundTag tag = new CompoundTag();
         saveAdditional(tag);
+        // Block updates go to all observers; a static TTS name can contain its private text.
+        if (io.github.liquidcatmofu.abs.library.LibraryRef.isLibRef(audioFile))
+            tag.putString(KEY_AUDIO_DISPLAY_NAME, "");
         return tag;
     }
 

@@ -3,6 +3,7 @@ package io.github.liquidcatmofu.abs.server;
 import dev.architectury.networking.NetworkManager;
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
 import io.github.liquidcatmofu.abs.audio.AudioContent;
+import io.github.liquidcatmofu.abs.blockentity.SpeakerBlockEntity;
 import io.github.liquidcatmofu.abs.network.ABSNetwork;
 import io.github.liquidcatmofu.abs.network.AudioTransferChunkPacket;
 import io.github.liquidcatmofu.abs.network.AudioTransferErrorPacket;
@@ -63,10 +64,6 @@ public final class AudioTransferService {
         return executor != null;
     }
 
-    public static UUID generateToken(Path path, UUID playerUuid) {
-        return TokenStore.generate(path, playerUuid);
-    }
-
     public static void discard(UUID token, UUID playerUuid) {
         TokenStore.discard(token, playerUuid);
         activeTransfers.finish(token, playerUuid);
@@ -84,6 +81,7 @@ public final class AudioTransferService {
             sendError(player, token, "Audio transfer service is stopped", true);
             return;
         }
+        var server = player.serverLevel().getServer();
         UUID playerUuid = player.getUUID();
         ActiveAudioTransfers.StartResult startResult = activeTransfers.start(token, playerUuid);
         switch (startResult) {
@@ -101,15 +99,29 @@ public final class AudioTransferService {
         try {
             running.execute(() -> {
                 if (!isActive(token, playerUuid)) return;
-                Path path = TokenStore.consume(token, playerUuid).orElse(null);
-                if (path == null) {
+                var grant = TokenStore.claim(token, playerUuid, System.currentTimeMillis()).orElse(null);
+                if (grant == null || grant.speaker() == null) {
                     sendError(player, token, "Audio request expired or was already used", false);
                     finishTransfer(token, playerUuid);
                     return;
                 }
                 try {
-                    byte[] audio = readAudio(path);
-                    sendBatch(running, player, playerUuid, token, audio, 0);
+                    byte[] audio = readAudio(grant.file());
+                    if (!grant.hash().equals(AudioContent.sha256(audio))) throw new IOException("Playback content changed");
+                    server.execute(() -> {
+                        if (!isActive(token, playerUuid)) return;
+                        var level = player.serverLevel();
+                        try {
+                            if (server.getPlayerList().getPlayer(playerUuid) == player && level.hasChunkAt(grant.speaker())
+                                    && level.getBlockEntity(grant.speaker()) instanceof SpeakerBlockEntity speaker
+                                    && speaker.deliver(grant.sessionId(), session -> running.execute(() ->
+                                            sendBatch(running, player, playerUuid, token, audio, 0)))) return;
+                        } catch (RejectedExecutionException stopped) {
+                            // The service stopped while a file was being prepared.
+                        }
+                        finishTransfer(token, playerUuid);
+                        sendError(player, token, "Playback unavailable", false);
+                    });
                 } catch (Exception e) {
                     AudioBoundsSystem.LOGGER.warn("ABS: failed to transfer audio for {}", player.getGameProfile().getName(), e);
                     sendError(player, token, "Audio transfer failed", false);
@@ -166,7 +178,8 @@ public final class AudioTransferService {
         activeTransfers.finish(token, playerUuid);
     }
 
-    private static byte[] readAudio(Path path) throws IOException {
+    public static byte[] readAudio(Path path) throws IOException {
+        if (!Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid media");
         long declaredSize = Files.size(path);
         if (declaredSize < 1 || declaredSize > MAX_AUDIO_BYTES) {
             throw new IOException("Audio file size is out of bounds: " + declaredSize);
