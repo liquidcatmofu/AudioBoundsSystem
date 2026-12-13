@@ -2,6 +2,12 @@
 
 Use Java 17 for every release-gate command. Record the tested commit, loader versions and Provider versions with the result.
 
+## Static Library
+
+- Check the [acceptance evidence](static-library-acceptance.md) against the candidate commit. Back up management and Library data together. Unversioned sharing metadata and unverified audio require separate operator review.
+- Confirm available disk space before imports and resynthesis. Empty leaves can be detached, but nested folders require individual removal. Obsolete generations, detached resources and rejected data can remain on disk indefinitely. Static cache collection is disabled. Do not delete by age or by an incomplete reference scan.
+- Keep Tombstone blocked until every domain can prove removal.
+
 ## Automated gate
 
 - [ ] `./gradlew clean test build` succeeds.

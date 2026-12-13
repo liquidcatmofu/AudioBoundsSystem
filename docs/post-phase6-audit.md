@@ -1,8 +1,8 @@
 # Phase 6 後の ABS 本体監査と Milestone 2.5 完了案
 
-2026-12-13、取得した origin/main `e303c3f46260289a6dcbcb91dc6176f667e9f3eb` を静的に監査した。監査後、[静的 Library 仕様](static-audio-authorization.md) と S1〜S10 が確定した。A・B1・B2 は承認済み。C・D1・D2 は通常公開を止めたままレビュー待ち。以下の実装調査は変更前の記録。実装後の状態は [C・D1・D2 の検証記録](testing.md#static-library-cd1d2-review) を参照。
+以下は 2026-12-13 の origin/main `e303c3f46260289a6dcbcb91dc6176f667e9f3eb` に対する変更前の監査記録。旧共有方式の説明と公開保留の判断は当時のもの。現行の [静的 Library 仕様](static-audio-authorization.md) と [検証記録](static-library-acceptance.md) を参照。
 
-**結論**　検証の Phase 6 は完了。Dynamic Speech の Milestone 0〜2 は各時点の範囲で完了し、2.5 は部分実装。組織の権限を判定できても、保存・再生する個々の音源と組織の対応は保証できない。旧形式は非破壊で拒否し、新形式の公開は後続の利用経路が揃うまで保留する。Milestone 3 は引き続き保留する。
+**監査時点の結論**　検証の Phase 6 は完了。Dynamic Speech の Milestone 0〜2 は各時点の範囲で完了し、2.5 は部分実装。組織の権限を判定できても、保存・再生する個々の音源と組織の対応は保証できない。旧形式は非破壊で拒否し、新形式の公開は後続の利用経路が揃うまで保留する。Milestone 3 は引き続き保留する。
 
 ## 判定と証拠
 

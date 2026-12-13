@@ -47,7 +47,7 @@ WSLではLinux側のファイルシステムにcheckoutを置くことを推奨�
 |実クライアント|`node e2e/verify.mjs e2eTest --loader all --suite all`|Clean/Persistence、専用serverと非OP 2 client|
 |全体|`node e2e/verify.mjs verifyAll --loader all --suite all`|通常test/build/GameTest、内部テスト、配布smoke、実E2Eを直列実行|
 
-静的 Library の公開停止中、audio・dimension・audio-probe・音響試験の隔離サーバーだけは、試験ランチャーから公開フラグを立てて結果に記録する。通常の認証、フォルダー権限とブロック実行主体の検査は維持する。配布 JAR の通常起動や公開可否の判定には使わない。
+通常サーバーと同じ認可経路を使う。persistence はブロック認可以外に静的 Library の認証済み Web RPC、実行主体、移転と再起動を確認する。integration は API から所有ルートを取得し、再生中の再合成を検証する。手動 CI の final は all、audio、dimension、integration と音響4スイートを独立ジョブで実行する。[受入試験記録](static-library-acceptance.md) を参照。
 
 audio と acoustic-sync の JFR では、abs_cache の Ogg 読込みと AudioTransferService.readAudio を検査する。開始時のヘッダー、その他のヘッダー、転送 worker の読込みを別々に記録する。ヘッダーは 1 回 4 バイト、転送は計測区間ごとの期待バイト数と照合し、想定外の読込みや転送の区間外流出は失敗にする。
 

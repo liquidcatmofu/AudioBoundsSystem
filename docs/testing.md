@@ -986,7 +986,7 @@ BlockEntity NBT is the sole automatic restore source for Speakers and Audio Cont
 
 ## Library sharing authorization
 
-`ABSLibraryAccessTest` builds a real temporary folder tree and verifies owner and operator access, inherited read/use sharing, owner and guest subtree listings, and rejection of null subjects. A visited-folder set bounds ancestor traversal, so cyclic parent metadata terminates without accidentally granting access.
+See [static Library acceptance](static-library-acceptance.md) for current coverage. The B2 through M records below describe individual historical commits, including their temporary rollout restrictions.
 
 ## Subtitle overlay state
 
@@ -1002,7 +1002,7 @@ BlockEntity NBT is the sole automatic restore source for Speakers and Audio Cont
 
 ## Static Library playback I/O and organization retirement
 
-Local review on Windows with Temurin 17, Gradle 8.8 and Node 24.11.1, based on `5eedc09`. The isolated Forge GameTest and MCTest servers set only the publication flag. Production servers still gate static playback. No release qualification is implied.
+Local review on Windows with Temurin 17, Gradle 8.8 and Node 24.11.1, based on `5eedc09`. This historical run used isolated servers before general availability.
 
 - `gradlew.bat --offline test build :forge:runGameTestServer --rerun-tasks --no-parallel` executed all 74 tasks successfully. All 355 Java tests passed (authorization-api 3, authorization-core 7, common 308, tts-addon 37). Both loaders built. All eight named Forge GameTests passed. The Node verifier accepted the Gradle log, and all 61 runner tests passed.
 - Forge audio passed 13/13 with two clients. JFR recorded 11 playback starts (44 bytes), 13 other header checks (52 bytes) and five worker reads (272,554 bytes). Worker totals matched cold playback (188,038), warm playback (0), one corrupt client cache (84,516) and late join (0). The scenario also covered Controller ordering, loop, stop, ownership transfer denial and explicit reauthorization.

@@ -1,6 +1,6 @@
 # 静的 Library D3 確定仕様
 
-[ADR-034 と S8 の資源契約](static-audio-authorization.md) に従う。D3 は認証済み Library ハンドラーの公開停止内に実装した。通常サーバーの Library は引き続き利用停止。E・F・M、再帰削除、静的キャッシュ GC の有効化は含まない。GameTest 専用の既存経路は F で撤去した。
+[ADR-034 と S8 の資源契約](static-audio-authorization.md) に従う。通常サーバーの認証済み Library 操作に適用する。ブロック所有権移転とは別の要求・監査記録を使用する。
 
 ## 1. ルートと参照
 
