@@ -83,6 +83,23 @@ export async function integrationScenario(context) {
     assert(sample.subtitleTicks>0);
     assert.equal(await fileHash(cached),entry.contentHash);
     h.record({tts:'playing',first,progressed,subtitle:sample.subtitle,contentHash:entry.contentHash});
+    const before = await observe(h.serverDir,h.wait,'audio',target);
+    assert.equal(before.sessionHash,entry.contentHash);
+    assert.equal(before.sessionTicks,entry.durationTicks);
+    const update = await web.request(`/api/library/${rootId}/tts/${entry.id}`, {
+      method:'PATCH', headers:requestHeaders,
+      body:JSON.stringify({engineId:'voicevox',speakerId:'1',text:normalText,params:{speedScale:1.5}}),
+    });
+    assert.equal(update.status,200);
+    const replacement = await update.json();
+    assert.equal(replacement.id,entry.id);
+    assert.notEqual(replacement.contentHash,entry.contentHash);
+    assert.notEqual(replacement.durationTicks,entry.durationTicks);
+    const after = await observe(h.serverDir,h.wait,'audio',target);
+    assert(after.playing && after.remainingTicks>0);
+    for (const key of ['content','startedAtNanos','sessionHash','sessionTicks']) assert.equal(after[key],before[key]);
+    assert.equal(playingSource(await observe(dir,h.wait,'audio'),target)?.playbackId,first.playbackId);
+    h.record({tts:'resynthesis during playback',before,after,nextHash:replacement.contentHash});
     await h.command('setblock 0 -60 -1 minecraft:air');
     await h.wait(async () => {
       const state = await observe(dir,h.wait,'audio');

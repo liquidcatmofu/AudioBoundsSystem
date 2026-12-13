@@ -68,6 +68,13 @@ public final class LibraryAccess {
         }
     }
 
+    public BlockLibrary.Media preview(String folder, String type, String id) throws IOException {
+        return locked(view -> {
+            view.require(folder, READ);
+            return BlockLibrary.verifiedMedia(folder, type, id);
+        });
+    }
+
     public Ticket begin(String id, FolderAccess.Permission permission) throws IOException {
         return locked(v -> v.require(id, permission));
     }

@@ -93,12 +93,17 @@ public final class BlockLibrary {
 
     public Media audio(String ref, WorldObjectOwner owner) {
         String[] parts = require(ref, owner);
-        return switch (parts[1]) {
-            case "audio" -> LibraryAudio.load(parts[0], parts[2]).flatMap(e -> LibraryAudio.cacheFilePath(e)
+        return verifiedMedia(parts[0], parts[1], parts[2]);
+    }
+
+    /** Shared generation check. The caller must authorize the actual folder first. */
+    static Media verifiedMedia(String folder, String type, String id) {
+        return switch (type) {
+            case "audio" -> LibraryAudio.load(folder, id).flatMap(e -> LibraryAudio.cacheFilePath(e)
                     .filter(path -> PreparedMedia.verified(path, e.contentHash, e.durationTicks, e.playbackVerification))
                     .map(path -> new Media(path, e.contentHash, e.displayName, e.durationTicks)))
                     .orElseThrow(LibraryAccess.Denied::new);
-            case "tts" -> LibraryTts.load(parts[0], parts[2]).flatMap(e -> LibraryTts.cacheFilePath(e)
+            case "tts" -> LibraryTts.load(folder, id).flatMap(e -> LibraryTts.cacheFilePath(e)
                     .filter(path -> PreparedMedia.verified(path, e.contentHash, e.durationTicks, e.playbackVerification))
                     .map(path -> new Media(path, e.contentHash, e.displayName, e.durationTicks)))
                     .orElseThrow(LibraryAccess.Denied::new);

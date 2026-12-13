@@ -229,6 +229,8 @@ public final class RuntimeProbe {
             +",\"chunkLoaded\":"+loaded+",\"speakerPresent\":"+(speaker!=null)+",\"gameTick\":"+tick
             +",\"playing\":"+playing
             +",\"content\":"+(content==null?"null":q(content))
+            +",\"sessionHash\":"+(session==null?"null":q(call(session,"hash")))
+            +",\"sessionTicks\":"+(session==null?0:call(session,"durationTicks"))
             +",\"startedAtNanos\":"+start
             +",\"remainingTicks\":"+Math.max(0,end-tick)+",\"activeTransfers\":"+count
             +",\"outstandingTokens\":"+((Map<?,?>)tokens).size()+"}";

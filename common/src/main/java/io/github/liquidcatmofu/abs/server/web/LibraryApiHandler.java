@@ -9,6 +9,7 @@ import io.github.liquidcatmofu.abs.AudioBoundsSystem;
 import io.github.liquidcatmofu.abs.authorization.ManagementState;
 import io.github.liquidcatmofu.abs.io.AtomicFiles;
 import io.github.liquidcatmofu.abs.library.*;
+import io.github.liquidcatmofu.abs.server.AudioTransferService;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSBridge;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSBridgeRegistry;
 import io.github.liquidcatmofu.abs.ttsbridge.TTSSynthesisException;
@@ -280,16 +281,21 @@ public final class LibraryApiHandler implements HttpHandler {
             respond(exchange, 200, permissionJson(actor.begin(folder, CONFIGURE)));
             return;
         }
-        var view = actor.viewForRead();
-        view.require(folder, READ);
         if (preview) {
-            Path file = type.equals("audio")
-                    ? LibraryAudio.load(folder, id).flatMap(LibraryAudio::cacheFilePath).orElseThrow(LibraryAccess.Denied::new)
-                    : LibraryTts.load(folder, id).flatMap(LibraryTts::cacheFilePath).orElseThrow(LibraryAccess.Denied::new);
-            if (!view.current()) throw new LibraryAccess.Denied();
-            serveOgg(exchange, file);
+            var media = actor.preview(folder, type, id);
+            byte[] bytes;
+            try {
+                // Web RPC worker. No management or Library monitor during file I/O.
+                bytes = AudioTransferService.readAudio(media.path(), media.hash());
+            } catch (IOException invalid) {
+                throw new LibraryAccess.Denied();
+            }
+            if (!media.equals(actor.preview(folder, type, id))) throw new LibraryAccess.Denied();
+            serveOgg(exchange, bytes);
             return;
         }
+        var view = actor.viewForRead();
+        view.require(folder, READ);
         Object result = switch (type) {
             case "" -> folderJson(view, folder);
             case "audio" -> id == null ? LibraryAudio.list(folder)
@@ -460,12 +466,7 @@ public final class LibraryApiHandler implements HttpHandler {
         return steps;
     }
 
-    private void serveOgg(HttpExchange exchange, Path ogg) throws IOException {
-        if (!Files.isRegularFile(ogg)) {
-            WebAuthHelper.sendError(exchange, 404, "Audio file missing");
-            return;
-        }
-        byte[] bytes = Files.readAllBytes(ogg);
+    private void serveOgg(HttpExchange exchange, byte[] bytes) throws IOException {
         exchange.getResponseHeaders().set("Content-Type", "audio/ogg");
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
         exchange.sendResponseHeaders(200, bytes.length);

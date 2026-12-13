@@ -201,6 +201,18 @@ class LibraryApiAuthorizationTest {
         assertEquals("Show", LibrarySequence.load(child, sequence).orElseThrow().displayName);
     }
 
+    @Test void previewVerifiesActualGenerationWithoutRepairingCorruption() throws Exception {
+        String entry = id(call(ownerSession, "POST", "/" + child + "/tts", tts("preview"), 201));
+        var path = LibraryTts.cacheFilePath(LibraryTts.load(child, entry).orElseThrow()).orElseThrow();
+        var modified = Files.getLastModifiedTime(path);
+        byte[] changed = Files.readAllBytes(path);
+        changed[8] ^= 1;
+        Files.write(path, changed);
+        Files.setLastModifiedTime(path, modified);
+        call(ownerSession, "GET", "/" + child + "/tts/" + entry + "/preview", "", 404);
+        assertArrayEquals(changed, Files.readAllBytes(path));
+    }
+
     @Test void audioPreviewRenameAndDeletionUseIndependentPermissions() throws Exception {
         Path metadata = ABSLibrary.getRoot().resolve(child).resolve("audio/tone.json");
         Files.writeString(metadata, "{\"id\":\"tone\",\"displayName\":\"Hidden\",\"cacheFile\":\"tone.ogg\"}");
@@ -213,7 +225,9 @@ class LibraryApiAuthorizationTest {
         call(guestSession, "DELETE", path, "", 404);
         configure(ownerSession, child, 1, "\"READ\"", "", 200);
         assertTrue(call(guestSession, "GET", path, "", 200).contains("New"));
-        assertEquals("OggS", call(guestSession, "GET", path + "/preview", "", 200));
+        // A valid READ does not make an unstamped file playable.
+        call(guestSession, "GET", path + "/preview", "", 404);
+        call(ownerSession, "GET", path + "/preview", "", 404);
         call(guestSession, "PATCH", path, "{\"displayName\":\"Denied\"}", 404);
         configure(ownerSession, child, 2, "\"CONFIGURE\"", ",\"confirmOthersConfigure\":true", 200);
         call(guestSession, "DELETE", "/" + child, "{\"revision\":3}", 409);

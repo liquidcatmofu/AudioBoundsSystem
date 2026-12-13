@@ -92,6 +92,18 @@ class LibraryPublicationTest {
         assertNotNull(resolve(ref, personal));
     }
 
+    @Test void oversizedOrUnrepresentableAudioCannotBeRegistered() throws Exception {
+        byte[] large = java.util.Arrays.copyOf(OGG, io.github.liquidcatmofu.abs.server.AudioTransferService.MAX_AUDIO_BYTES + 1);
+        assertThrows(IOException.class, () -> upload((path, ext) -> large));
+        byte[] overflow = OGG.clone();
+        java.nio.ByteBuffer.wrap(overflow).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(6, Long.MAX_VALUE);
+        assertThrows(IOException.class, () -> upload((path, ext) -> overflow));
+        assertTrue(LibraryAudio.list(folder.id()).isEmpty());
+        try (var files = Files.list(ServerAudioCache.getDirectory())) {
+            assertEquals(0, files.count());
+        }
+    }
+
     @Test void onlyVerifiedGenerationsCanStart() throws Exception {
         var subject = WorldObjectOwner.personal(owner);
         var entry = upload((path, ext) -> OGG);

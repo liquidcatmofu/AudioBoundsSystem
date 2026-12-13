@@ -179,7 +179,7 @@ public final class AudioTransferService {
         activeTransfers.finish(token, playerUuid);
     }
 
-    static byte[] readAudio(Path path, String expectedHash) throws IOException {
+    public static byte[] readAudio(Path path, String expectedHash) throws IOException {
         byte[] bytes = readAudio(path);
         if (!AudioContent.sha256(bytes).equals(expectedHash)) throw new IOException("Playback content changed");
         return bytes;
