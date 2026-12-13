@@ -62,6 +62,8 @@ public final class SpeakerTomlConfig {
 
         try (CommentedFileConfig config = CommentedFileConfig.builder(path).sync().preserveInsertionOrder().build()) {
             config.load();
+            // Import has no authenticated setter. Static references require the server save path.
+            if (LibraryRef.isLibRef(readAudioFile(config).trim())) return false;
             speaker.applyLoadedConfig(
                     readBounds(config),
                     readFalloffCurve(config),
@@ -72,7 +74,7 @@ public final class SpeakerTomlConfig {
                     readSubtitle(config),
                     readDisplayName(config)
             );
-            speaker.setAudioDisplayName(LibraryRef.resolveDisplayName(speaker.getAudioFile()));
+            speaker.setAudioDisplayName("");
             return true;
         } catch (RuntimeException e) {
             AudioBoundsSystem.LOGGER.warn("ABS: Failed to load speaker TOML config {}", path, e);
@@ -162,7 +164,7 @@ public final class SpeakerTomlConfig {
         }
     }
 
-    private static Path pathFor(Level level, BlockPos pos) {
+    public static Path pathFor(Level level, BlockPos pos) {
         ResourceKey<Level> dimension = level.dimension();
         ResourceLocation id = dimension.location();
         String dimensionPath = id.getNamespace() + "/" + id.getPath().replace('/', '_');

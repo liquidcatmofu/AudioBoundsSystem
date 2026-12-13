@@ -1,37 +1,38 @@
 package io.github.liquidcatmofu.abs.library;
 
-import java.util.ArrayList;
-import java.util.List;
+import io.github.liquidcatmofu.abs.authorization.OrganizationId;
+
 import java.util.UUID;
 
-/**
- * フォルダノード。フラットストア + parentId 参照でツリーを構成する。
- * ルートフォルダは parentId == null、id はオーナーの UUID 文字列。
- * サブフォルダは ownerUuid をルートから引き継ぐ。
- */
-public class LibraryFolder {
-    public String id;
-    public String displayName;
-    public String parentId;       // null = ルート
-    public String ownerUuid;
-    public String ownerName;
-    public List<String> allowedPlayers = new ArrayList<>();
-
-    public LibraryFolder() {}
-
-    public LibraryFolder(String id, String displayName, String parentId, UUID ownerUuid, String ownerName) {
-        this.id = id;
-        this.displayName = displayName;
-        this.parentId = parentId;
-        this.ownerUuid = ownerUuid.toString();
-        this.ownerName = ownerName;
+/** Immutable static Library metadata. Children copy these settings once, never on lookup. */
+public record LibraryFolder(String id, String displayName, String parentId, UUID ownerUuid,
+                            String ownerName, OrganizationId organizationId, int permissionBits, long revision) {
+    public LibraryFolder {
+        if (!ABSLibrary.isSafeId(id) || (parentId != null && !ABSLibrary.isSafeId(parentId))
+                || id.equals(parentId) || displayName == null || displayName.isBlank()
+                || ownerUuid == null || ownerName == null || (permissionBits & ~63) != 0 || revision < 0) {
+            throw new IllegalArgumentException("Invalid static Library folder metadata");
+        }
     }
 
-    public boolean isRoot() {
-        return parentId == null;
+    public static LibraryFolder root(UUID owner, String name) {
+        return new LibraryFolder(UUID.randomUUID().toString(), name, null, owner, name, null, 0, 0);
     }
 
-    public boolean isOwner(UUID playerUuid) {
-        return playerUuid.toString().equals(ownerUuid);
+    LibraryFolder child(String name) {
+        return new LibraryFolder(UUID.randomUUID().toString(), name, id, ownerUuid, ownerName,
+                organizationId, permissionBits, 0);
+    }
+
+    public boolean isRoot() { return parentId == null; }
+
+    public LibraryFolder renamed(String name) {
+        return new LibraryFolder(id, name, parentId, ownerUuid, ownerName, organizationId,
+                permissionBits, revision);
+    }
+
+    LibraryFolder nextRevision() {
+        return new LibraryFolder(id, displayName, parentId, ownerUuid, ownerName, organizationId,
+                permissionBits, Math.incrementExact(revision));
     }
 }

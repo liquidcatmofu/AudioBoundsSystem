@@ -2,7 +2,7 @@
 
 Status: Normative and accepted after external design review (2026-08-04). This specification is a mandatory Milestone 2.5 gate before Milestone 3.
 
-This document defines the authorization model that must be settled before Dynamic Speech Milestone 3. ABS is unreleased, so this design does not preserve or migrate the current development-only owner and Catalog schemas.
+This document defines the authorization model that must be settled before Dynamic Speech Milestone 3. The original pre-release design allowed replacement of development-only schemas. The extraction checkpoint below preserved v1. The approved [D3 update](static-library-d3-design.md) reads v1 and adds Library decisions to management v2. Further schema or compatibility changes require a separate decision.
 
 ## Goals
 
@@ -19,19 +19,9 @@ This is an authorization boundary for ordinary players, Lua programs, WebUI sess
 
 ## Current implementation and gaps
 
-The current pre-release implementation has the following behavior:
+At main `e303c3f`, Speaker and Controller ownership uses an immutable object ID, owner and revision. Placement selection, configure, trigger, link, break and two-sided transfer checks exist. First-writer claims and unchecked shift triggering describe the old implementation. Redstone remains environmental. Runtime Speech requires server-issued handles.
 
-- placing a Speaker or Audio Controller automatically stores the placing player's UUID;
-- configuration packets generally accept the stored owner or an online OP;
-- there is no organization, Public scope or placement-time ownership choice;
-- an ownerless development block can be claimed by its first configuration writer;
-- Speaker shift-use playback control is not checked against the stored owner;
-- ABS does not currently add an ownership check to player block breaking;
-- Dynamic Speech Catalog and pronunciation WebUI endpoints are online-OP-only;
-- `RuntimeTtsService` has no caller identity, so live synthesis and cancellation cannot be authorized per organization;
-- redstone activation is treated as an environmental signal and has no initiating player identity.
-
-Milestone 2.5 replaces these rules rather than migrating them.
+The [static Library](static-audio-authorization.md) uses versioned folder permissions for normal listing, management, preview, configuration and playback. Catalog and pronunciation WebUI operations remain online-OP-only. Scoped IDs are available but are not enforced at all entry points. The static Library has a transfer UI. Organization/member, Public grant and block transfer administration still lack a WebUI. See the [post-Phase 6 audit](post-phase6-audit.md) for the original implementation boundaries and subsequent decisions. The following sections describe the target unless explicitly marked as implemented.
 
 ## Scopes
 
@@ -52,24 +42,11 @@ public record SpeechScope(
 
 `PUBLIC` has no organization ID. `ORGANIZATION` requires one. `SYSTEM` may exist as an internal actor or job owner, but it is not a user-selectable speech-data scope.
 
-Dynamic Speech deliberately has no Personal scope in Milestone 2.5. The existing static Audio Library is a separate ownership domain:
+Dynamic Speech deliberately has no Personal scope in Milestone 2.5. Membership of a Personal object's owner does not confer Organization Dynamic Speech access. Adding Personal speech would require an explicit contract change.
 
-```java
-public enum StaticAudioOwnerKind {
-    PERSONAL,
-    ORGANIZATION,
-    PUBLIC
-}
+### Static Audio Library
 
-public record StaticAudioOwnership(
-    StaticAudioOwnerKind kind,
-    Optional<UUID> playerId,
-    Optional<OrganizationId> organizationId
-) {
-}
-```
-
-A Personal world object may use approved Public Dynamic Speech and its owner's Personal static Audio Library. It may not synthesize or resolve Organization Dynamic Speech merely because its player owner currently belongs to that organization. Personal Dynamic Speech is not provided by Milestone 2.5; adding it later requires an explicit `SpeechScopeKind.PERSONAL` contract change.
+[ADR-034](architecture-decisions.md) and the [static resource specification](static-audio-authorization.md) govern this separate domain. Each resource has an Owner and may also have an Organization. Select the first matching class in OP → Owner → Organization → Others order. OP and Owner always have full access. The other two classes each configure READ, WRITE and CONFIGURE independently. Role expansion does not apply. S1–S10 are approved. Folder-level permissions copy once at child creation. Unversioned metadata is rejected without migration.
 
 ### Public
 
@@ -186,7 +163,7 @@ Provider-qualified opaque IDs prevent Core from depending on CC:Tweaked, FTB Tea
 
 ## Authorization scopes
 
-Permission evaluation uses a defined common scope hierarchy rather than an unspecified `ResourceScope`.
+The existing scope hierarchy below describes the API and stored compatibility types. `StaticAudioAuthorizationScope` and `StaticAudioOwnership` cannot represent the new independent resource fields. They do not define the new Library decision procedure.
 
 ```java
 public sealed interface AuthorizationScope
@@ -287,7 +264,7 @@ Examples:
 - a CC:Tweaked peripheral adapter creates an Automation handle from the actual computer context;
 - an integration without an adapter receives only the Anonymous Public handle.
 
-The previously accepted unauthenticated Runtime signature must be revised before release:
+The implemented Runtime interface now requires a handle for all three operations:
 
 ```java
 public interface RuntimeTtsService {
@@ -507,7 +484,9 @@ Player break actions require ABS ownership permission in addition to vanilla or 
 
 ## Asset-use rules for world objects
 
-- a Personal object may use approved Public Dynamic Speech and matching Personal static Audio Library assets owned by that player; Organization Dynamic Speech requires Organization ownership of the object;
+Static references require Library READ independently of block permissions. The approved mapping for automated playback is in [the static resource specification](static-audio-authorization.md). The following scope restrictions apply to Dynamic Speech.
+
+- a Personal object may use approved Public Dynamic Speech. Organization Dynamic Speech requires Organization ownership of the object;
 - an Organization object may use its organization's assets plus explicitly permitted Public assets;
 - a Public object may use only Public assets unless OP creates an explicit grant;
 - an object never inherits the current permissions of the player who originally configured it;
@@ -555,7 +534,7 @@ abs_speech/management-state.previous.json
 abs_speech/audit-exports/<export-id>.jsonl
 ```
 
-`management-state.json` contains organizations and tombstones, roles and grants, scope-aware Catalog entries, pronunciation entries, pending ownership transfers and the logical append-only audit history. Every management mutation builds and validates the complete next immutable snapshot, writes it atomically, then publishes it in memory. The previous valid generation is retained before replacement. This makes review state and its audit event atomic without a cross-file transaction.
+`management-state.json` contains organizations and tombstones, roles and grants, scope-aware Catalog entries, pronunciation entries, block ownership transfers, a separate libraryChanges collection in v2 and the logical append-only audit history. Every management mutation builds and validates the complete next immutable snapshot, writes it atomically, then publishes it in memory. The previous valid generation is retained before replacement. This makes review state and its audit event atomic without a cross-file transaction.
 
 World-object NBT remains the runtime owner mirror. Ownership-transfer completion is first committed in management state and then applied on the server thread; startup reconciliation repairs a missing NBT application. No compatibility migration is required before the first release. `SpeechAssetKey` field order and key-format version 1 remain unchanged; its semantic ID is produced by the scoped-ID canonicalizer.
 
@@ -590,7 +569,7 @@ World-object NBT remains the runtime owner mirror. Ownership-transfer completion
 2. Add scope, organization, actor, role, permission and owner value types.
 3. Add the atomic management-state snapshot containing organization, grant, review, transfer and audit state.
 4. Replace unscoped Semantic ID construction with the centralized scoped factory.
-5. Redesign static Library ownership plus Catalog and pronunciation schemas without migration code.
+5. Implement the static Library plan in the approved review order. Keep Catalog and pronunciation scope design separate.
 6. Add access handles and revise Runtime Speech authorization and cancellation ownership.
 7. Replace Speaker/Controller UUID ownership with `WorldObjectOwner`.
 8. Add placement-context selection and server-side validation.

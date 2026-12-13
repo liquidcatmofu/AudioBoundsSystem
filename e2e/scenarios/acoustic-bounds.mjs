@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {copyFile,mkdir,stat} from 'node:fs/promises';
 import {join} from 'node:path';
-import {fileHash,root,writeJson} from '../lib/util.mjs';
+import {createAudioFixtureDirectory, fileHash,root,writeAudioFixture} from '../lib/util.mjs';
 import {collectWaveWindows,waveFrame} from '../lib/wave-probe.mjs';
 import {offsets,profiles,referenceBounds} from '../lib/acoustic-bounds.mjs';
 import {observe,playingSource} from './audio-observation.mjs';
@@ -81,7 +81,7 @@ export async function acousticBoundsScenario(context) {
 
   async function runProfile(name,bounds,locations) {
     await position('near');
-    await command(`setblock ${speaker.x} ${speaker.y} ${speaker.z} abs:speaker{AudioFile:"${reference}",Bounds:{Shape:"${bounds.shape}",Radius:${bounds.radius}.0d,Width:${bounds.width}.0d,Depth:${bounds.depth}.0d,Height:${bounds.height}.0d},FalloffCurve:"${bounds.curve}"}`);
+    await command(`setblock ${speaker.x} ${speaker.y} ${speaker.z} abs:speaker{WorldObjectId:[I;0,0,0,96],WorldObjectOwner:{Kind:"PUBLIC"},OwnershipRevision:0L,AudioFile:"${reference}",Bounds:{Shape:"${bounds.shape}",Radius:${bounds.radius}.0d,Width:${bounds.width}.0d,Depth:${bounds.depth}.0d,Height:${bounds.height}.0d},FalloffCurve:"${bounds.curve}"}`);
     await wait(async()=>(await a.call('block',{...block,source:'client'})).id==='abs:speaker','speaker placed in client chunk');
     await command(`setblock -1 ${speaker.y} 0 minecraft:redstone_block`);
     playbackId=null;
@@ -101,10 +101,10 @@ export async function acousticBoundsScenario(context) {
     assert.equal(await fileHash(fixture),sha256);
     durationBytes=(await stat(fixture)).size;
     const library=join(serverDir,'world/abs_library/phase6c/audio');
-    await mkdir(library,{recursive:true});
+    await createAudioFixtureDirectory(library);
     await mkdir(join(serverDir,'world/abs_cache'),{recursive:true});
     await copyFile(fixture,join(serverDir,'world/abs_cache/phase6c-long.ogg'));
-    await writeJson(join(library,'long.json'),{id:'long',displayName:'Phase 6C',cacheFile:'phase6c-long.ogg',contentHash:sha256,durationTicks:900});
+    await writeAudioFixture(join(library,'long.json'),{id:'long',displayName:'Phase 6C',cacheFile:'phase6c-long.ogg',contentHash:sha256,durationTicks:900});
     await assert.rejects(stat(cached),{code:'ENOENT'});
     await sample('silent','near',null);
   });

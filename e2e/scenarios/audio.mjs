@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {fileHash, root} from '../lib/util.mjs';
 import {harness} from './support.mjs';
 import {markAudioBoundary, observe, playingSource} from './audio-observation.mjs';
-import {openWebUi} from './web-session.mjs';
+import {openWebUi, ownedRoot} from './web-session.mjs';
 
 const primary = {dimension: 'minecraft:overworld', x: 0, y: -60, z: 0};
 const secondary = {...primary, x: 3};
@@ -16,7 +16,8 @@ async function registerAudio(h, clientDir) {
   const actor = (await h.server.call('players')).players.find(p => p.name === 'PlayerOne');
   assert(actor && !actor.op);
   const web = await openWebUi(h, clientDir);
-  const endpoint = `/api/library/${actor.uuid}/audio`;
+  const folder = await ownedRoot(web, actor.uuid);
+  const endpoint = '/api/library/' + folder.id + '/audio';
   const entries = [];
   for (const name of ['long', 'alternate']) {
     const response = await web.request(endpoint, {
@@ -31,12 +32,12 @@ async function registerAudio(h, clientDir) {
     assert.match(entry.contentHash, /^[a-f0-9]{64}$/);
     const path = join(h.serverDir, 'world/abs_cache', entry.cacheFile);
     assert.equal(await fileHash(path), entry.contentHash, 'hash of registered delivery file');
-    entries.push({...entry, reference: `lib:${actor.uuid}/audio/${entry.id}`, bytes: (await stat(path)).size});
+    entries.push({...entry, reference: `lib:${folder.id}/audio/${entry.id}`, bytes: (await stat(path)).size});
     h.record({audioRegistered: name, sourceHash: await fileHash(fixture(name)), deliveryHash: entry.contentHash, bytes: entries.at(-1).bytes});
   }
   assert.notEqual(entries[0].contentHash, entries[1].contentHash);
   assert.equal(entries[0].displayName, entries[1].displayName, 'both uploads use the same name');
-  return entries;
+  return {entries,folder,web};
 }
 
 export async function configureSpeaker(h, target, entry) {
@@ -129,7 +130,7 @@ export async function audioScenario(context) {
   await h.command('tp PlayerOne 1.5 -60 2.5');
   await h.command('tp PlayerTwo 2.5 -60 2.5');
   await h.playerCommand(h.a, 'abs ownership place personal');
-  const entries = await h.check('audio-registration', () => registerAudio(h, context.clientDirs.a));
+  const {entries,folder,web} = await h.check('audio-registration', () => registerAudio(h, context.clientDirs.a));
   const [long, alternate] = entries;
   await h.check('audio-gui-configuration', async () => {
     await configureSpeaker(h, primary, long);
@@ -315,6 +316,17 @@ export async function audioScenario(context) {
       },'playback object transfer completed');
       await h.b.call('closeScreen');
     }
+    await h.open(h.b,controller,true);
+    await h.click(h.b,w=>w.text==='Play','new owner attempts playback without READ');
+    await h.command('time query daytime');
+    assert.equal((await serverSnapshot(primary)).playing,false, 'transfer must not lend former owner READ');
+    await h.b.call('closeScreen');
+    // The new block owner must independently have READ before the positive replay below.
+    const shared = await web.request('/api/library/' + folder.id + '/permissions', {
+      method:'PATCH', headers:{'Content-Type':'application/json','X-ABS-CSRF':'1'},
+      body:JSON.stringify({revision:folder.revision,organization:[],others:['READ']}),
+    });
+    assert.equal(shared.status, 200);
     await h.open(h.b,controller,true);
     await h.click(h.b,w=>w.text==='Play','new owner starts playback');
     const active=await waitForPlayback(primary);

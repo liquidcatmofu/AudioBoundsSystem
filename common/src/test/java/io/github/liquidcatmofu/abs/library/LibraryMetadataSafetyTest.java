@@ -22,24 +22,23 @@ class LibraryMetadataSafetyTest {
 
     @Test
     void malformedEntryJsonIsTreatedAsMissing() throws IOException {
-        Path folder = ABSLibrary.getRoot().resolve("music");
+        String id = ABSLibrary.ensureRoot(java.util.UUID.randomUUID(), "Music").id();
+        Path folder = ABSLibrary.getRoot().resolve(id);
         writeMalformed(folder.resolve("audio/broken.json"));
         writeMalformed(folder.resolve("tts/broken.json"));
         writeMalformed(folder.resolve("sequences/broken.json"));
         writeMalformed(ABSLibrary.getRoot().resolve("broken/meta.json"));
 
-        assertTrue(LibraryAudio.load("music", "broken").isEmpty());
-        assertTrue(LibraryTts.load("music", "broken").isEmpty());
-        assertTrue(LibrarySequence.load("music", "broken").isEmpty());
+        assertTrue(LibraryAudio.load(id, "broken").isEmpty());
+        assertTrue(LibraryTts.load(id, "broken").isEmpty());
+        assertTrue(LibrarySequence.load(id, "broken").isEmpty());
         assertTrue(ABSLibrary.loadFolder("broken").isEmpty());
     }
 
     @Test
     void folderSaveRejectsUnsafeIds() {
-        LibraryFolder unsafe = new LibraryFolder();
-        unsafe.id = "../../outside";
-
-        assertThrows(IOException.class, () -> ABSLibrary.saveFolder(unsafe));
+        assertThrows(IllegalArgumentException.class, () -> new LibraryFolder(
+                "../../outside", "Unsafe", null, java.util.UUID.randomUUID(), "Owner", null, 0, 0));
         assertThrows(IOException.class, () -> ABSLibrary.saveFolder(null));
     }
 

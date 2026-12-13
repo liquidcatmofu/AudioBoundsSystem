@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import {copyFile, mkdir} from 'node:fs/promises';
+import {copyFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {fileHash, root, writeJson} from '../lib/util.mjs';
+import {createAudioFixtureDirectory, fileHash, root, writeAudioFixture} from '../lib/util.mjs';
+import {openWebUi} from './web-session.mjs';
 import {harness} from './support.mjs';
 import {observe, playingSource} from './audio-observation.mjs';
 
@@ -25,13 +26,15 @@ export async function dimensionScenario(context) {
     await side.call('connect', {address:'127.0.0.1:25665'}, {timeoutMs:45000});
   }
   const audioDir = join(h.serverDir, 'world/abs_library/phase5d/audio');
-  await mkdir(audioDir, {recursive:true});
+  const owner = (await h.server.call('players')).players.find(p => p.name === 'PlayerOne');
+  assert(owner && !owner.op);
+  await createAudioFixtureDirectory(audioDir, owner.uuid);
   async function seedAudio(id) {
     const file = join(root, 'e2e/fixtures/audio', id+'.ogg');
     const cacheFile = 'phase5d-'+id+'.ogg';
     const contentHash = await fileHash(file);
     await copyFile(file, join(h.serverDir, 'world/abs_cache', cacheFile));
-    await writeJson(join(audioDir, id+'.json'), {
+    await writeAudioFixture(join(audioDir, id+'.json'), {
       id, displayName:'Phase 5D '+id, cacheFile, contentHash, durationTicks:900,
     });
     return contentHash;
@@ -56,7 +59,7 @@ export async function dimensionScenario(context) {
   await h.wait(async () => (await h.a.call('block', {x:0,y:180,z:0,source:'client'})).id === 'abs:speaker', 'speaker loaded for PlayerOne');
   await surface('forceload add 0 0');
   await surface('fill 0 179 0 4 179 4 minecraft:stone');
-  await surface(`setblock 0 180 0 abs:speaker{AudioFile:"${overworldReference}",SubtitleEnabled:1b,Subtitle:"${overworldSubtitle}"}`);
+  await surface(`setblock 0 180 0 abs:speaker{WorldObjectId:[I;0,0,0,93],WorldObjectOwner:{Kind:"PUBLIC"},OwnershipRevision:0L,AudioFile:"${overworldReference}",SubtitleEnabled:1b,Subtitle:"${overworldSubtitle}"}`);
   await moveBack();
   await h.wait(async()=> (await h.b.call('block',{x:0,y:180,z:0,source:'client'})).id==='abs:speaker','Overworld speaker loaded');
   await surface('setblock 1 180 0 minecraft:redstone_block');
@@ -132,5 +135,35 @@ export async function dimensionScenario(context) {
         snapshot.streamingChannelsUsed===0 && snapshot.subtitleTicks===0 && snapshot;
     },'leaving the active Overworld source releases all playback state');
     h.record({dimensionPlayback:'round-trip',returned,cleared});
+  });
+  await h.check('revoked-cache-hit-after-dimension-change-and-reconnect', async () => {
+    const web = await openWebUi(h, context.clientDirs.a);
+    const source = () => observe(h.serverDir,h.wait,'audio',overworld);
+    const response = await web.request('/api/library/phase5d/permissions', {
+      method:'PATCH', headers:{'X-ABS-CSRF':'1','Content-Type':'application/json'},
+      body:JSON.stringify({revision:0,organization:[],others:[]}),
+    });
+    assert.equal(response.status, 200);
+    async function noResync() {
+      await h.wait(async () => (await client('b')).dimension === overworld.dimension &&
+        (await h.b.call('block',{x:0,y:180,z:0,source:'client'})).id === 'abs:speaker', 'loaded revoked speaker');
+      const start = await source();
+      assert(start.playing && start.remainingTicks > 60);
+      await h.wait(async () => {
+        const state = await client('b'), active = await source();
+        assert(active.playing && active.remainingTicks <= start.remainingTicks);
+        assert.equal(state.sources.length + state.downloads + state.clientTransfers + state.subtitleTicks, 0);
+        return active.gameTick - start.gameTick >= 40;
+      }, 'no new notification for a revoked but cached interval');
+      assert.equal(await cachedHash(overworldHash),overworldHash);
+    }
+    await moveBack();
+    await noResync();
+    await h.b.call('key',{key:'escape'});
+    await h.click(h.b,w=>w.text==='Disconnect','disconnect PlayerTwo');
+    await h.wait(async()=>!(await h.server.call('players')).players.some(p=>p.name==='PlayerTwo'),'PlayerTwo disconnected');
+    await h.b.call('connect',{address:'127.0.0.1:25665'},{timeoutMs:45000});
+    await noResync();
+    await surface('setblock 1 180 0 minecraft:air');
   });
 }

@@ -5,7 +5,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import {appendFileSync} from 'node:fs';
-import {root,stateRoot,requireNode,json,writeJson,fileHash,javaEnvironment,javaArg,until} from './lib/util.mjs';
+import {createAudioFixtureDirectory, writeAudioFixture, root,stateRoot,requireNode,json,writeJson,fileHash,javaEnvironment,javaArg,until} from './lib/util.mjs';
 import {ProcessScope,command} from './lib/process.mjs';
 import {RpcClient,assertGameIdentity} from './lib/rpc.mjs';
 import {withRunLock} from './lib/lock.mjs';
@@ -128,11 +128,22 @@ try {await withRunLock(join(stateRoot,'run.lock'),async()=>{
         if(compatibility){
           const command=async(command)=>{const response=await rpc.server.call('command',{command,ticks:2});assert(response.success,JSON.stringify(response));};
           const source=join(root,'e2e/fixtures/audio/long.ogg'),hash=await fileHash(source);
-          const metadata=join(serverDir,'world/abs_library/compat/audio');
-          await mkdir(metadata,{recursive:true});
+          const folder=combination.legacyServer?players[0].uuid:'compat';
+          const metadata=join(serverDir,'world/abs_library',folder,'audio');
+          const tone={id:'tone',displayName:'Compatibility',cacheFile:'compat.ogg',contentHash:hash,durationTicks:900};
+          await mkdir(join(serverDir,'world/abs_cache'),{recursive:true});
           await copyFile(source,join(serverDir,'world/abs_cache/compat.ogg'));
-          await writeJson(join(metadata,'tone.json'),{id:'tone',displayName:'Compatibility',cacheFile:'compat.ogg',contentHash:hash,durationTicks:900});
-          await command('setblock 0 -60 0 abs:speaker{AudioFile:"lib:compat/audio/tone"}');
+          if(combination.legacyServer){
+            // Only the historical server gets its original on-disk format.
+            await mkdir(metadata,{recursive:true});
+            await writeJson(join(metadata,'../meta.json'),{id:folder,displayName:'Compatibility',parentId:null,
+              ownerUuid:players[0].uuid,ownerName:players[0].name,allowedPlayers:[]});
+            await writeJson(join(metadata,'tone.json'),tone);
+          }else{
+            await createAudioFixtureDirectory(metadata);
+            await writeAudioFixture(join(metadata,'tone.json'),tone);
+          }
+          await command(`setblock 0 -60 0 abs:speaker{WorldObjectId:[I;0,0,0,94],WorldObjectOwner:{Kind:"PUBLIC"},OwnershipRevision:0L,AudioFile:"lib:${folder}/audio/tone"}`);
           for(const player of players)await command(`tp ${player.name} 1.5 -60 2.5`);
           await command('setblock -1 -60 0 minecraft:redstone_block');
           for(const [index,dir] of clientDirs.entries())await until(async()=>{

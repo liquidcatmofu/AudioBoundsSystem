@@ -24,8 +24,7 @@ public final class LibraryCacheMaintenance {
 
     public static synchronized void start() {
         if (executor != null) return;
-        Path cacheRoot = ServerAudioCache.getDirectory();
-        if (ABSLibrary.getRoot() == null || cacheRoot == null) return;
+        if (ABSLibrary.getRoot() == null) return;
 
         long scanStartedAt = System.currentTimeMillis();
         executor = Executors.newSingleThreadExecutor(task -> {
@@ -33,7 +32,7 @@ public final class LibraryCacheMaintenance {
             thread.setDaemon(true);
             return thread;
         });
-        executor.submit(() -> runOnce(cacheRoot, scanStartedAt));
+        executor.submit(() -> runOnce(scanStartedAt));
     }
 
     public static synchronized void stop() {
@@ -53,32 +52,17 @@ public final class LibraryCacheMaintenance {
         return executor != null && !executor.isShutdown();
     }
 
-    private static void runOnce(Path cacheRoot, long scanStartedAt) {
+    private static void runOnce(long scanStartedAt) {
         try {
             if (Thread.currentThread().isInterrupted()) return;
-            Set<Path> referenced = collectReferencedCacheFiles();
-            if (Thread.currentThread().isInterrupted()) return;
-            int legacyRemoved = removeOrphanRootOgg(cacheRoot, referenced, scanStartedAt);
+            // Rejected folders can still own cache files. Never sweep from a partial inventory.
             int speechRemoved = removeOrphanSpeechOgg(scanStartedAt);
             AudioBoundsSystem.LOGGER.info(
-                    "ABS: library cache maintenance completed (removed {} legacy and {} speech orphans)",
-                    legacyRemoved, speechRemoved);
+                    "ABS: library cache maintenance completed (static sweep suspended, removed {} speech orphans)",
+                    speechRemoved);
         } catch (RuntimeException | IOException e) {
             AudioBoundsSystem.LOGGER.error("ABS: library cache maintenance failed", e);
         }
-    }
-
-    private static Set<Path> collectReferencedCacheFiles() {
-        Set<Path> referenced = new HashSet<>();
-        for (LibraryFolder folder : ABSLibrary.loadAll()) {
-            for (AudioEntry entry : LibraryAudio.list(folder.id)) {
-                LibraryAudio.cacheFilePath(entry).map(LibraryCacheMaintenance::normalize).ifPresent(referenced::add);
-            }
-            for (TtsEntry entry : LibraryTts.list(folder.id)) {
-                LibraryTts.cacheFilePath(entry).map(LibraryCacheMaintenance::normalize).ifPresent(referenced::add);
-            }
-        }
-        return referenced;
     }
 
     static int removeOrphanRootOgg(Path cacheRoot, Set<Path> referenced, long scanStartedAt) throws IOException {

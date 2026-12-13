@@ -2,15 +2,15 @@
 
 ## Scope and compatibility baseline
 
-This plan implements Dynamic Speech Preparation and Manual Provider incrementally on top of the stable ABS Core and TTS addon path. The comparison baseline is commit `90ddd5d`; current HEAD `d682b05` is one descendant commit that improves Audio Controller playback stopping and does not change the TTS or library service boundaries.
+This plan implements Dynamic Speech Preparation and Manual Provider incrementally on top of the stable ABS Core and TTS addon path. The original comparison used `90ddd5d` and `d682b05`. The [post-Phase 6 audit and proposed review units](post-phase6-audit.md) use main `e303c3f`. A/B1/B2 were approved. The C/D1 baseline and D2 restrictions are approved. Recursive deletion remains disabled. The [D3 baseline](static-library-d3-design.md) is approved. E, F and static M are implemented on normal servers. See [acceptance evidence](static-library-acceptance.md).
 
-The following remain compatibility paths and are not rewritten:
+The following contracts remain in scope for preservation.
 
 - loopback WebUI and Minecraft Web RPC;
 - synchronous `TTSBridge` v1 discovery and synthesis;
 - VOICEVOX-compatible Provider synthesis;
 - Core FFmpeg process execution;
-- `LibraryTts` registration and `lib:` playback for existing entries;
+- `LibraryTts` registration conventions, audio formats and the `lib:` reference structure;
 - server/client audio transfer and content-hash caches.
 
 Forge 1.20.1 and Java 17 remain the release gate. Transit-specific classes, A.I.VOICE2 automation and proprietary project formats remain out of scope.
@@ -67,9 +67,11 @@ Exit: prepared assets are addressable independently of display paths and revisio
 
 ## Milestone 2.5 — Organizations, authorization and world ownership
 
-Status: Implementation in progress. Core organization/actor/scope/permission/ownership contracts, scoped Semantic ID factories, transfer/audit records, unified atomic management state, Runtime Speech access enforcement, world-object ownership enforcement, command-based organization membership, wall-clock command selection, session-scoped management-item selection, configurable Personal/Public login default, configurable open/OP-only Public world objects, OP-controlled audited Public grants, committed two-sided transfer/reconciliation and server-authoritative Speaker/Controller ownership UX are implemented. Transfer UI receives action-specific authority and display names without exposing player UUIDs. The non-OP organization command bypass found during manual multiplayer testing is corrected, archive requires a second actor-bound confirmation, and transfer acceptance resolves its object from request ID alone. The management item displays memberships and roles but does not yet edit organization membership. Catalog and pronunciation entries now retain latest reviewer actor, scope, timestamp and optional reason with atomic persistence; authenticated organization administration WebUI and static Audio Library ownership remain. The normative contract is [organization-and-authorization.md](organization-and-authorization.md) and ADR-029. Milestone 3 begins only after this authorization milestone is complete.
+Status: Partial. Organization services, handles, management transactions, commands, placement, transfer and world-object controls are implemented. The new static evaluator and folder store exist alongside scoped speech ID factories. Library enforcement, scoped speech administration and commit checks, management WebUI and actual approved Public resolution remain open. See the [decision list and dependencies](post-phase6-audit.md) before implementing the remaining requirements of [the authorization design](organization-and-authorization.md) and ADRs 029–031 and 034.
 
-1. Add Public and Organization Dynamic Speech scopes plus distinct Personal/Organization/Public static-audio ownership, immutable organization IDs, tombstones, membership, multi-role permission expansion and OP override.
+The following are target requirements. ADR-034 and S3/S9 retire only legacy static Library authorization data. No conversion is permitted. D3 upgrades management v1 to v2 after backup. Block NBT, other RBAC and network formats are unchanged.
+
+1. Preserve Public and Organization Dynamic Speech scopes, immutable organization IDs, tombstones, membership, multi-role permission expansion and OP override. Apply the separate static resource model below.
 2. Add Player, Automation, Integration, System and Anonymous actors, the sealed authorization-scope hierarchy and non-persistable server-issued access handles.
 3. Persist organizations, grants, scope-aware Catalog/pronunciation, ownership transfers and logically append-only audit events in one atomic `management-state.json`, retaining the previous generation. No pre-release schema migration is required.
 4. Centralize scoped Semantic IDs while preserving the accepted `SpeechAssetKey` field order and canonical byte format.
@@ -81,6 +83,18 @@ Status: Implementation in progress. Core organization/actor/scope/permission/own
 10. Verify cross-organization isolation, company-specific pronunciation, Public read-only compatibility, Archived/Tombstoned rules, non-persisted handle issuance, audit atomicity, narrow automation grants, transfer acceptance, OP recovery and world-object ownership through unit/component/GameTest/manual multiplayer checks.
 
 Exit: two organizations can safely maintain different readings for identical display text, place and operate separately owned world objects, and expose approved Public speech to an unmodified integration without granting mutation or synthesis authority.
+
+### Static Library delivery order (ADR-034)
+
+The [static resource contract](static-audio-authorization.md) fixes independent Owner and optional Organization, first-match class selection and six permission bits. The former exclusive static owner model is retired. S1–S10 are approved. The E/F baseline is approved. Playback I/O and static M are approved. Only empty leaf folders can be detached atomically. The [review plan](post-phase6-audit.md) tracks these dependencies.
+
+1. A → B1. Agree on compatibility cases, then isolate the ABS decision function using existing identity and organization snapshots. Exercise the permission matrix without changing RBAC.
+2. B2 → C. Establish version detection, non-destructive rejection of old metadata and round-trip persistence before routing lists, previews and reference checks through READ.
+3. D1 and D2. Separate WRITE registration/editing from CONFIGURE sharing, permission changes and deletion. D3 covers bilateral transfer and organization association independently of block transfers.
+4. E → F. Check static READ alongside existing block checks at save and execution. Verify revocation, sequence steps and dimension resync.
+5. M. Restrict Archived organization access and block retirement on linked, pending or uncertain resources. Keep the global veto until speech and unloaded world objects can be checked. No silent conversion or additional background services.
+
+Static exit criteria include first-match denial even when Others has broader access, no role-based escalation, no legacy fallback or overwrite, validated transfer and deletion boundaries, and correct replay after permission changes. Existing speech and world-object acceptance conditions remain in force.
 
 Post-Milestone 2.5 compatibility work may add the proposed optional LuckPerms permission provider and restart-bound `TRUSTED_SERVER`, `OWNER_OR_OP` and `DISABLED` modes documented in [organization-and-authorization.md](organization-and-authorization.md). `DISABLED` bypasses routine ABS scope authorization, but none of these modes weaken archive confirmation, OP recovery auditing, object identity or ownership persistence invariants.
 
@@ -126,9 +140,11 @@ Exit: the preset supports documented manual production without automating A.I.VO
 
 Exit: the end-to-end fake announcement flow satisfies the accepted checklist while the stable WebUI path remains operational.
 
-## Contract gap and compatibility strategy
+## Original Milestone 0 contract gaps and compatibility strategy
 
-| Area | Current contract | Accepted target | Strategy |
+Historical comparison only. Runtime Speech, canonical keys, immutable registration, Catalog, pronunciation and deadline estimation have since landed within the limits recorded in [implementation status](implementation-status.md).
+
+| Area | Milestone 0 contract | Accepted target | Strategy |
 |---|---|---|---|
 | Runtime result | synchronous `byte[]` through `TTSBridge` | async `SpeechResolutionResult` | additive Core API and addon adapter; retain v1 |
 | Absence | `null` bridge, exceptions, optional lookups | explicit availability and optional prepared speech | use `Optional`, diagnostics and validated results |
@@ -141,7 +157,7 @@ Exit: the end-to-end fake announcement flow satisfies the accepted checklist whi
 | Coverage | none | strict/effective weighted Plans plus file count | new deterministic calculator |
 | Bulk import | single audio upload only | atomic pack or explicit best effort | staged validation and one Catalog commit |
 
-`TTSBridge` v1, existing `lib:` semantics and legacy WebUI paths remain compatible. Because ABS is unreleased, Milestone 2.5 intentionally revises the unreleased Runtime Speech API to carry an access handle; no compatibility shim or data migration is required. A future internal path/stream synthesis seam can remain additive. Changing or removing `TTSBridge` v1 or silently migrating legacy Library metadata still requires a separate compatibility decision.
+`TTSBridge` v1 and the `lib:` reference structure remain compatible. ADR-034 retires the legacy Library sharing route and metadata. The pre-release Runtime Speech API already requires an access handle. Preserve that contract. A future internal path/stream synthesis seam can remain additive. Changing or removing `TTSBridge` v1 or silently migrating legacy Library metadata still requires a separate compatibility decision.
 
 ## Verification and records
 

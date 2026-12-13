@@ -4,13 +4,10 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
 import io.github.liquidcatmofu.abs.audio.FfmpegTranscoder;
-import io.github.liquidcatmofu.abs.audio.AudioContent;
-import io.github.liquidcatmofu.abs.audio.OggAudioDuration;
 import io.github.liquidcatmofu.abs.io.AtomicFiles;
 import io.github.liquidcatmofu.abs.server.ServerAudioCache;
 
 import java.io.IOException;
-import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -32,14 +29,15 @@ public final class LibraryAudio {
 
     public static List<AudioEntry> list(String folderId) {
         List<AudioEntry> result = new ArrayList<>();
-        if (!ABSLibrary.isSafeId(folderId) || ABSLibrary.getRoot() == null) return result;
+        if (ABSLibrary.loadFolder(folderId).isEmpty()) return result;
         Path dir = audioDir(folderId);
-        if (!Files.isDirectory(dir)) return result;
+        if (!Files.isDirectory(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return result;
         try (Stream<Path> files = Files.list(dir)) {
             files.filter(p -> p.getFileName().toString().endsWith(".json")).forEach(p -> {
                 try {
-                    result.add(GSON.fromJson(Files.readString(p, StandardCharsets.UTF_8), AudioEntry.class));
-                } catch (IOException | RuntimeException e) {
+                    String name = p.getFileName().toString();
+                    load(folderId, name.substring(0, name.length() - 5)).ifPresent(result::add);
+                } catch (RuntimeException e) {
                     AudioBoundsSystem.LOGGER.error("ABS: failed to read audio metadata {}", p, e);
                 }
             });
@@ -51,80 +49,72 @@ public final class LibraryAudio {
     }
 
     public static Optional<AudioEntry> load(String folderId, String audioId) {
-        if (!ABSLibrary.isSafeId(folderId) || !ABSLibrary.isSafeId(audioId) || ABSLibrary.getRoot() == null) {
+        if (!ABSLibrary.isSafeId(audioId) || ABSLibrary.loadFolder(folderId).isEmpty()) {
             return Optional.empty();
         }
         Path meta = audioDir(folderId).resolve(audioId + ".json");
-        if (!Files.exists(meta)) return Optional.empty();
+        if (Files.isSymbolicLink(meta.getParent()) || !Files.isRegularFile(meta, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
         try {
-            return Optional.ofNullable(GSON.fromJson(Files.readString(meta, StandardCharsets.UTF_8), AudioEntry.class));
+            return Optional.ofNullable(GSON.fromJson(Files.readString(meta, StandardCharsets.UTF_8), AudioEntry.class)).filter(entry -> audioId.equals(entry.id));
         } catch (IOException | RuntimeException e) {
             return Optional.empty();
         }
     }
 
-    /** アップロードされたファイルを Ogg に変換して取り込み、メタデータを保存する。 */
-    public static AudioEntry importAudio(String folderId, byte[] data, String originalName, UUID uploader)
-            throws IOException, InterruptedException {
-        return importAudio(folderId, new ByteArrayInputStream(data), data.length, originalName, uploader);
+    @FunctionalInterface
+    interface Converter {
+        byte[] convert(Path input, String extension) throws IOException, InterruptedException;
     }
 
-    public static AudioEntry importAudio(String folderId, InputStream data, long maxBytes,
-                                         String originalName, UUID uploader)
-            throws IOException, InterruptedException {
-        if (!ABSLibrary.isSafeId(folderId) || ABSLibrary.getRoot() == null) {
-            throw new IOException("Invalid folder id or uninitialized library");
-        }
-        Path dir = audioDir(folderId);
-        Files.createDirectories(dir);
+    public static AudioEntry importAudio(LibraryAccess actor, String folderId, InputStream data,
+                                         long maxBytes, String name) throws IOException, InterruptedException {
+        return importAudio(actor, folderId, data, maxBytes, name, FfmpegTranscoder::toOgg);
+    }
 
-        String ext = extensionOf(originalName);
+    static AudioEntry importAudio(LibraryAccess actor, String folderId, InputStream data, long maxBytes,
+                                  String name, Converter converter) throws IOException, InterruptedException {
+        var ticket = actor.begin(folderId, FolderAccess.Permission.WRITE);
+        String ext = extensionOf(name);
         String id = UUID.randomUUID().toString();
-
-        // 原本を上限付きで保存し、変換と検証後にキャッシュ・メタデータを確定する。
-        String srcFile = id + ".src." + ext;
-        Path srcPath = dir.resolve(srcFile);
-        Path metadataPath = dir.resolve(id + ".json");
-        Path cachePath = null;
-        boolean committed = false;
+        Path dir = audioDir(folderId);
+        Path source = Files.createTempFile(ABSLibrary.getRoot(), ".upload-", "." + ext);
         try {
-            long inputSize = AtomicFiles.write(srcPath, data, maxBytes);
-            if (inputSize == 0) throw new EmptyUploadException();
-            byte[] ogg = FfmpegTranscoder.toOgg(srcPath, ext);
-            AudioContent.requireOgg(ogg);
-            String contentHash = AudioContent.sha256(ogg);
-            String cacheFile = id + "-" + contentHash.substring(0, 16) + ".ogg";
-            cachePath = ServerAudioCache.getDirectory().resolve(cacheFile);
-            AtomicFiles.write(cachePath, ogg);
-
-            long durationTicks;
-            try {
-                durationTicks = OggAudioDuration.readDurationTicks(cachePath);
-            } catch (IOException e) {
-                durationTicks = 0;
+            if (AtomicFiles.write(source, data, maxBytes) == 0) throw new EmptyUploadException();
+            byte[] ogg = converter.convert(source, ext);
+            try (PreparedMedia media = PreparedMedia.stage(id, ogg)) {
+                AudioEntry entry = new AudioEntry();
+                entry.id = id;
+                entry.displayName = stripExtension(name);
+                entry.originalName = name;
+                entry.srcFile = id + ".src." + ext;
+                entry.cacheFile = media.fileName();
+                entry.contentHash = media.hash();
+                entry.durationTicks = media.duration();
+                entry.playbackVerification = media.verification();
+                entry.uploadedBy = actor.player().toString();
+                entry.uploadedAt = System.currentTimeMillis();
+                return actor.publish(ticket, view -> {
+                    Path target = dir.resolve(entry.srcFile);
+                    Files.move(source, target);
+                    try {
+                        media.publish(dir.resolve(id + ".json"), GSON.toJson(entry));
+                    } catch (IOException error) {
+                        Files.deleteIfExists(target);
+                        throw error;
+                    }
+                    return entry;
+                });
             }
-
-            AudioEntry entry = new AudioEntry();
-            entry.id = id;
-            entry.displayName = stripExtension(originalName);
-            entry.originalName = originalName;
-            entry.srcFile = srcFile;
-            entry.cacheFile = cacheFile;
-            entry.contentHash = contentHash;
-            entry.durationTicks = durationTicks;
-            entry.uploadedBy = uploader.toString();
-            entry.uploadedAt = System.currentTimeMillis();
-
-            AtomicFiles.writeString(metadataPath, GSON.toJson(entry), StandardCharsets.UTF_8);
-            committed = true;
-            return entry;
         } finally {
-            if (!committed) {
-                Files.deleteIfExists(metadataPath);
-                if (cachePath != null) Files.deleteIfExists(cachePath);
-                Files.deleteIfExists(srcPath);
-            }
+            Files.deleteIfExists(source);
         }
+    }
+
+    public static AudioEntry rename(String folderId, String id, String name) throws IOException {
+        AudioEntry entry = load(folderId, id).orElseThrow(LibraryAccess.Denied::new);
+        entry.displayName = name;
+        AtomicFiles.writeString(audioDir(folderId).resolve(id + ".json"), GSON.toJson(entry), StandardCharsets.UTF_8);
+        return entry;
     }
 
     public static final class EmptyUploadException extends IOException {
@@ -133,46 +123,24 @@ public final class LibraryAudio {
         }
     }
 
-    public static boolean delete(String folderId, String audioId) throws IOException {
-        AudioEntry entry = load(folderId, audioId).orElse(null);
-        if (entry == null) return false;
+    /** Commit under LibraryAccess.locked. Only the original upload may be cleaned up afterwards. */
+    public static Optional<Path> unregister(String folderId, String audioId) throws IOException {
+        AudioEntry entry = load(folderId, audioId).orElseThrow(LibraryAccess.Denied::new);
         Path dir = audioDir(folderId);
-        // 配信用 ogg
-        Optional<Path> cachePath = cacheFilePath(entry);
-        if (cachePath.isPresent()) Files.deleteIfExists(cachePath.get());
-        // 原本
+        Optional<Path> source = Optional.empty();
         if (entry.srcFile != null) {
-            Optional<Path> sourcePath = resolveDirectChild(dir, entry.srcFile);
-            if (sourcePath.isPresent()) Files.deleteIfExists(sourcePath.get());
+            String prefix = audioId + ".src.";
+            if (!entry.srcFile.startsWith(prefix) || !entry.srcFile.substring(prefix.length()).matches("[a-z0-9]+")) {
+                throw new LibraryAccess.Denied();
+            }
+            source = Optional.of(dir.resolve(entry.srcFile));
         }
-        // メタデータ
-        Files.deleteIfExists(dir.resolve(audioId + ".json"));
-        return true;
-    }
-
-    /** フォルダ削除時に、配下の音声が参照する abs_cache の ogg を消す。 */
-    public static void purgeCacheForFolder(String folderId) {
-        for (AudioEntry entry : list(folderId)) {
-            try {
-                Optional<Path> cachePath = cacheFilePath(entry);
-                if (cachePath.isPresent()) Files.deleteIfExists(cachePath.get());
-            } catch (IOException ignored) {}
-        }
+        Files.delete(dir.resolve(audioId + ".json"));
+        return source;
     }
 
     public static Optional<Path> cacheFilePath(AudioEntry entry) {
         return entry == null ? Optional.empty() : ServerAudioCache.resolve(entry.cacheFile);
-    }
-
-    private static Optional<Path> resolveDirectChild(Path directory, String fileName) {
-        if (directory == null || fileName == null || fileName.isBlank()) return Optional.empty();
-        try {
-            Path root = directory.toAbsolutePath().normalize();
-            Path resolved = root.resolve(fileName).normalize();
-            return root.equals(resolved.getParent()) ? Optional.of(resolved) : Optional.empty();
-        } catch (RuntimeException e) {
-            return Optional.empty();
-        }
     }
 
     // ── helpers ────────────────────────────────────────

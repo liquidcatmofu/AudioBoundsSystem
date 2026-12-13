@@ -171,7 +171,7 @@ async function run(args,signals) {
         new Promise((_,reject)=>{listener=addAbortListener(runSignal,()=>reject(runSignal.reason));})]);
     } finally {listener?.[Symbol.dispose]();}
   }
-  const context=()=>({server:clients.server,a:clients['client-a'],b:clients['client-b'],signal:runSignal,record,assertRunning:()=>{runSignal.throwIfAborted();scope.assertRunning();},order:args.order,serverDir:managed.server.launch.cwd,clientDirs:{a:managed['client-a']?.launch.cwd,b:managed['client-b']?.launch.cwd},provider,connectClient,controlProgress:value=>{partialControl=value;}});
+  const context=()=>({persistence:fixture==='persistence',server:clients.server,a:clients['client-a'],b:clients['client-b'],signal:runSignal,record,assertRunning:()=>{runSignal.throwIfAborted();scope.assertRunning();},order:args.order,serverDir:managed.server.launch.cwd,clientDirs:{a:managed['client-a']?.launch.cwd,b:managed['client-b']?.launch.cwd},provider,connectClient,controlProgress:value=>{partialControl=value;}});
   try {
     await validateInputs();
     const ports=singleClient?[25665,25698,25699]:[25665,25698,25699,25700];
@@ -255,7 +255,14 @@ async function run(args,signals) {
         const audioRun=serverRuns.find(run=>run.fixture===transfer.name);
         try {
           const capture=await json(join(audioRun.cwd,'audio-transfer-reads.json'));
-          for(const {id,files} of countAudioTransferReads(capture,windows)){
+          const measured = countAudioTransferReads(capture,windows);
+          for (const kind of ['start','header','transfer']) {
+            const reads = capture.reads.filter(read => read.kind === kind);
+            record({audioReadKind:kind, count:reads.length, bytes:reads.reduce((n, read) => n + read.bytes, 0)});
+          }
+          for(const {id,files} of measured){
+            if (['cold','warm','cold-pattern'].includes(id) && files.some(file => file.startBytes === 0))
+              throw Error('Missing JFR playback start in ' + id);
             const mismatches=files.filter(({expected,observed})=>observed!==expected);
             record({testCase:`audio-server-reads: ${id}`,state:mismatches.length?'failed':'passed',files});
             for(const {file,expected,observed} of mismatches){

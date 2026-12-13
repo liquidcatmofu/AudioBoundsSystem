@@ -24,7 +24,6 @@ import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectIdentity;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
 import io.github.liquidcatmofu.abs.blockentity.OwnedWorldObject;
-import io.github.liquidcatmofu.abs.library.ABSLibrary;
 import io.github.liquidcatmofu.abs.network.ABSNetwork;
 import io.github.liquidcatmofu.abs.server.WorldObjectPlacementSelections;
 import io.github.liquidcatmofu.abs.server.WorldObjectLocator;
@@ -278,7 +277,6 @@ public final class ABSCommands {
             source.sendFailure(Component.literal("[ABS] プレイヤーのみ実行可能です。"));
             return 0;
         }
-        ABSLibrary.ensureRoot(player.getUUID(), player.getGameProfile().getName());
         NetworkManager.sendToPlayer(player, ABSNetwork.OPEN_WEB_UI,
                 new FriendlyByteBuf(Unpooled.buffer()));
         source.sendSuccess(() -> Component.literal("[ABS] クライアントにダッシュボードを準備しています。"), false);

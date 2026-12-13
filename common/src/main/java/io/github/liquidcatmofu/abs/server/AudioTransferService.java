@@ -3,6 +3,7 @@ package io.github.liquidcatmofu.abs.server;
 import dev.architectury.networking.NetworkManager;
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
 import io.github.liquidcatmofu.abs.audio.AudioContent;
+import io.github.liquidcatmofu.abs.blockentity.SpeakerBlockEntity;
 import io.github.liquidcatmofu.abs.network.ABSNetwork;
 import io.github.liquidcatmofu.abs.network.AudioTransferChunkPacket;
 import io.github.liquidcatmofu.abs.network.AudioTransferErrorPacket;
@@ -63,10 +64,6 @@ public final class AudioTransferService {
         return executor != null;
     }
 
-    public static UUID generateToken(Path path, UUID playerUuid) {
-        return TokenStore.generate(path, playerUuid);
-    }
-
     public static void discard(UUID token, UUID playerUuid) {
         TokenStore.discard(token, playerUuid);
         activeTransfers.finish(token, playerUuid);
@@ -84,6 +81,9 @@ public final class AudioTransferService {
             sendError(player, token, "Audio transfer service is stopped", true);
             return;
         }
+        var requestedLevel = player.serverLevel();
+        var connection = player.connection;
+        var server = requestedLevel.getServer();
         UUID playerUuid = player.getUUID();
         ActiveAudioTransfers.StartResult startResult = activeTransfers.start(token, playerUuid);
         switch (startResult) {
@@ -101,15 +101,26 @@ public final class AudioTransferService {
         try {
             running.execute(() -> {
                 if (!isActive(token, playerUuid)) return;
-                Path path = TokenStore.consume(token, playerUuid).orElse(null);
-                if (path == null) {
+                var grant = TokenStore.claim(token, playerUuid, System.currentTimeMillis()).orElse(null);
+                if (grant == null || grant.speaker() == null) {
                     sendError(player, token, "Audio request expired or was already used", false);
                     finishTransfer(token, playerUuid);
                     return;
                 }
                 try {
-                    byte[] audio = readAudio(path);
-                    sendBatch(running, player, playerUuid, token, audio, 0);
+                    byte[] audio = readAudio(grant.file(), grant.hash());
+                    server.execute(() -> {
+                        if (!isActive(token, playerUuid)) return;
+                        var level = player.serverLevel();
+                        if (running == executor && level == requestedLevel && player.connection == connection
+                                && connection.isAcceptingMessages() && server.getPlayerList().getPlayer(playerUuid) == player
+                                && level.hasChunkAt(grant.speaker())
+                                && level.getBlockEntity(grant.speaker()) instanceof SpeakerBlockEntity speaker
+                                && speaker.beginTransfer(grant.sessionId(), grant.file(), grant.hash(),
+                                        () -> sendBatch(running, player, playerUuid, token, audio, 0))) return;
+                        finishTransfer(token, playerUuid);
+                        sendError(player, token, "Playback unavailable", false);
+                    });
                 } catch (Exception e) {
                     AudioBoundsSystem.LOGGER.warn("ABS: failed to transfer audio for {}", player.getGameProfile().getName(), e);
                     sendError(player, token, "Audio transfer failed", false);
@@ -127,7 +138,9 @@ public final class AudioTransferService {
         if (!isActive(token, playerUuid)) return;
         int offset = startOffset;
         try {
-            for (int sent = 0; sent < CHUNKS_PER_BATCH && offset < audio.length; sent++) {
+            // First batch is split across the admission point and the transfer worker.
+            int limit = startOffset == 0 ? 1 : CHUNKS_PER_BATCH - (startOffset == MAX_CHUNK_BYTES ? 1 : 0);
+            for (int sent = 0; sent < limit && offset < audio.length; sent++) {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
                 int end = Math.min(audio.length, offset + MAX_CHUNK_BYTES);
                 FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
@@ -143,7 +156,7 @@ public final class AudioTransferService {
             }
             int nextOffset = offset;
             running.schedule(() -> sendBatch(running, player, playerUuid, token, audio, nextOffset),
-                    BATCH_DELAY_MILLIS, TimeUnit.MILLISECONDS);
+                    startOffset == 0 ? 0 : BATCH_DELAY_MILLIS, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             sendError(player, token, "Audio transfer interrupted", false);
@@ -166,17 +179,23 @@ public final class AudioTransferService {
         activeTransfers.finish(token, playerUuid);
     }
 
-    private static byte[] readAudio(Path path) throws IOException {
+    public static byte[] readAudio(Path path, String expectedHash) throws IOException {
+        byte[] bytes = readAudio(path);
+        if (!AudioContent.sha256(bytes).equals(expectedHash)) throw new IOException("Playback content changed");
+        return bytes;
+    }
+
+    public static byte[] readAudio(Path path) throws IOException {
+        if (!Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid media");
         long declaredSize = Files.size(path);
         if (declaredSize < 1 || declaredSize > MAX_AUDIO_BYTES) {
             throw new IOException("Audio file size is out of bounds: " + declaredSize);
         }
-        byte[] bytes;
-        try (InputStream input = Files.newInputStream(path)) {
-            bytes = input.readNBytes(MAX_AUDIO_BYTES + 1);
+        byte[] bytes = new byte[(int) declaredSize];
+        try (InputStream input = Files.newInputStream(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            if (input.readNBytes(bytes, 0, bytes.length) != bytes.length || input.read() != -1)
+                throw new IOException("Audio file changed while being read");
         }
-        if (bytes.length > MAX_AUDIO_BYTES) throw new IOException("Audio file exceeds transfer limit");
-        if (bytes.length != declaredSize) throw new IOException("Audio file changed while being read");
         AudioContent.requireOgg(bytes);
         return bytes;
     }

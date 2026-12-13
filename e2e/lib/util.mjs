@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
-import {readFile, mkdir, writeFile, rename} from 'node:fs/promises';
+import {stat, readFile, mkdir, writeFile, rename} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
-import {resolve, relative, isAbsolute, dirname, delimiter, join} from 'node:path';
+import {resolve, relative, isAbsolute, dirname, basename, delimiter, join} from 'node:path';
 
 export const root = fileURLToPath(new URL('../../', import.meta.url));
 export const stateRoot = resolve(root, process.env.ABS_E2E_STATE_DIR ?? '.e2e');
@@ -22,6 +22,33 @@ export async function writeJson(path, value) {
   await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`);
   await rename(temp, path);
 }
+export async function writeAudioFixture(path, entry) {
+  const {cacheFile, contentHash, durationTicks} = entry;
+  const file = resolve(dirname(path), '../../../abs_cache', cacheFile);
+  const {size, mtimeMs} = await stat(file, {bigint:true});
+  if (await fileHash(file) !== contentHash || !Number.isSafeInteger(durationTicks) || durationTicks < 1)
+    throw Error('Invalid fixture generation ' + cacheFile);
+  const playbackVerification = ['v1', size, mtimeMs, contentHash, durationTicks, cacheFile].join(':');
+  await writeJson(path, {...entry, playbackVerification});
+}
+
+// Only for isolated audio fixtures. Never rewrite existing folder metadata.
+export async function createAudioFixtureDirectory(audioDir, ownerUuid='78f112c1-6e63-48c1-bbb9-e1979858650e') {
+  const folder = dirname(audioDir);
+  const id = basename(folder);
+  const metadata = {schemaVersion:1, id, displayName:id, parentId:null,
+    ownerUuid, ownerName:'AudioFixture',
+    organizationId:null, permissionBits:8, revision:0};
+  for (const category of ['audio','tts','sequences']) await mkdir(join(folder,category), {recursive:true});
+  const path = join(folder,'meta.json');
+  const content = JSON.stringify(metadata);
+  try {
+    await writeFile(path,content,{flag:'wx'});
+  } catch (error) {
+    if (error.code !== 'EEXIST' || await readFile(path,'utf8') !== content) throw error;
+  }
+}
+
 export function javaEnvironment(home) {
   const env={...process.env};const oldPath=process.env.PATH;
   for(const key of Object.keys(env))if(key.toUpperCase()==='PATH')delete env[key];

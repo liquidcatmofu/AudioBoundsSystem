@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {libraryAcceptance, verifyLibraryRestart} from './library.mjs';
 import {minimalScenario} from './minimal.mjs';
 import {harness,verifyEnvironment} from './support.mjs';
 import {attemptBreak} from '../lib/actions.mjs';
@@ -62,8 +63,9 @@ export async function authorizationScenario(context) {
       const players=(await h.server.call('players')).players;assert.equal(players.length,2);assert(players.every(p=>!p.op));
     });
   }
+  const library = context.persistence ? await libraryAcceptance(context) : undefined;
   const blocks={};for(const [name,pos] of targets)blocks[name]=(await h.block(pos)).blockEntity.nbt;
-  const expected={blocks,management:semantic(await h.state())};h.record({persistenceExpected:expected});return expected;
+  const expected={blocks,library,management:semantic(await h.state())};h.record({persistenceExpected:expected});return expected;
 }
 
 export async function persistenceScenario(context,expected) {
@@ -83,5 +85,6 @@ export async function persistenceScenario(context,expected) {
   for(const [name,pos] of targets)await h.check(`${name}-new-owner-normal-break-succeeds`,async()=>{
     await attemptBreak(h.b,pos);await h.server.call('waitFor',{condition:`block:${pos.x},${pos.y},${pos.z}=minecraft:air`,timeoutTicks:100});assert.equal((await h.block(pos)).id,'minecraft:air');
   });
+  await verifyLibraryRestart(context,expected.library);
   return {restored:true};
 }

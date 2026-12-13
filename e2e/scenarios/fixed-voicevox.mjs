@@ -1,8 +1,8 @@
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 
-function toneWav() {
-  const rate = 24000, samples = rate * 6, bytes = samples * 2;
+function toneWav(seconds = 6) {
+  const rate = 24000, samples = rate * seconds, bytes = samples * 2;
   const wav = Buffer.alloc(44 + bytes);
   wav.write('RIFF', 0); wav.writeUInt32LE(36 + bytes, 4); wav.write('WAVEfmt ', 8);
   wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
@@ -49,7 +49,7 @@ export async function startFixedProvider() {
           if (body.length > 4096) return reply(413, '{}');
         }
         requests.push({kind:'synthesis', speaker, speedScale:JSON.parse(body).speedScale});
-        return reply(200, wav, 'audio/wav');
+        return reply(200, JSON.parse(body).speedScale === 1.5 ? toneWav(4) : wav, 'audio/wav');
       }
       reply(404, '{}');
     } catch {

@@ -69,10 +69,13 @@ public final class AudioControllerTomlConfig {
                 config.save();
             }
 
+            var queues = readRedstoneQueues(config);
+            if (queues.values().stream().flatMap(List::stream)
+                    .anyMatch(ref -> io.github.liquidcatmofu.abs.library.LibraryRef.isLibRef(ref.trim()))) return;
             controller.applyLoadedConfig(
                     readControllerId(config, controller.getBlockPos()),
                     readTargetSpeakerOffsets(config),
-                    readRedstoneQueues(config),
+                    queues,
                     readRedstoneMode(config),
                     readRetriggerMode(config)
             );
@@ -215,7 +218,7 @@ public final class AudioControllerTomlConfig {
         return Files.exists(legacy) ? legacy : primary;
     }
 
-    private static Path primaryPath(Level level, BlockPos pos) {
+    public static Path primaryPath(Level level, BlockPos pos) {
         ResourceLocation id = dimensionLocation(level.dimension());
         return level.getServer()
                 .getWorldPath(LevelResource.ROOT)

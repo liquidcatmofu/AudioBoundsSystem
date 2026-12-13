@@ -12,7 +12,7 @@ import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegis
 import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectIdentity;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
-import io.github.liquidcatmofu.abs.authorization.WorldObjectAccessPolicy;
+import io.github.liquidcatmofu.abs.server.BlockSettings;
 import io.github.liquidcatmofu.abs.client.ClientPacketHandler;
 import io.github.liquidcatmofu.abs.client.AudioBoundsSystemClient;
 import io.github.liquidcatmofu.abs.client.LibraryEntryInfo;
@@ -33,10 +33,9 @@ import io.github.liquidcatmofu.abs.data.FalloffCurve;
 import io.github.liquidcatmofu.abs.data.RedstoneMode;
 import io.github.liquidcatmofu.abs.library.ABSLibrary;
 import io.github.liquidcatmofu.abs.library.AudioEntry;
-import io.github.liquidcatmofu.abs.library.FolderAccess;
 import io.github.liquidcatmofu.abs.library.LibraryAudio;
 import io.github.liquidcatmofu.abs.library.LibraryFolder;
-import io.github.liquidcatmofu.abs.library.LibraryRef;
+import io.github.liquidcatmofu.abs.library.LibraryAccess;
 import io.github.liquidcatmofu.abs.library.LibrarySequence;
 import io.github.liquidcatmofu.abs.library.LibraryTts;
 import io.github.liquidcatmofu.abs.library.SequenceEntry;
@@ -266,13 +265,17 @@ public final class ABSNetwork {
                     return;
                 }
 
-                AudioBounds bounds = new AudioBounds(shape, radius, width, depth, height);
-                speaker.applyLoadedConfig(bounds, curve, redstoneMode, audioFile, subtitleEnabled,
-                        trackTitle, subtitle, displayName);
-                speaker.setAudioDisplayName(LibraryRef.resolveDisplayName(audioFile));
-                SpeakerTomlConfig.save(player.level(), speaker);
-                speaker.setChanged();
-                speaker.syncConfigToClients();
+                if (!BlockSettings.speaker(serverPlayer, speaker, audioFile, name -> {
+                    AudioBounds bounds = new AudioBounds(shape, radius, width, depth, height);
+                    speaker.applyLoadedConfig(bounds, curve, redstoneMode, audioFile, subtitleEnabled,
+                            trackTitle, subtitle, displayName);
+                    speaker.setAudioDisplayName(name);
+                    SpeakerTomlConfig.save(player.level(), speaker);
+                    speaker.syncConfigToClients();
+                })) {
+                    sendOperationResult(serverPlayer, pos, "SAVE", false, "Speaker設定または音源を利用できません。", "");
+                    return;
+                }
                 sendOperationResult(serverPlayer, pos, "SAVE", true,
                         "Speaker設定を保存しました。", "");
                 sendWorldObjectAccess(serverPlayer, pos);
@@ -318,17 +321,14 @@ public final class ABSNetwork {
                             "このControllerを設定する権限がありません。", "");
                     return;
                 }
-                if (!targetOffsets.equals(controller.getTargetSpeakerOffsets())
-                        && !canLinkControllerTargets(player, controller, targetOffsets)) {
-                    sendOperationResult(serverPlayer, pos, "SAVE", false,
-                            "Speakerとのリンク権限がないか、所有者の組み合わせが許可されていません。", "");
+                if (!BlockSettings.controller(serverPlayer, controller, targetOffsets, queues, () -> {
+                    controller.applyLoadedConfig(controllerId, targetOffsets, queues, redstoneMode, retriggerMode);
+                    AudioControllerTomlConfig.save(player.level(), controller);
+                    controller.syncConfigToClients();
+                })) {
+                    sendOperationResult(serverPlayer, pos, "SAVE", false, "Controller設定、リンクまたは音源を利用できません。", "");
                     return;
                 }
-
-                controller.applyLoadedConfig(controllerId, targetOffsets, queues, redstoneMode, retriggerMode);
-                AudioControllerTomlConfig.save(player.level(), controller);
-                controller.setChanged();
-                controller.syncConfigToClients();
                 sendOperationResult(serverPlayer, pos, "SAVE", true,
                         "Controller設定を保存しました。", "");
                 sendWorldObjectAccess(serverPlayer, pos);
@@ -384,11 +384,11 @@ public final class ABSNetwork {
                 FriendlyByteBuf resp = new FriendlyByteBuf(Unpooled.buffer());
                 resp.writeVarInt(folders.size());
                 for (LibraryFolder f : folders) {
-                    resp.writeUtf(f.id, 128);
-                    resp.writeUtf(f.displayName != null ? f.displayName : "", 256);
-                    boolean hasParent = f.parentId != null;
+                    resp.writeUtf(f.id(), 128);
+                    resp.writeUtf(f.displayName() != null ? f.displayName() : "", 256);
+                    boolean hasParent = f.parentId() != null;
                     resp.writeBoolean(hasParent);
-                    if (hasParent) resp.writeUtf(f.parentId, 128);
+                    if (hasParent) resp.writeUtf(f.parentId(), 128);
                 }
                 NetworkManager.sendToPlayer(sp, LIBRARY_FOLDERS_RESPONSE, resp);
             });
@@ -401,14 +401,14 @@ public final class ABSNetwork {
                 Player player = ctx.getPlayer();
                 if (!(player instanceof ServerPlayer sp)) return;
                 boolean isOp = sp.getServer().getPlayerList().isOp(sp.getGameProfile());
-                LibraryFolder folder = ABSLibrary.loadFolder(folderId).orElse(null);
-                if (folder == null) return;
-                if (ABSLibrary.access(folder, player.getUUID(), isOp) == FolderAccess.NONE) return;
+                LibraryAccess.View view = new LibraryAccess(player.getUUID(), () -> isOp).viewForRead();
+                if (!view.readable(folderId)) return;
 
                 List<AudioEntry> audioEntries = LibraryAudio.list(folderId);
                 List<TtsEntry> ttsEntries = LibraryTts.list(folderId);
-                List<SequenceEntry> seqEntries = LibrarySequence.list(folderId);
+                List<SequenceEntry> seqEntries = LibrarySequence.list(folderId).stream().filter(view::canReadSteps).toList();
 
+                if (!view.current()) return;
                 FriendlyByteBuf resp = new FriendlyByteBuf(Unpooled.buffer());
                 resp.writeUtf(folderId, 128);
                 resp.writeVarInt(audioEntries.size());
@@ -845,27 +845,5 @@ public final class ABSNetwork {
         return player instanceof ServerPlayer serverPlayer
                 && WorldObjectAccess.can(serverPlayer, controller.getWorldObjectIdentity(),
                 SpeechPermission.WORLD_OBJECT_TRIGGER);
-    }
-
-    private static boolean canLinkControllerTargets(Player player,
-                                                    AudioControllerBlockEntity controller,
-                                                    List<BlockPos> targetOffsets) {
-        if (!(player instanceof ServerPlayer serverPlayer)
-                || controller.getWorldObjectIdentity() == null) return false;
-        if (!WorldObjectAccess.can(serverPlayer, controller.getWorldObjectIdentity(),
-                SpeechPermission.WORLD_OBJECT_LINK)) return targetOffsets.isEmpty();
-        for (BlockPos offset : targetOffsets) {
-            BlockPos targetPos = controller.getBlockPos().offset(offset);
-            if (!(player.level().getBlockEntity(targetPos) instanceof SpeakerBlockEntity speaker)
-                    || speaker.getWorldObjectIdentity() == null
-                    || !WorldObjectAccessPolicy.linkOwnersCompatible(
-                    controller.getWorldObjectIdentity().owner(),
-                    speaker.getWorldObjectIdentity().owner())
-                    || !WorldObjectAccess.can(serverPlayer, speaker.getWorldObjectIdentity(),
-                    SpeechPermission.WORLD_OBJECT_LINK)) {
-                return false;
-            }
-        }
-        return true;
     }
 }

@@ -986,8 +986,60 @@ BlockEntity NBT is the sole automatic restore source for Speakers and Audio Cont
 
 ## Library sharing authorization
 
-`ABSLibraryAccessTest` builds a real temporary folder tree and verifies owner and operator access, inherited read/use sharing, owner and guest subtree listings, and rejection of null subjects. A visited-folder set bounds ancestor traversal, so cyclic parent metadata terminates without accidentally granting access.
+See [static Library acceptance](static-library-acceptance.md) for current coverage. The B2 through M records below describe individual historical commits, including their temporary rollout restrictions.
 
 ## Subtitle overlay state
 
 `SubtitleOverlayManagerTest` verifies trimming and null normalization, the 20-tick minimum lifetime, final-third alpha fade, source-specific stop behavior, replacement by newer playback and invisibility when both text fields are blank. Minecraft HUD drawing remains a client integration concern.
+
+## Static Library B2 review
+
+2026-12-13, Windows, Temurin 17.0.21, Node.js 24.11.1. Local uncommitted A/B1/B2 changes on main `e303c3f`. [Static Library scope and staging limits](static-audio-authorization.md).
+
+- `./gradlew test build :forge:runGameTestServer --rerun-tasks` succeeded. All 74 tasks executed. JUnit XML recorded 288 tests (authorization-api 3, authorization-core 7, common 241, tts-addon 37), with zero failures, errors or skips. All six required Forge GameTests passed with versioned audio fixtures.
+- `ABSLibraryAccessTest` checks all 64 masks, independent and combined operations, precedence, overlapping memberships, roles, departure, missing organization data and archive behavior. `LibraryFolderMetadataTest` covers all masks on disk, child copies, stale revisions, missing and malformed fields, version rejection, non-destructive legacy refusal, cache retention and the publication barrier. Existing authorization compatibility, organization and transfer suites ran unchanged.
+- `node --test e2e/tests/*.test.mjs` passed all 60 runner tests. Changed JavaScript files passed `node --check`. These are not real-client results. Phase 5 and PCM suites are deferred until normal Library access is authorized and wired. No release acceptance is claimed.
+
+## Static Library playback I/O and organization retirement
+
+Local review on Windows with Temurin 17, Gradle 8.8 and Node 24.11.1, based on `5eedc09`. This historical run used isolated servers before general availability.
+
+- `gradlew.bat --offline test build :forge:runGameTestServer --rerun-tasks --no-parallel` executed all 74 tasks successfully. All 355 Java tests passed (authorization-api 3, authorization-core 7, common 308, tts-addon 37). Both loaders built. All eight named Forge GameTests passed. The Node verifier accepted the Gradle log, and all 61 runner tests passed.
+- Forge audio passed 13/13 with two clients. JFR recorded 11 playback starts (44 bytes), 13 other header checks (52 bytes) and five worker reads (272,554 bytes). Worker totals matched cold playback (188,038), warm playback (0), one corrupt client cache (84,516) and late join (0). The scenario also covered Controller ordering, loop, stop, ownership transfer denial and explicit reauthorization.
+- Forge dimension passed 3/3 with two clients, including normal arrival and return, then loss of Others READ for a Public source. After both another dimension transition and a reconnect, an already cached listener had no audio, subtitle or transfer for 40 server ticks while the interval was still active.
+- Forge GameTest sends the same 8 MiB padded Vorbis fixture to two Speakers from one Controller. A JDK 17 FileRead recording at zero threshold showed two 4-byte header reads in startTrack, 8 bytes total. Fixture construction was outside startTrack. Before this change the code read both full bodies, 16 MiB in this case. This is a byte count, not an elapsed-time or peak-heap measurement.
+- The first packet callback runs synchronously with both authorization locks held. GameTest presents a previously eligible request after revocation, stop and retrigger, and with an incorrect path, hash or session. The unit test retains size, modification time and magic while changing content to exercise worker rejection. The tests do not inject network latency at the socket.
+- The organization tests hold a link transaction at the decision boundary while a second thread requests retirement. They also check Archive before commit, pending link and unlink across reopen, an associated folder, invalid metadata, a missing manifest and the veto from other domains after detach.
+- An initial Windows JFR analysis failed on extended paths after gameplay succeeded. The reader now classifies paths without opening them. A parallel full build and E2E preparation produced missing classes. Run these Gradle builds serially. The TTS duplicate test fixture now includes a readable duration.
+
+## Static Library E/F review
+
+2026-12-13, Windows 11 amd64, Temurin 17.0.21 and Gradle 8.8. The [D3 push build](https://github.com/liquidcatmofu/AudioBoundsSystem/actions/runs/49014311727) passed its java-17 job at 070948f. Local E/F verification used `gradlew.bat test build :forge:runGameTestServer --rerun-tasks`. All 350 Java tests passed (authorization-api 3, authorization-core 7, common 303, tts-addon 37), both loader builds succeeded and all eight required Forge GameTests passed.
+
+- Library cases exercise separate setter and execution rights, OP non-delegation, all three block owners, organization mismatch, missing directory, archive, departure, revocation, queued references, invalid steps, stale views, pending and completed ownership transfer, SYSTEM audit, cache presence and static TTS resynthesis.
+- The Forge fixtures create versioned private folders with independent IDs. Only the isolated test source sets the rollout flag. An initial helper in the common package caused a Forge split-package launch failure. The final tests keep fixture setup in the Forge test class and use the default test world, leaving old data intact. No GameTestServer branch remains in product code.
+- GameTests exercise the shared save callback and server delivery boundary. Rejection preserves speaker NBT, TOML bytes and the current playback ID. Tests check a pinned interval across a metadata replacement, delivery denial after revocation, no subsequent LEVEL loop, a Public speaker receiving from a Personal controller and denial of a later sequence step. Existing packet timing, token, readiness, stop and subtitle tests ran in the same build.
+- These checks do not establish real-client behavior for the C2S GUI, Web RPC, cache-hit playback, reconnects or dimension changes. Normal Library publication remains disabled. No multiplayer E2E run or performance benchmark was performed.
+
+## Static Library D3 implementation
+
+Windows 11 amd64, Temurin 17.0.21, Gradle 8.8, 2026-12-13. The final rerun of test, build and :forge:runGameTestServer passed 343 Java tests (authorization-api 3, authorization-core 7, common 296, tts-addon 37), both loader builds and all six required Forge GameTests. Node 24.11.1 checked app.js syntax.
+
+The existing local Forge test world contained an unversioned gametest directory without meta.json. Three fixtures failed because automatic root creation correctly refused an incomplete scan. A working-directory override alone did not redirect Loom. A temporary Gradle init script set the Forge gameTestServer runDir and prepareGameTestStructures destination to the same fresh directory under forge/build. This preserved the original world, source fixtures and runtime guard. The clean run passed. The original incomplete world still cannot auto-create those roots.
+
+- Disk tests cover concurrent first use, stale views, independent children, old UUID preservation, unchanged lib: lookup, competing requests, simultaneous duplicate approvals, role loss, archive, unlink and separate OP audit. The authenticated HTTP test uses the existing gated dispatch fixture and rejects forged claims.
+- Injected interruptions immediately before the decision, after the decision, after folder replacement and after completion. Reopening actual files and retrying resulted in a single folder revision increment, one decision and one completion. Tests also blocked previous-generation writes before decision and completion, simulated an unsupported atomic move, rejected divergent or missing state and verified a committed association survives subsequent departure.
+- Frozen v1 input was checked for prior contents, previous bytes, same-generation backup and no repeated upgrade on restart. Unknown state and folder rollback remain fenced. Tests simulate process restart by reopening stores. They do not exercise OS process termination, power loss, real media failure, manual backup restoration or a real-client D3 WebUI session. Normal Library publication remains disabled.
+
+## Static Library D3 policy review
+
+Windows, 2026-12-13. `gradlew.bat test build :forge:runGameTestServer --rerun-tasks` passed 319 unit tests (authorization-api 3, authorization-core 7, common 272, tts-addon 37) and six required Forge GameTests. The added cases cover the CONFIGURE-only projection, cleanup I/O failure after deregistration, preservation of unsupported data, bilateral approvals, stale requests, lost rights, association and unlink. WRITE-only and RBAC tests ran in the same suite. The HTTP tests use the existing isolated dispatch path. No real-client E2E, durable transfer, recovery or OP audit verification is claimed.
+
+## Static Library C/D1/D2 review
+
+Local changes based on `ed5ef94724ed34997030ee92e92e9fe7097dc454` on `docs/post-phase6-audit`. Windows, Java 17. [Staged permissions and limitations](static-audio-authorization.md).
+
+- `./gradlew test build :forge:runGameTestServer --rerun-tasks` passed. All 74 tasks executed. JUnit XML reported 311 tests (authorization-api 3, authorization-core 7, common 264, tts-addon 37), no failures, errors or skipped tests. All six required Forge GameTests passed using the existing isolated server fixture path.
+- `LibraryPublicationTest` (15) includes deterministic removal, archive, revocation, deletion and stale-revision interleavings in each of the converter and Provider callbacks. It checks unpublished media cleanup, publication under the same monitors as both writers, a concurrent membership change, broken parent chains, and stale or unauthorized deletion plans. The callbacks are test doubles.
+- `LibraryApiAuthorizationTest` (8) exercises the authenticated dispatcher using MemoryHttpExchange and the existing session and CSRF checks. It verifies the outer 503 gate separately, hidden parents and direct IDs, previews, independent permissions, duplicate TTS redaction, Sequence targets, permission confirmations, empty leaf deletion and session invalidation. It does not open the server for clients.
+- `node --check common/src/main/resources/webui/app.js` passed with Node 24.11.1. Browser interactions and real-client E2E remain unverified while the publication barrier is active. There is no claim of multi-directory crash recovery or of D3/E/F/M acceptance.

@@ -1,41 +1,85 @@
 package io.github.liquidcatmofu.abs.library;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import io.github.liquidcatmofu.abs.AudioBoundsSystem;
-import io.github.liquidcatmofu.abs.io.AtomicFiles;
+import io.github.liquidcatmofu.abs.authorization.OrganizationId;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 public final class ABSLibrary {
     private static final Pattern SAFE_ID = Pattern.compile("^[a-z0-9_-]{1,64}$");
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static volatile Path libraryRoot;
+    private static long generation;
+    private static boolean unavailable;
+    // Only blocked resources need a live fence. Completed history is reconciled at startup.
+    private static List<String> pending = List.of();
+    private static final java.util.Set<String> inconsistent = new java.util.HashSet<>();
 
-    private static Path libraryRoot;
+    static synchronized long generation() { return generation; }
+
+    public static synchronized void fence(List<LibraryChange> records) {
+        pending = records.stream().filter(c -> c.status() == LibraryChange.Status.PENDING)
+                .map(c -> c.before().id()).toList();
+        generation++;
+    }
+
+    public static synchronized void suspend() {
+        unavailable = true;
+        generation++;
+    }
+
+    public static synchronized void verifyHistory(List<LibraryChange> records) {
+        var latest = new java.util.HashMap<String, LibraryFolder>();
+        for (var c : records) {
+            if (c.status() == LibraryChange.Status.COMPLETE)
+                latest.merge(c.after().id(), c.after(), (x, y) -> x.revision() > y.revision() ? x : y);
+        }
+        latest.forEach((id, expected) -> {
+            if (pending.contains(id)) return;
+            try {
+                // Completed non-root leaves may have been retired by an authorized delete.
+                if (!expected.isRoot() && Files.notExists(directory(id), LinkOption.NOFOLLOW_LINKS)) return;
+                var actual = readStored(id);
+                if (actual.revision() >= expected.revision()
+                        && (actual.revision() != expected.revision() || actual.equals(expected))
+                        && actual.ownerUuid().equals(expected.ownerUuid())
+                        && Objects.equals(actual.organizationId(), expected.organizationId())
+                        && Objects.equals(actual.parentId(), expected.parentId())) return;
+            } catch (IOException ignored) {
+                // Fence missing and malformed resources as well as stale generations.
+            }
+            inconsistent.add(id);
+            AudioBoundsSystem.LOGGER.error("ABS: Library folder conflicts with committed history: {}", id);
+        });
+    }
 
     private ABSLibrary() {}
 
-    public static void init(Path serverDir) {
+    public static synchronized void init(Path serverDir) {
         libraryRoot = serverDir.resolve("abs_library");
+        unavailable = false;
+        inconsistent.clear();
+        fence(List.of());
         try {
             Files.createDirectories(libraryRoot);
+            // Diagnose incompatible folders.
+            try (Stream<Path> dirs = Files.list(libraryRoot)) {
+                dirs.filter(Files::isDirectory).forEach(dir -> loadFolder(dir.getFileName().toString()));
+            }
         } catch (IOException | RuntimeException e) {
-            AudioBoundsSystem.LOGGER.error("ABS: failed to create abs_library dir", e);
+            AudioBoundsSystem.LOGGER.error("ABS: failed to initialize abs_library", e);
         }
     }
+
+    public static synchronized void invalidateViews() { generation++; }
 
     public static Path getRoot() {
         return libraryRoot;
@@ -46,163 +90,168 @@ public final class ABSLibrary {
         return id != null && SAFE_ID.matcher(id).matches();
     }
 
-    // ── 読み書き ───────────────────────────────────────
+    private static Path directory(String id) throws IOException {
+        if (!isSafeId(id) || libraryRoot == null || Files.isSymbolicLink(libraryRoot)) {
+            throw new IOException("Unsafe folder ID or unavailable static Library");
+        }
+        Path dir = libraryRoot.resolve(id);
+        if (Files.isSymbolicLink(dir) || Files.isSymbolicLink(dir.resolve("meta.json"))) {
+            throw new IOException("Linked folder metadata is unsupported: " + id);
+        }
+        return dir;
+    }
+
+    static synchronized LibraryFolder readFolder(String id) throws IOException {
+        if (unavailable || pending.contains(id) || inconsistent.contains(id))
+            throw new IOException("Library resource suspended: " + id);
+        return readStored(id);
+    }
+
+    static LibraryFolder readStored(String id) throws IOException {
+        Path dir = directory(id);
+        for (String category : List.of("audio", "tts", "sequences")) {
+            if (Files.isSymbolicLink(dir.resolve(category))) throw new IOException("Linked entry directory");
+        }
+        return LibraryFolderMetadata.read(dir.resolve("meta.json"), id);
+    }
 
     public static Optional<LibraryFolder> loadFolder(String id) {
-        if (!isSafeId(id) || libraryRoot == null) return Optional.empty();
-        Path meta = libraryRoot.resolve(id).resolve("meta.json");
-        if (!Files.exists(meta)) return Optional.empty();
         try {
-            return Optional.ofNullable(GSON.fromJson(Files.readString(meta, StandardCharsets.UTF_8), LibraryFolder.class));
-        } catch (IOException | RuntimeException e) {
-            AudioBoundsSystem.LOGGER.error("ABS: failed to load folder {}", id, e);
+            return Optional.of(readFolder(id));
+        } catch (IOException e) {
+            AudioBoundsSystem.LOGGER.warn("ABS: rejected static Library folder {}: {}", id, e.getMessage());
             return Optional.empty();
         }
     }
 
-    public static void saveFolder(LibraryFolder folder) throws IOException {
-        if (folder == null || !isSafeId(folder.id) || libraryRoot == null) {
-            throw new IOException("Invalid folder or uninitialized library");
-        }
-        Path dir = libraryRoot.resolve(folder.id);
-        Files.createDirectories(dir.resolve("audio"));
-        Files.createDirectories(dir.resolve("tts"));
-        Files.createDirectories(dir.resolve("sequences"));
-        AtomicFiles.writeString(dir.resolve("meta.json"), GSON.toJson(folder), StandardCharsets.UTF_8);
-    }
-
-    public static List<LibraryFolder> loadAll() {
-        List<LibraryFolder> all = new ArrayList<>();
-        if (libraryRoot == null) return all;
-        try (Stream<Path> dirs = Files.list(libraryRoot)) {
-            dirs.filter(Files::isDirectory).forEach(dir ->
-                loadFolder(dir.getFileName().toString()).ifPresent(all::add));
-        } catch (IOException e) {
-            AudioBoundsSystem.LOGGER.error("ABS: failed to list library folders", e);
-        }
-        return all;
-    }
-
-    // ── 作成 ───────────────────────────────────────────
-
-    /** プレイヤーのルートフォルダ（id = UUID）が無ければ作成し、返す。 */
-    public static LibraryFolder ensureRoot(UUID ownerUuid, String ownerName) {
-        String id = ownerUuid.toString();
-        Optional<LibraryFolder> existing = loadFolder(id);
-        if (existing.isPresent()) return existing.get();
-        LibraryFolder root = new LibraryFolder(id, ownerName, null, ownerUuid, ownerName);
-        try {
-            saveFolder(root);
-        } catch (IOException e) {
-            AudioBoundsSystem.LOGGER.error("ABS: failed to create root folder for {}", ownerName, e);
-        }
-        return root;
-    }
-
-    /** 親フォルダの配下にサブフォルダを作成する。owner は親（ルート）から引き継ぐ。 */
-    public static LibraryFolder createSubFolder(LibraryFolder parent, String displayName) throws IOException {
-        String id = UUID.randomUUID().toString();
-        LibraryFolder folder = new LibraryFolder(id, displayName, parent.id,
-                UUID.fromString(parent.ownerUuid), parent.ownerName);
-        saveFolder(folder);
+    private static LibraryFolder create(LibraryFolder folder) throws IOException {
+        Path dir = directory(folder.id());
+        // Reserve a new directory. Never populate an existing, unreadable or unversioned folder.
+        Files.createDirectory(dir);
+        Files.createDirectory(dir.resolve("audio"));
+        Files.createDirectory(dir.resolve("tts"));
+        Files.createDirectory(dir.resolve("sequences"));
+        LibraryFolderMetadata.write(dir.resolve("meta.json"), folder);
         return folder;
     }
 
-    /** フォルダとその全子孫を削除する（ルートは不可）。 */
-    public static boolean deleteFolderRecursive(String id) throws IOException {
-        if (!isSafeId(id) || libraryRoot == null) return false;
-        LibraryFolder target = loadFolder(id).orElse(null);
-        if (target == null || target.isRoot()) return false;
-
-        Map<String, List<LibraryFolder>> byParent = childrenIndex(loadAll());
-        Set<String> toDelete = new LinkedHashSet<>();
-        collectSubtree(id, byParent, toDelete);
-        for (String fid : toDelete) {
-            LibraryAudio.purgeCacheForFolder(fid);   // 配下音声の abs_cache ogg を削除
-            LibraryTts.purgeCacheForFolder(fid);     // 配下 TTS の abs_cache ogg を削除
-            deleteDir(libraryRoot.resolve(fid));
-        }
-        return true;
+    public static final class IncompleteScan extends IOException {
+        private IncompleteScan() { super("Incomplete static Library root scan"); }
     }
 
-    // ── アクセス制御 ───────────────────────────────────
-
-    /** フォルダに対するプレイヤーの実効アクセス。祖先の allowedPlayers も継承。 */
-    public static FolderAccess access(LibraryFolder folder, UUID player, boolean isOp) {
-        if (folder == null || player == null) return FolderAccess.NONE;
-        if (isOp) return FolderAccess.OWNER;
-        if (player.toString().equals(folder.ownerUuid)) return FolderAccess.OWNER;
-        LibraryFolder cur = folder;
-        Set<String> visited = new LinkedHashSet<>();
-        while (cur != null && cur.id != null && visited.add(cur.id)) {
-            if (cur.allowedPlayers != null && cur.allowedPlayers.contains(player.toString())) {
-                return FolderAccess.ALLOWED;
-            }
-            cur = cur.parentId == null ? null : loadFolder(cur.parentId).orElse(null);
-        }
-        return FolderAccess.NONE;
-    }
-
-    /**
-     * プレイヤーが閲覧できる全フォルダ（自分のルート以下 + 共有された各サブツリー）。
-     * クライアントは parentId からツリーを再構成する。
-     */
-    public static List<LibraryFolder> listAccessible(UUID player, boolean isOp) {
-        List<LibraryFolder> all = loadAll();
-        if (isOp) return all;
-
-        Map<String, List<LibraryFolder>> byParent = childrenIndex(all);
-        Set<String> visible = new LinkedHashSet<>();
-
-        // 自分のルート以下
-        String rootId = player.toString();
-        if (loadFolder(rootId).isPresent()) {
-            collectSubtree(rootId, byParent, visible);
-        }
-        // 明示的に共有されたフォルダ以下
-        for (LibraryFolder f : all) {
-            if (!visible.contains(f.id) && f.allowedPlayers != null
-                    && f.allowedPlayers.contains(player.toString())) {
-                collectSubtree(f.id, byParent, visible);
-            }
-        }
-
-        List<LibraryFolder> result = new ArrayList<>();
-        for (LibraryFolder f : all) {
-            if (visible.contains(f.id)) result.add(f);
-        }
-        return result;
-    }
-
-    // ── 内部ヘルパ ─────────────────────────────────────
-
-    private static Map<String, List<LibraryFolder>> childrenIndex(List<LibraryFolder> all) {
-        Map<String, List<LibraryFolder>> byParent = new LinkedHashMap<>();
-        for (LibraryFolder f : all) {
-            byParent.computeIfAbsent(f.parentId, k -> new ArrayList<>()).add(f);
-        }
-        return byParent;
-    }
-
-    private static void collectSubtree(String id, Map<String, List<LibraryFolder>> byParent, Set<String> out) {
-        if (!out.add(id)) return;
-        List<LibraryFolder> children = byParent.get(id);
-        if (children != null) {
-            for (LibraryFolder child : children) {
-                collectSubtree(child.id, byParent, out);
-            }
-        }
-    }
-
-    private static void deleteDir(Path path) throws IOException {
-        if (!Files.exists(path)) return;
-        if (Files.isDirectory(path)) {
-            try (Stream<Path> children = Files.list(path)) {
-                for (Path child : children.toList()) {
-                    deleteDir(child);
+    public static synchronized LibraryFolder ensureRoot(UUID owner, String name) throws IOException {
+        if (unavailable || Files.isSymbolicLink(libraryRoot)) throw new IOException("Unsafe Library");
+        LibraryFolder first = null;
+        boolean incomplete = !pending.isEmpty() || !inconsistent.isEmpty();
+        var parents = new java.util.HashMap<String, String>();
+        try (var entries = Files.list(libraryRoot)) {
+            for (Path dir : entries.toList()) {
+                if (Files.isRegularFile(dir, LinkOption.NOFOLLOW_LINKS)) continue;
+                try {
+                    LibraryFolder folder = readFolder(dir.getFileName().toString());
+                    parents.put(folder.id(), folder.parentId());
+                    if (folder.isRoot() && owner.equals(folder.ownerUuid())
+                            && (first == null || folder.id().compareTo(first.id()) < 0)) first = folder;
+                } catch (IOException failure) {
+                    incomplete = true;
                 }
             }
         }
-        Files.delete(path);
+        if (first != null) return first;
+        if (incomplete)
+            throw new IncompleteScan();
+        verifyParents(parents);
+        return create(LibraryFolder.root(owner, name));
+    }
+
+    private static void verifyParents(java.util.Map<String, String> parents) throws IncompleteScan {
+        var verified = new java.util.HashSet<String>();
+        for (String start : parents.keySet()) {
+            var path = new java.util.HashSet<String>();
+            for (String at = start; at != null && !verified.contains(at); at = parents.get(at)) {
+                if (!parents.containsKey(at) || !path.add(at)) throw new IncompleteScan();
+            }
+            verified.addAll(path);
+        }
+    }
+
+    /** Called only by the world transaction, under ManagementState -> ABSLibrary. Never a retirement permit. */
+    public static synchronized void requireDetached(OrganizationId organization, List<LibraryChange> changes)
+            throws IOException {
+        Objects.requireNonNull(organization);
+        if (unavailable || !inconsistent.isEmpty() || !Files.isDirectory(libraryRoot, LinkOption.NOFOLLOW_LINKS))
+            throw new IncompleteScan();
+        for (var change : changes) {
+            if (change.status() == LibraryChange.Status.PENDING
+                    && (organization.equals(change.before().organizationId())
+                    || organization.equals(change.after().organizationId())))
+                throw new IOException("Pending Library association decision: " + change.id());
+        }
+        if (!pending.isEmpty()) throw new IncompleteScan();
+        var parents = new java.util.HashMap<String, String>();
+        try (var entries = Files.newDirectoryStream(libraryRoot)) {
+            for (Path dir : entries) {
+                String id = dir.getFileName().toString();
+                if (id.startsWith(".upload-") && Files.isRegularFile(dir, LinkOption.NOFOLLOW_LINKS)) continue;
+                if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)
+                        || !Files.isRegularFile(dir.resolve("meta.json"), LinkOption.NOFOLLOW_LINKS))
+                    throw new IncompleteScan();
+                var folder = readFolder(id);
+                for (String category : List.of("audio", "tts", "sequences")) {
+                    if (!Files.isDirectory(dir.resolve(category), LinkOption.NOFOLLOW_LINKS)) throw new IncompleteScan();
+                }
+                if (organization.equals(folder.organizationId())) throw new IOException("Linked Library folder: " + id);
+                parents.put(id, folder.parentId());
+            }
+        } catch (java.nio.file.DirectoryIteratorException failed) {
+            throw failed.getCause();
+        }
+        verifyParents(parents);
+        for (var change : changes) {
+            if (change.status() == LibraryChange.Status.COMPLETE && change.after().isRoot()
+                    && !parents.containsKey(change.after().id())) throw new IncompleteScan();
+        }
+    }
+
+    public static synchronized LibraryFolder createSubFolder(LibraryFolder parent, String name) throws IOException {
+        if (!readFolder(parent.id()).equals(parent)) throw new IOException("Stale parent folder");
+        return create(parent.child(name));
+    }
+
+    /** Compare and replace under the same lock as root/child creation. No media work in this section. */
+    static synchronized LibraryFolder saveFolder(LibraryFolder proposed) throws IOException {
+        if (proposed == null) throw new IOException("Missing folder");
+        LibraryFolder current = readFolder(proposed.id());
+        if (current.revision() != proposed.revision()
+                || !Objects.equals(current.parentId(), proposed.parentId())) {
+            throw new IOException("Stale folder revision or changed parent: " + proposed.id());
+        }
+        LibraryFolder next = proposed.nextRevision();
+        LibraryFolderMetadata.write(directory(next.id()).resolve("meta.json"), next);
+        invalidateViews();
+        return next;
+    }
+
+    public static synchronized LibraryFolder rename(LibraryFolder folder, String name) throws IOException {
+        if (!readFolder(folder.id()).equals(folder)) throw new IOException("Stale folder");
+        return saveFolder(folder.renamed(name));
+    }
+
+    public static FolderAccess access(LibraryFolder folder, UUID player, boolean operator) {
+        if (folder == null || player == null) return FolderAccess.DENIED;
+        try {
+            return new LibraryAccess(player, () -> operator).begin(folder.id(), FolderAccess.Permission.READ).access();
+        } catch (IOException | LibraryAccess.Denied unavailable) {
+            return FolderAccess.DENIED;
+        }
+    }
+
+    public static List<LibraryFolder> listAccessible(UUID player, boolean operator) {
+        if (player == null) return List.of();
+        try {
+            return new LibraryAccess(player, () -> operator).list();
+        } catch (IOException | LibraryAccess.Denied unavailable) {
+            return List.of();
+        }
     }
 }

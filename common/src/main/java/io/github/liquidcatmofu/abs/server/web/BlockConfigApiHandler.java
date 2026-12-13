@@ -10,9 +10,11 @@ import io.github.liquidcatmofu.abs.AudioBoundsSystem;
 import io.github.liquidcatmofu.abs.blockentity.AudioControllerBlockEntity;
 import io.github.liquidcatmofu.abs.blockentity.SpeakerBlockEntity;
 import io.github.liquidcatmofu.abs.config.SpeakerTomlConfig;
-import io.github.liquidcatmofu.abs.library.LibraryAudio;
+import io.github.liquidcatmofu.abs.config.AudioControllerTomlConfig;
+import io.github.liquidcatmofu.abs.library.LibraryAccess;
 import io.github.liquidcatmofu.abs.library.LibraryRef;
-import io.github.liquidcatmofu.abs.library.LibraryTts;
+import io.github.liquidcatmofu.abs.server.BlockSettings;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -74,15 +76,15 @@ public class BlockConfigApiHandler implements HttpHandler {
         try {
             switch (sub) {
                 case "/speakers", "/speakers/" -> {
-                    if ("GET".equals(method)) handleListSpeakers(exchange);
+                    if ("GET".equals(method)) handleListSpeakers(exchange, playerUuid);
                     else WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
                 }
                 case "/speakers/assign" -> {
-                    if ("POST".equals(method)) handleAssignSpeaker(exchange);
+                    if ("POST".equals(method)) handleAssignSpeaker(exchange, playerUuid);
                     else WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
                 }
                 case "/speakers/rename" -> {
-                    if ("POST".equals(method)) handleRenameSpeaker(exchange);
+                    if ("POST".equals(method)) handleRenameSpeaker(exchange, playerUuid);
                     else WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
                 }
                 case "/controllers", "/controllers/" -> {
@@ -90,7 +92,7 @@ public class BlockConfigApiHandler implements HttpHandler {
                     else WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
                 }
                 case "/controllers/assign" -> {
-                    if ("POST".equals(method)) handleAssignController(exchange);
+                    if ("POST".equals(method)) handleAssignController(exchange, playerUuid);
                     else WebAuthHelper.sendError(exchange, 405, "Method Not Allowed");
                 }
                 default -> WebAuthHelper.sendError(exchange, 404, "Not Found");
@@ -105,7 +107,7 @@ public class BlockConfigApiHandler implements HttpHandler {
 
     // ── Speakers ──────────────────────────────────────────────────────────────
 
-    private void handleListSpeakers(HttpExchange exchange) throws IOException {
+    private void handleListSpeakers(HttpExchange exchange, UUID playerUuid) throws IOException {
         Path speakersRoot = speakersRoot();
         List<JsonObject> result = new ArrayList<>();
 
@@ -114,7 +116,7 @@ public class BlockConfigApiHandler implements HttpHandler {
                 stream.filter(p -> p.toString().endsWith(".toml"))
                       .sorted()
                       .forEach(toml -> {
-                          JsonObject entry = parseSpeakerToml(speakersRoot, toml);
+                          JsonObject entry = parseSpeakerToml(speakersRoot, toml, playerUuid);
                           if (entry != null) result.add(entry);
                       });
             }
@@ -123,7 +125,7 @@ public class BlockConfigApiHandler implements HttpHandler {
         WebAuthHelper.sendJson(exchange, 200, GSON.toJson(result));
     }
 
-    private JsonObject parseSpeakerToml(Path speakersRoot, Path toml) {
+    private JsonObject parseSpeakerToml(Path speakersRoot, Path toml, UUID playerUuid) {
         try {
             // 相対パス構造: {namespace}/{dimPath}/{x}_{y}_{z}.toml
             Path rel = speakersRoot.relativize(toml);
@@ -154,7 +156,7 @@ public class BlockConfigApiHandler implements HttpHandler {
             }
 
             // audioRef から表示名を解決
-            String audioDisplayName = resolveAudioDisplayName(audioRef);
+            String audioDisplayName = resolveAudioDisplayName(audioRef, playerUuid);
 
             JsonObject obj = new JsonObject();
             obj.addProperty("dim", dim);
@@ -174,20 +176,16 @@ public class BlockConfigApiHandler implements HttpHandler {
     }
 
     /** lib: 参照から音声エントリの displayName を取得する。解決できなければ空文字を返す。 */
-    private static String resolveAudioDisplayName(String ref) {
-        if (ref == null || ref.isBlank() || !LibraryRef.isLibRef(ref)) return "";
-        String body  = ref.substring(LibraryRef.PREFIX.length());
-        String[] parts = body.split("/", 3);
-        if (parts.length != 3) return "";
-        String folderId = parts[0], type = parts[1], entryId = parts[2];
-        return switch (type) {
-            case "audio" -> LibraryAudio.load(folderId, entryId).map(e -> e.displayName).orElse("");
-            case "tts"   -> LibraryTts.load(folderId, entryId).map(e -> e.displayName).orElse("");
-            default -> "";
-        };
+    private String resolveAudioDisplayName(String ref, UUID playerUuid) {
+        if (!LibraryRef.isLibRef(ref)) return "";
+        try {
+            return new LibraryAccess(playerUuid, () -> isOp(playerUuid)).viewForRead().displayName(ref);
+        } catch (LibraryAccess.Denied hidden) {
+            return "";
+        }
     }
 
-    private void handleAssignSpeaker(HttpExchange exchange) throws IOException {
+    private void handleAssignSpeaker(HttpExchange exchange, UUID playerUuid) throws IOException {
         JsonObject body = readJson(exchange);
         if (body == null || !body.has("dim") || !body.has("x") || !body.has("y") || !body.has("z") || !body.has("audioRef")) {
             WebAuthHelper.sendError(exchange, 400, "Missing dim/x/y/z/audioRef");
@@ -202,49 +200,28 @@ public class BlockConfigApiHandler implements HttpHandler {
         String trackTitle = body.has("trackTitle") ? body.get("trackTitle").getAsString() : "";
         String subtitle   = body.has("subtitle")   ? body.get("subtitle").getAsString()   : "";
 
-        if (LibraryRef.isLibRef(audioRef) && LibraryRef.resolve(audioRef).isEmpty()) {
-            WebAuthHelper.sendError(exchange, 404, "指定されたライブラリエントリが見つかりません");
-            return;
-        }
-
-        Path toml = speakerTomlPath(dim, x, y, z);
-        if (!Files.isRegularFile(toml)) {
-            WebAuthHelper.sendError(exchange, 404, "スピーカーのTOML設定が見つかりません。インゲームGUIで一度保存してください。");
-            return;
-        }
-        try (CommentedFileConfig cfg = CommentedFileConfig.builder(toml).sync().preserveInsertionOrder().build()) {
-            cfg.load();
-            cfg.set("audio.file", audioRef);
-            cfg.set("display.track_title", trackTitle);
-            cfg.set("display.subtitle", subtitle);
-            cfg.save();
-        }
-
-        final String finalRef       = audioRef;
-        final String finalTitle     = trackTitle;
-        final String finalSubtitle  = subtitle;
-        server.execute(() -> {
-            ServerLevel level = server.getLevel(dimensionKey(dim));
-            if (level == null) return;
-            BlockEntity be = level.getBlockEntity(new BlockPos(x, y, z));
-            if (be instanceof SpeakerBlockEntity speaker) {
-                speaker.setAudioFile(finalRef);
-                speaker.setAudioDisplayName(LibraryRef.resolveDisplayName(finalRef));
-                speaker.setTrackTitle(finalTitle);
-                speaker.setSubtitle(finalSubtitle);
-                speaker.setChanged();
-                speaker.syncConfigToClients();
-            }
-        });
+        if (!mutate(exchange, playerUuid, dim, new BlockPos(x, y, z), (player, block) ->
+                block instanceof SpeakerBlockEntity speaker && BlockSettings.speaker(player, speaker, audioRef, resolved -> {
+                    edit(SpeakerTomlConfig.pathFor(speaker.getLevel(), speaker.getBlockPos()), cfg -> {
+                        cfg.set("audio.file", audioRef);
+                        cfg.set("display.track_title", trackTitle);
+                        cfg.set("display.subtitle", subtitle);
+                    });
+                    speaker.setAudioFile(audioRef);
+                    speaker.setAudioDisplayName(resolved);
+                    speaker.setTrackTitle(trackTitle);
+                    speaker.setSubtitle(subtitle);
+                    speaker.syncConfigToClients();
+                }))) return;
 
         // 解決した audioDisplayName を含めてレスポンスを返す
         JsonObject resp = new JsonObject();
         resp.addProperty("ok", true);
-        resp.addProperty("audioDisplayName", resolveAudioDisplayName(audioRef));
+        resp.addProperty("audioDisplayName", resolveAudioDisplayName(audioRef, playerUuid));
         WebAuthHelper.sendJson(exchange, 200, GSON.toJson(resp));
     }
 
-    private void handleRenameSpeaker(HttpExchange exchange) throws IOException {
+    private void handleRenameSpeaker(HttpExchange exchange, UUID playerUuid) throws IOException {
         JsonObject body = readJson(exchange);
         if (body == null || !body.has("dim") || !body.has("x") || !body.has("y") || !body.has("z") || !body.has("name")) {
             WebAuthHelper.sendError(exchange, 400, "Missing dim/x/y/z/name");
@@ -257,16 +234,13 @@ public class BlockConfigApiHandler implements HttpHandler {
         int    z    = body.get("z").getAsInt();
         String name = body.get("name").getAsString().trim();
 
-        Path toml = speakerTomlPath(dim, x, y, z);
-        if (!Files.isRegularFile(toml)) {
-            WebAuthHelper.sendError(exchange, 404, "スピーカーのTOML設定が見つかりません。インゲームGUIで一度保存してください。");
-            return;
-        }
-        try (CommentedFileConfig cfg = CommentedFileConfig.builder(toml).sync().preserveInsertionOrder().build()) {
-            cfg.load();
-            cfg.set("display.name", name);
-            cfg.save();
-        }
+        if (!mutate(exchange, playerUuid, dim, new BlockPos(x, y, z), (player, block) ->
+                block instanceof SpeakerBlockEntity speaker && BlockSettings.speaker(player, speaker,
+                        speaker.getAudioFile(), ignored -> {
+                    edit(SpeakerTomlConfig.pathFor(speaker.getLevel(), speaker.getBlockPos()), cfg -> cfg.set("display.name", name));
+                    speaker.setDisplayName(name);
+                    speaker.syncConfigToClients();
+                }))) return;
 
         WebAuthHelper.sendJson(exchange, 200, "{\"ok\":true}");
     }
@@ -347,7 +321,7 @@ public class BlockConfigApiHandler implements HttpHandler {
         }
     }
 
-    private void handleAssignController(HttpExchange exchange) throws IOException {
+    private void handleAssignController(HttpExchange exchange, UUID playerUuid) throws IOException {
         JsonObject body = readJson(exchange);
         if (body == null || !body.has("dim") || !body.has("x") || !body.has("y") || !body.has("z") || !body.has("queues")) {
             WebAuthHelper.sendError(exchange, 400, "Missing dim/x/y/z/queues");
@@ -360,53 +334,68 @@ public class BlockConfigApiHandler implements HttpHandler {
         int    z   = body.get("z").getAsInt();
 
         Map<Integer, List<String>> queues = new HashMap<>();
-        body.getAsJsonObject("queues").entrySet().forEach(e -> {
-            try {
-                int sig = Integer.parseInt(e.getKey());
-                List<String> queue = new ArrayList<>();
-                e.getValue().getAsJsonArray().forEach(el -> {
-                    String ref = el.getAsString().trim();
-                    if (!ref.isEmpty()) queue.add(ref);
-                });
-                if (!queue.isEmpty()) queues.put(sig, queue);
-            } catch (Exception ignored) {}
-        });
-
-        Path toml = controllerTomlPath(dim, x, y, z);
-        if (!Files.isRegularFile(toml)) {
-            WebAuthHelper.sendError(exchange, 404, "コントローラーのTOML設定が見つかりません。インゲームGUIで一度保存してください。");
+        try {
+            for (var entry : body.getAsJsonObject("queues").entrySet()) {
+                int signal = Integer.parseInt(entry.getKey());
+                if (signal < 1 || signal > 15 || queues.containsKey(signal)) throw new IllegalArgumentException();
+                List<String> refs = new ArrayList<>();
+                for (var value : entry.getValue().getAsJsonArray()) {
+                    if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) throw new IllegalArgumentException();
+                    String ref = value.getAsString().trim();
+                    if (!ref.isEmpty()) refs.add(ref);
+                }
+                if (!refs.isEmpty()) queues.put(signal, List.copyOf(refs));
+            }
+        } catch (RuntimeException invalid) {
+            WebAuthHelper.sendError(exchange, 400, "Invalid queues");
             return;
         }
-        try (CommentedFileConfig cfg = CommentedFileConfig.builder(toml).sync().preserveInsertionOrder().build()) {
-            cfg.load();
-            for (int sig = 1; sig <= 15; sig++) {
-                List<String> queue = queues.getOrDefault(sig, List.of());
-                cfg.set("rs_triggers." + sig + ".queue", queue);
-            }
-            cfg.save();
-        }
-
-        server.execute(() -> {
-            ServerLevel level = server.getLevel(dimensionKey(dim));
-            if (level == null) return;
-            BlockEntity be = level.getBlockEntity(new BlockPos(x, y, z));
-            if (be instanceof AudioControllerBlockEntity controller) {
-                controller.applyLoadedConfig(
-                        controller.getControllerId(),
-                        controller.getTargetSpeakerOffsets(),
-                        queues,
-                        controller.getRedstoneMode(),
-                        controller.getRetriggerMode()
-                );
-                controller.setChanged();
-                controller.syncConfigToClients();
-            }
-        });
-
+        if (!mutate(exchange, playerUuid, dim, new BlockPos(x, y, z), (player, block) ->
+                block instanceof AudioControllerBlockEntity controller && BlockSettings.controller(player, controller,
+                        controller.getTargetSpeakerOffsets(), queues, () -> {
+                    edit(AudioControllerTomlConfig.primaryPath(controller.getLevel(), controller.getBlockPos()), cfg -> {
+                        for (int sig = 1; sig <= 15; sig++)
+                            cfg.set("rs_triggers." + sig + ".queue", queues.getOrDefault(sig, List.of()));
+                    });
+                    controller.applyLoadedConfig(controller.getControllerId(), controller.getTargetSpeakerOffsets(),
+                            queues, controller.getRedstoneMode(), controller.getRetriggerMode());
+                    controller.syncConfigToClients();
+                }))) return;
         WebAuthHelper.sendJson(exchange, 200, "{\"ok\":true}");
     }
 
     // ── ヘルパ ────────────────────────────────────────────────────────────────
+
+    private boolean mutate(HttpExchange exchange, UUID actor, String dim, BlockPos pos,
+                           java.util.function.BiPredicate<ServerPlayer, BlockEntity> operation) throws IOException {
+        UUID token = WebAuthHelper.extractSessionToken(exchange).orElseThrow();
+        java.util.function.Supplier<Integer> task = () -> {
+            ServerPlayer player = server.getPlayerList().getPlayer(actor);
+            if (player == null || !isOp(actor) || WebSessionStore.getPlayerUuid(token).filter(actor::equals).isEmpty())
+                return 403;
+            ServerLevel level = server.getLevel(dimensionKey(dim));
+            if (level == null || !level.hasChunkAt(pos)) return 404;
+            try {
+                return operation.test(player, level.getBlockEntity(pos)) ? 200 : 403;
+            } catch (MissingConfig missing) {
+                return 404;
+            }
+        };
+        int status = server.isSameThread() ? task.get() : server.submit(task).join();
+        if (status != 200) WebAuthHelper.sendError(exchange, status, "Block or audio unavailable");
+        return status == 200;
+    }
+
+    private static final class MissingConfig extends RuntimeException {}
+
+    private static void edit(Path path, java.util.function.Consumer<CommentedFileConfig> update) {
+        if (!Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw new MissingConfig();
+        try (var cfg = CommentedFileConfig.builder(path).sync().preserveInsertionOrder().build()) {
+            cfg.load();
+            update.accept(cfg);
+            cfg.save();
+        }
+    }
 
     private Path worldRoot() {
         return server.getWorldPath(LevelResource.ROOT);
@@ -418,22 +407,6 @@ public class BlockConfigApiHandler implements HttpHandler {
 
     private Path controllersRoot() {
         return worldRoot().resolve(AudioBoundsSystem.MOD_ID).resolve("controllers");
-    }
-
-    private Path speakerTomlPath(String dim, int x, int y, int z) {
-        String[] parts    = dim.split(":", 2);
-        String namespace  = parts.length == 2 ? parts[0] : "minecraft";
-        String path       = parts.length == 2 ? parts[1] : parts[0];
-        String dimPath    = namespace + "/" + path.replace('/', '_');
-        return speakersRoot().resolve(dimPath).resolve(x + "_" + y + "_" + z + ".toml");
-    }
-
-    private Path controllerTomlPath(String dim, int x, int y, int z) {
-        String[] parts   = dim.split(":", 2);
-        String namespace = parts.length == 2 ? parts[0] : "minecraft";
-        String path      = parts.length == 2 ? parts[1] : parts[0];
-        Path dimPath     = "minecraft".equals(namespace) ? Path.of(path) : Path.of(namespace, path);
-        return controllersRoot().resolve(dimPath).resolve("controller_" + x + "_" + y + "_" + z + ".toml");
     }
 
     private static ResourceKey<Level> dimensionKey(String dim) {

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import {copyFile,mkdir} from 'node:fs/promises';
+import {copyFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setInterval} from 'node:timers/promises';
-import {fileHash,root,writeJson} from '../lib/util.mjs';
+import {createAudioFixtureDirectory, fileHash,root,writeAudioFixture} from '../lib/util.mjs';
 import {collectWaveWindows,waveFrame} from '../lib/wave-probe.mjs';
 import {observe,playingSource} from './audio-observation.mjs';
 import {harness} from './support.mjs';
@@ -31,16 +31,16 @@ export async function acousticProbeScenario(context) {
     await context.connectClient(a);
     await command('tp PlayerOne 4.5 -60 0.5 0 0');
     const library = join(serverDir,'world/abs_library/phase6b/audio');
-    await mkdir(library,{recursive:true});
+    await createAudioFixtureDirectory(library);
     for (const {id,sha256} of fixtures) {
       const fixture = join(root,`e2e/fixtures/audio/${id}.ogg`);
       assert.equal(await fileHash(fixture),sha256);
       const cacheFile = `phase6b-${id}.ogg`;
       await copyFile(fixture,join(serverDir,'world/abs_cache',cacheFile));
-      await writeJson(join(library,`${id}.json`),{id,displayName:id,cacheFile,contentHash:sha256,durationTicks:900});
+      await writeAudioFixture(join(library,`${id}.json`),{id,displayName:id,cacheFile,contentHash:sha256,durationTicks:900});
     }
     for (const source of sources) {
-      await command(`setblock ${source.x} ${source.y} ${source.z} abs:speaker{AudioFile:"${source.reference}",Bounds:{Shape:"SPHERE",Radius:16.0d,Width:16.0d,Depth:16.0d,Height:16.0d},FalloffCurve:"LINEAR"}`);
+      await command(`setblock ${source.x} ${source.y} ${source.z} abs:speaker{WorldObjectId:[I;0,0,0,${100+source.x+source.z}],WorldObjectOwner:{Kind:"PUBLIC"},OwnershipRevision:0L,AudioFile:"${source.reference}",Bounds:{Shape:"SPHERE",Radius:16.0d,Width:16.0d,Depth:16.0d,Height:16.0d},FalloffCurve:"LINEAR"}`);
       await wait(async()=>(await a.call('block',{x:source.x,y:source.y,z:source.z,source:'client'})).id==='abs:speaker','speaker loaded on client');
     }
   });

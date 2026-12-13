@@ -76,7 +76,7 @@ public final class SpeakerPlaybackDelivery {
             state.scope.write(buf);
             buf.writeVarLong(session.id());
         }
-        session.packet(pos, AudioTransferService.generateToken(session.path(), player.getUUID()), offsetMillis).write(buf);
+        session.packet(pos, TokenStore.generate(pos, session, player.getUUID()), offsetMillis).write(buf);
         NetworkManager.sendToPlayer(player, scoped ? ABSNetwork.PLAY_AUDIO_V2 : ABSNetwork.PLAY_AUDIO, buf);
     }
 

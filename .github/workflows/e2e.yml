@@ -11,7 +11,7 @@ on:
       suite:
         description: Development E2E scenario suite
         type: choice
-        options: [all, clean, persistence, minimal, audio, dimension, integration, phase5, acoustic-probe, acoustic-bounds, acoustic-control, acoustic-sync]
+        options: [all, final, clean, persistence, minimal, audio, dimension, integration, phase5, acoustic-probe, acoustic-bounds, acoustic-control, acoustic-sync]
         default: all
       order:
         description: Connection order (no automatic retry)
@@ -28,6 +28,10 @@ concurrency:
 
 jobs:
   verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ inputs.suite == 'final' && fromJSON('["all","audio","dimension","integration","acoustic-probe","acoustic-bounds","acoustic-control","acoustic-sync"]') || fromJSON(format('["{0}"]', inputs.suite)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -116,7 +120,8 @@ jobs:
       - name: Run real Minecraft and all verification gates
         env:
           SELECTED_LOADER: ${{ inputs.loader }}
-          SELECTED_SUITE: ${{ inputs.suite }}
+          SELECTED_SUITE: ${{ matrix.suite }}
+          REQUESTED_SUITE: ${{ inputs.suite }}
           SELECTED_ORDER: ${{ inputs.order }}
         run: |
           node e2e/ci-resources.mjs .e2e/ci/system-resources.jsonl &
@@ -131,6 +136,13 @@ jobs:
           fi
           if [[ "$SELECTED_SUITE" == acoustic-* ]]; then
             node --test e2e/tests/pcm.test.mjs e2e/tests/acoustic-bounds.test.mjs e2e/tests/acoustic-playback.test.mjs
+            status=0
+            for loader in "${loaders[@]}"; do
+              verify e2eTest "$loader" "$SELECTED_SUITE" || status=1
+            done
+            exit "$status"
+          fi
+          if [[ "$REQUESTED_SUITE" == final && "$SELECTED_SUITE" != all ]]; then
             status=0
             for loader in "${loaders[@]}"; do
               verify e2eTest "$loader" "$SELECTED_SUITE" || status=1
@@ -155,7 +167,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && hashFiles('.e2e/evidence/collection.json') != ''
         with:
-          name: real-client-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          name: real-client-e2e-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.suite }}
           path: .e2e/evidence
           include-hidden-files: true
           if-no-files-found: error
