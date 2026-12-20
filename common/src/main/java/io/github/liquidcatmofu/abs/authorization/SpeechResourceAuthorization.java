@@ -28,14 +28,16 @@ public final class SpeechResourceAuthorization {
         if (isLegacyUnscoped(semanticId)) {
             throw new IllegalArgumentException("unscoped legacy semantic id is only available to OP recovery");
         }
-        return ScopedSemanticId.parse(semanticId);
+        ScopedSemanticId parsed = ScopedSemanticId.parse(semanticId);
+        if (!parsed.value().equals(semanticId)) throw new IllegalArgumentException("noncanonical semantic id");
+        return parsed;
     }
 
     /** Parses an id stored in existing state. Legacy values return empty; malformed prefixed values fail. */
     public static Optional<ScopedSemanticId> parseStored(String semanticId) {
         if (semanticId == null) throw new IllegalArgumentException("semantic id is required");
         if (isLegacyUnscoped(semanticId)) return Optional.empty();
-        return Optional.of(ScopedSemanticId.parse(semanticId));
+        return Optional.of(requireScoped(semanticId));
     }
 
     /** Derives and validates the known organization scope for a new/updated resource. */

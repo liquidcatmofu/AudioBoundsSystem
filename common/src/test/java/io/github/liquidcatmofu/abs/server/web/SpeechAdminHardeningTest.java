@@ -320,7 +320,7 @@ class SpeechAdminHardeningTest {
                 operator, opGuard, Optional.empty(), Optional.empty(), true,
                 Optional.of(oldEntry), Optional.empty()));
         assertThrows(SpeechManagementConflict.class, () -> SpeechCatalog.review(
-                oldEntry.persistenceId(), SpeechAssetStatus.APPROVED, operator, opGuard,
+                oldEntry.persistenceId(), SpeechCatalog.reviewGeneration(oldEntry, ManagementState.snapshot().auditEvents()), SpeechAssetStatus.APPROVED, operator, opGuard,
                 Optional.empty(), Optional.empty(), true, Optional.of(oldEntry), Optional.empty()));
         assertEquals(revision, ManagementState.snapshot().revision());
         assertEquals(audit, ManagementState.snapshot().auditEvents().size());

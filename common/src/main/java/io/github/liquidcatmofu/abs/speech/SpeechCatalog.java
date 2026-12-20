@@ -10,6 +10,9 @@ import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.authorization.SpeechResourceAuthorization;
 import io.github.liquidcatmofu.abs.authorization.SpeechScope;
 
+import io.github.liquidcatmofu.abs.audio.AudioContent;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuditEvent;
+
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -240,20 +243,38 @@ public final class SpeechCatalog {
         return snapshot();
     }
 
+    /** A targeted audit event distinguishes replacements even when the bytes revert to an earlier hash.
+     * Entries created by the original batch writer have no per-key event until first changed. */
+    public static String reviewGeneration(SpeechCatalogEntry entry, List<SpeechAuditEvent> events) {
+        String key = entry.persistenceId();
+        for (int i = events.size() - 1; i >= 0; i--) {
+            var event = events.get(i);
+            if (event.targetId().equals(key) && event.action().startsWith("catalog.")) {
+                return reviewGeneration(entry, event.eventId().toString());
+            }
+        }
+        return reviewGeneration(entry, "");
+    }
+
+    public static String reviewGeneration(SpeechCatalogEntry entry, String lastEventId) {
+        String identity = entry.persistenceId() + ":" + entry.contentHash() + ":" + lastEventId;
+        return AudioContent.sha256(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
     /** Direct service overload using a fixed trusted context (tests/trusted callers). */
     public static SpeechCatalogSnapshot review(
-            String persistenceId, SpeechAssetStatus decision, SpeechActorRef actor, boolean operator,
+            String persistenceId, String expectedGeneration, SpeechAssetStatus decision, SpeechActorRef actor, boolean operator,
             Optional<SpeechScope> suppliedScope, Optional<Long> expectedCatalogRevision,
             Optional<String> reason, Instant now) throws IOException {
         SpeechCatalogEntry observed = snapshot().findByPersistenceId(persistenceId).orElse(null);
         if (observed == null) throw new SpeechResourceNotFoundException();
-        return review(persistenceId, decision, actor, SpeechMutationGuard.fixed(actor, operator, now),
-                suppliedScope, expectedCatalogRevision, false, Optional.of(observed), reason);
+        return review(persistenceId, expectedGeneration, decision, actor, SpeechMutationGuard.fixed(actor, operator, now),
+                suppliedScope, expectedCatalogRevision, true, Optional.of(observed), reason);
     }
 
     /** Reviewer decision on a pending Catalog entry. Only NEEDS_REVIEW -> APPROVED/REJECTED. */
     public static SpeechCatalogSnapshot review(
-            String persistenceId, SpeechAssetStatus decision, SpeechActorRef actor,
+            String persistenceId, String expectedGeneration, SpeechAssetStatus decision, SpeechActorRef actor,
             SpeechMutationGuard guard, Optional<SpeechScope> suppliedScope,
             Optional<Long> expectedCatalogRevision, boolean checkObserved,
             Optional<SpeechCatalogEntry> expectedObserved, Optional<String> reason)
@@ -301,6 +322,10 @@ public final class SpeechCatalog {
                             throw new SpeechManagementConflict("catalog entry changed");
                         }
                         requireCurrentPronunciation(content, current.key());
+                        if (expectedGeneration == null || !expectedGeneration.equals(
+                                reviewGeneration(current, ManagementState.snapshot().auditEvents()))) {
+                            throw new SpeechManagementConflict("review requires the viewed Catalog generation");
+                        }
                         if (current.status() != SpeechAssetStatus.NEEDS_REVIEW) {
                             throw new SpeechManagementConflict(
                                     "catalog entry is not awaiting review: " + current.status());

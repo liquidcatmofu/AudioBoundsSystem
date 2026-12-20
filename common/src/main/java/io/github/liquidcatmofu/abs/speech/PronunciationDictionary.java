@@ -387,6 +387,9 @@ public final class PronunciationDictionary {
                         PronunciationEntry previous = latest.find(semanticId, locale).orElse(null);
                         compareObserved(checkObserved, expectedObserved, previous);
                         if (previous == null) throw new SpeechManagementConflict("pronunciation entry not found");
+                        if (expectedEntryRevision.isEmpty()) {
+                            throw new SpeechManagementConflict("review requires the viewed pronunciation revision");
+                        }
                         checkExpectedEntryRevision(previous, expectedEntryRevision);
                         if (previous.reviewStatus() != ReviewStatus.NEEDS_REVIEW) {
                             throw new SpeechManagementConflict("only NEEDS_REVIEW entries can be reviewed");

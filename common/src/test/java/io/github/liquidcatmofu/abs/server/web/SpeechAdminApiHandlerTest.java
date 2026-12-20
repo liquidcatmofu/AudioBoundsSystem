@@ -77,7 +77,7 @@ class SpeechAdminApiHandlerTest {
         assertEquals(previewBytes.length, preview.responseBytes().length);
 
         MemoryHttpExchange approve = exchange("PATCH", "/api/speech/catalog/" + entry.persistenceId(),
-                "{\"status\":\"APPROVED\"}");
+                "{\"status\":\"APPROVED\",\"expectedGeneration\":\"" + SpeechCatalog.reviewGeneration(entry, io.github.liquidcatmofu.abs.authorization.ManagementState.snapshot().auditEvents()) + "\"}");
         approve.getRequestHeaders().set(WebAuthHelper.CSRF_HEADER, "1");
         handler.handle(approve);
 
@@ -109,7 +109,7 @@ class SpeechAdminApiHandlerTest {
                 .find("public:station:1", Locale.JAPAN).orElseThrow().reviewStatus());
 
         MemoryHttpExchange review = exchange("POST", "/api/speech/pronunciations/review",
-                "{\"semanticId\":\"public:station:1\",\"locale\":\"ja-JP\",\"action\":\"APPROVE\"}");
+                "{\"semanticId\":\"public:station:1\",\"locale\":\"ja-JP\",\"action\":\"APPROVE\",\"expectedRevision\":1}");
         review.getRequestHeaders().set(WebAuthHelper.CSRF_HEADER, "1");
         handler.handle(review);
         assertEquals(200, review.getResponseCode());

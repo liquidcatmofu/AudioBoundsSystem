@@ -237,6 +237,20 @@ public final class SpeechAdminApiHandler implements HttpHandler {
         ManagementStateContent content() { return snapshot.content(); }
         SpeechCatalogSnapshot catalog() { return snapshot.content().catalog(); }
         PronunciationDictionarySnapshot pronunciations() { return snapshot.content().pronunciationDictionary(); }
+        private Map<String, String> catalogEvents;
+
+        String generation(SpeechCatalogEntry entry) {
+            if (catalogEvents == null) {
+                catalogEvents = new java.util.HashMap<>();
+                for (var event : auditEvents()) {
+                    if (event.action().startsWith("catalog.")) {
+                        catalogEvents.put(event.targetId(), event.eventId().toString());
+                    }
+                }
+            }
+            return SpeechCatalog.reviewGeneration(entry, catalogEvents.getOrDefault(entry.persistenceId(), ""));
+        }
+
         List<SpeechAuditEvent> auditEvents() { return snapshot.auditEvents(); }
         SpeechActorRef actor() { return actor; }
         boolean operator() { return operator; }
@@ -317,7 +331,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
             return new StoredScope(Optional.empty(), true, null);
         }
         try {
-            ScopedSemanticId id = ScopedSemanticId.parse(semanticId);
+            ScopedSemanticId id = SpeechResourceAuthorization.requireScoped(semanticId);
             SpeechScope scope = id.scope();
             OrganizationStatus status = scope.kind() == SpeechScope.Kind.ORGANIZATION
                     ? SpeechResourceAuthorization.status(content, scope) : null;
@@ -402,7 +416,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
             if (!canViewCatalogEntry(admin, entry)) continue;
             if (!matchesScopeFilter(admin.content(), entry.key().semanticId(), scopeFilter)) continue;
             if (!matchesCatalog(entry, query)) continue;
-            entries.add(catalogEntryJson(entry, canSeeCatalogProvenance(admin, entry)));
+            entries.add(catalogEntryJson(admin, entry, canSeeCatalogProvenance(admin, entry)));
         }
         response.add("entries", entries);
         WebAuthHelper.sendJson(exchange, 200, GSON.toJson(response));
@@ -415,7 +429,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
             WebAuthHelper.sendError(exchange, 404, "Not Found");
             return;
         }
-        WebAuthHelper.sendJson(exchange, 200, GSON.toJson(catalogEntryJson(entry,
+        WebAuthHelper.sendJson(exchange, 200, GSON.toJson(catalogEntryJson(admin, entry,
                 canSeeCatalogProvenance(admin, entry))));
     }
 
@@ -512,7 +526,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
                                                    String locale) throws IOException {
         PronunciationEntry entry = admin.pronunciations()
                 .find(semanticId, Locale.forLanguageTag(locale)).orElse(null);
-        if (entry == null || !canViewPronunciationEntry(admin, entry)
+        if (entry == null || !entry.semanticId().equals(semanticId) || !canViewPronunciationEntry(admin, entry)
                 || !matchesScopeFilter(admin.content(), entry.semanticId(), optionalQueryScope(exchange))) {
             WebAuthHelper.sendError(exchange, 404, "Not Found");
             return;
@@ -531,7 +545,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
                                                     String locale) throws IOException {
         PronunciationEntry entry = admin.pronunciations()
                 .find(semanticId, Locale.forLanguageTag(locale)).orElse(null);
-        if (entry == null) {
+        if (entry == null || !entry.semanticId().equals(semanticId)) {
             WebAuthHelper.sendError(exchange, 404, "Not Found");
             return;
         }
@@ -627,6 +641,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
         if (body.has("reviewProvenance")) {
             throw new IllegalArgumentException("registration cannot supply review provenance");
         }
+        SpeechResourceAuthorization.requireScoped(requiredString(body, "semanticId"));
         SpeechCatalogEntry entry = catalogEntryFromBody(body, initial.now());
         Admin admission = admit(initial);
         if (!admission.operator()) throw new SecurityException("CATALOG_REGISTER_OP_ONLY");
@@ -686,7 +701,11 @@ public final class SpeechAdminApiHandler implements HttpHandler {
             }
         }
         SpeechAssetStatus status = parseCatalogDecision(body, actionPath);
-        SpeechCatalog.review(keyId, status, admission.actor(), guard(admission), suppliedScope(body),
+        if (!admission.operator() && body.has("expectedRevision")) {
+            throw new IllegalArgumentException("Catalog review requires a candidate generation");
+        }
+        SpeechCatalog.review(keyId, optionalString(body, "expectedGeneration"), status,
+                admission.actor(), guard(admission), suppliedScope(body),
                 optionalLong(body, "expectedRevision"), true, Optional.of(observed), optionalReason(body));
         Admin response = admit(admission);
         sendCatalog(exchange, response, null);
@@ -729,6 +748,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
 
     private void editPronunciation(HttpExchange exchange, Admin initial, JsonObject body, boolean partial)
             throws IOException {
+        SpeechResourceAuthorization.requireScoped(requiredString(body, "semanticId"));
         rejectUntrustedBody(body);
         if (partial) {
             String semanticId = requiredString(body, "semanticId");
@@ -851,8 +871,11 @@ public final class SpeechAdminApiHandler implements HttpHandler {
         return overrides;
     }
 
-    private static JsonObject catalogEntryJson(SpeechCatalogEntry entry, boolean includeProvenance) {
+    private static JsonObject catalogEntryJson(Admin admin, SpeechCatalogEntry entry, boolean includeProvenance) {
         JsonObject json = new JsonObject();
+        if (entry.status() == SpeechAssetStatus.NEEDS_REVIEW && includeProvenance) {
+            json.addProperty("generation", admin.generation(entry));
+        }
         json.addProperty("keyId", entry.persistenceId());
         json.addProperty("voiceProfile", entry.key().voiceProfile().value());
         json.addProperty("locale", entry.key().locale().toLanguageTag());

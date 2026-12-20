@@ -246,7 +246,7 @@ class SpeechAdminApiAuthorizationTest {
         assertEquals(409, rawStatus(REVIEWER_A, "PATCH", "/catalog/" + aApprovedId,
                 "{\"status\":\"REJECTED\"}"));
         String reviewed = call(REVIEWER_A, "PATCH", "/catalog/" + aNeedsId,
-                "{\"status\":\"APPROVED\",\"reason\":\"資料確認\"}", 200);
+                "{\"status\":\"APPROVED\",\"expectedGeneration\":\"" + generation(aNeedsId) + "\",\"reason\":\"資料確認\"}", 200);
         assertTrue(reviewed.contains("reviewProvenance"));
         String history = call(REVIEWER_A, "GET", "/catalog/" + aNeedsId + "/history", "", 200);
         assertTrue(history.contains("catalog.review.approved"));
@@ -262,7 +262,7 @@ class SpeechAdminApiAuthorizationTest {
                 "{\"semanticId\":\"org.company_a:pron.draft\",\"locale\":\"ja-JP\",\"action\":\"APPROVE\"}"));
         call(REVIEWER_A, "POST", "/pronunciations/review",
                 "{\"semanticId\":\"org.company_a:pron.draft\",\"locale\":\"ja-JP\","
-                        + "\"action\":\"APPROVE\",\"reason\":\"確認\"}", 200);
+                        + "\"action\":\"APPROVE\",\"expectedRevision\":1,\"reason\":\"確認\"}", 200);
         assertEquals(404, rawStatus(EDITOR_A, "GET",
                 "/pronunciations/history?semanticId=org.company_a:pron.draft&locale=ja-JP", ""));
         String ph = call(REVIEWER_A, "GET",
@@ -300,7 +300,7 @@ class SpeechAdminApiAuthorizationTest {
                 "{" + base + ",\"reading\":\"にっぽんばし\",\"revision\":2,\"reviewStatus\":\"UNREVIEWED\"}"));
         String approved = call(REVIEWER_A, "POST", "/pronunciations/review",
                 "{\"semanticId\":\"org.company_a:work.flow\",\"locale\":\"ja-JP\","
-                        + "\"action\":\"APPROVE\",\"reason\":\"資料確認\"}", 200);
+                        + "\"action\":\"APPROVE\",\"expectedRevision\":1,\"reason\":\"資料確認\"}", 200);
         assertTrue(approved.contains("\"scope\":\"org.company_a\""));
         assertTrue(approved.contains("\"reviewerType\":\"PLAYER\""));
         assertTrue(approved.contains("資料確認"));
@@ -369,7 +369,8 @@ class SpeechAdminApiAuthorizationTest {
         call(OP, "POST", "/catalog", registration, 200);
         String manualId = catalogId("org.company_a:cat.manual");
         assertNotNull(manualId);
-        call(OP, "PATCH", "/catalog/" + manualId, "{\"status\":\"APPROVED\"}", 200);
+        call(OP, "PATCH", "/catalog/" + manualId,
+                "{\"status\":\"APPROVED\",\"expectedGeneration\":\"" + generation(manualId) + "\"}", 200);
 
         // Legacy entries are only reachable via separate OP recovery; identity is unchanged.
         String legacyId = catalogId("station.legacy");
@@ -458,7 +459,7 @@ class SpeechAdminApiAuthorizationTest {
         call(COMBINED_A, "POST", "/pronunciations/submit",
                 "{\"semanticId\":\"org.company_a:combined\",\"locale\":\"ja-JP\"}", 200);
         call(COMBINED_A, "POST", "/pronunciations/review",
-                "{\"semanticId\":\"org.company_a:combined\",\"locale\":\"ja-JP\",\"action\":\"APPROVE\"}", 200);
+                "{\"semanticId\":\"org.company_a:combined\",\"locale\":\"ja-JP\",\"action\":\"APPROVE\",\"expectedRevision\":1}", 200);
         assertEquals(ReviewStatus.APPROVED, PronunciationDictionary.snapshot()
                 .find("org.company_a:combined", Locale.JAPAN).orElseThrow().reviewStatus());
         assertEquals(SpeechActorRef.player(COMBINED_A), PronunciationDictionary.snapshot()
@@ -567,6 +568,49 @@ class SpeechAdminApiAuthorizationTest {
 
     private static String audioHash(int value) {
         return AudioContent.sha256(audioBytes(value));
+    }
+
+    private String generation(String id) throws Exception {
+        return JsonParser.parseString(call(REVIEWER_A, "GET", "/catalog/" + id, "", 200))
+                .getAsJsonObject().get("generation").getAsString();
+    }
+
+    @Test
+    void reviewsRequireTheViewedVersionEvenAfterReplacementAndResubmission() throws Exception {
+        String key = catalogId("org.company_a:cat.needs");
+        String old = generation(key);
+        String path = "/catalog/" + key;
+        String approve = "{\"status\":\"APPROVED\",\"expectedGeneration\":\"" + old + "\"}";
+        var original = SpeechCatalog.snapshot().findByPersistenceId(key).orElseThrow();
+        var replacement = catalogEntry(original.key().semanticId(), 19, SpeechAssetStatus.NEEDS_REVIEW,
+                "replacement", Optional.empty());
+        SpeechCatalog.register(replacement, SpeechActorRef.player(OP), true, Optional.empty(),
+                Optional.empty(), Optional.empty(), NOW);
+        var before = ManagementState.snapshot();
+        assertEquals(409, rawStatus(REVIEWER_A, "PATCH", path, approve));
+        assertEquals(409, rawStatus(REVIEWER_A, "PATCH", path, "{\"status\":\"APPROVED\"}"));
+        assertEquals(before, ManagementState.snapshot());
+        SpeechCatalog.register(original, SpeechActorRef.player(OP), true, Optional.empty(),
+                Optional.empty(), Optional.empty(), NOW);
+        before = ManagementState.snapshot();
+        assertEquals(409, rawStatus(REVIEWER_A, "PATCH", path, approve));
+        assertEquals(before, ManagementState.snapshot());
+        call(REVIEWER_A, "PATCH", path, approve.replace(old, generation(key)), 200);
+
+        String target = "{\"semanticId\":\"org.company_a:pron.draft\",\"locale\":\"ja-JP\"";
+        call(EDITOR_A, "POST", "/pronunciations/submit", target + "}", 200);
+        var viewed = JsonParser.parseString(call(REVIEWER_A, "GET",
+                "/pronunciations/detail?semanticId=org.company_a:pron.draft&locale=ja-JP", "", 200));
+        assertEquals(1, viewed.getAsJsonObject().get("revision").getAsInt());
+        call(EDITOR_A, "PATCH", "/pronunciations", target + ",\"reading\":\"edited\"}", 200);
+        call(EDITOR_A, "POST", "/pronunciations/submit", target + "}", 200);
+        String review = target + ",\"action\":\"APPROVE\"";
+        before = ManagementState.snapshot();
+        for (String suffix : List.of("}", ",\"expectedRevision\":1}")) {
+            assertEquals(409, rawStatus(REVIEWER_A, "POST", "/pronunciations/review", review + suffix));
+            assertEquals(before, ManagementState.snapshot());
+        }
+        call(REVIEWER_A, "POST", "/pronunciations/review", review + ",\"expectedRevision\":2}", 200);
     }
 
     private String catalogId(String semanticId) {

@@ -132,6 +132,39 @@ class SpeechManagementWorkflowTest {
     }
 
     @Test
+    void noncanonicalAndMalformedStoredIdsStayIsolatedAndUnchanged() throws Exception {
+        var ids = List.of("public: station.tokyo", "org.company_a: station.tokyo", "public:", "station.tokyo");
+        var catalog = ids.stream().map(id -> catalogEntry(id, 1, SpeechAssetStatus.APPROVED,
+                "original", Optional.empty())).toList();
+        var pronunciations = ids.stream().map(id -> pronunciation(id, "東京", "とうきょう", 1,
+                ReviewStatus.APPROVED)).toList();
+        seed(content -> content.withCatalog(new SpeechCatalogSnapshot(1, 1, 1, NOW, catalog))
+                .withPronunciationDictionary(new PronunciationDictionarySnapshot(1, 1, NOW, pronunciations)));
+        var before = ManagementState.snapshot();
+        for (String id : ids) {
+            assertThrows(IllegalArgumentException.class, () -> PronunciationDictionary.edit(
+                    pronunciation(id, "変更", "へんこう", 2, ReviewStatus.UNREVIEWED),
+                    SpeechActorRef.player(OP), true, Optional.empty(), Optional.empty(), Optional.empty(), NOW));
+            assertThrows(IllegalArgumentException.class, () -> SpeechCatalog.register(
+                    catalogEntry(id, 1, SpeechAssetStatus.NEEDS_REVIEW, "new", Optional.empty()),
+                    SpeechActorRef.player(OP), true, Optional.empty(), Optional.empty(), Optional.empty(), NOW));
+            assertEquals(before, ManagementState.snapshot());
+        }
+        for (String id : List.of("org.company_a:station.tokyo", "public:station.tokyo")) {
+            PronunciationDictionary.edit(pronunciation(id, "東京", "とうきょう", 2, ReviewStatus.UNREVIEWED),
+                    SpeechActorRef.player(OP), true, Optional.empty(), Optional.empty(), Optional.empty(), NOW);
+        }
+        SpeechCatalog.resetForTests(CLOCK);
+        SpeechCatalog.init(world);
+        for (var entry : catalog) {
+            assertEquals(entry, SpeechCatalog.snapshot().findByPersistenceId(entry.persistenceId()).orElseThrow());
+        }
+        for (var entry : pronunciations) {
+            assertEquals(entry, PronunciationDictionary.snapshot().find(entry.semanticId(), entry.locale()).orElseThrow());
+        }
+    }
+
+    @Test
     void legacyUnscopedDataIsPreservedAndOnlyRecoveredByOpWithoutRehashOrPublicMigration() throws Exception {
         String legacySemantic = "station.tokyo";
         PronunciationEntry legacyPronunciation = pronunciation(legacySemantic, "旧表示", "きゅう", 1,
@@ -359,13 +392,13 @@ class SpeechManagementWorkflowTest {
         assertEquals(aEntry, SpeechCatalog.snapshot().findByPersistenceId(aEntry.persistenceId()).orElseThrow());
 
         assertThrows(SpeechManagementConflict.class, () -> SpeechCatalog.review(
-                aEntry.persistenceId(), SpeechAssetStatus.APPROVED, SpeechActorRef.player(REVIEWER_A),
+                aEntry.persistenceId(), SpeechCatalog.reviewGeneration(aEntry, ManagementState.snapshot().auditEvents()), SpeechAssetStatus.APPROVED, SpeechActorRef.player(REVIEWER_A),
                 false, Optional.empty(), Optional.of(1L), Optional.empty(), NOW));
         // expectedCatalogRevision is the Catalog snapshot revision: 2 after registration.
         assertThrows(SecurityException.class, () -> SpeechCatalog.review(
-                aEntry.persistenceId(), SpeechAssetStatus.APPROVED, SpeechActorRef.player(EDITOR_A),
+                aEntry.persistenceId(), SpeechCatalog.reviewGeneration(aEntry, ManagementState.snapshot().auditEvents()), SpeechAssetStatus.APPROVED, SpeechActorRef.player(EDITOR_A),
                 false, Optional.empty(), Optional.of(2L), Optional.empty(), NOW));
-        SpeechCatalog.review(aEntry.persistenceId(), SpeechAssetStatus.APPROVED,
+        SpeechCatalog.review(aEntry.persistenceId(), SpeechCatalog.reviewGeneration(aEntry, ManagementState.snapshot().auditEvents()), SpeechAssetStatus.APPROVED,
                 SpeechActorRef.player(REVIEWER_A), false, Optional.of(SpeechScope.organization(ORG_A)),
                 Optional.of(2L), Optional.of("確認済み"), NOW);
         SpeechCatalogEntry approved = SpeechCatalog.snapshot().findByPersistenceId(aEntry.persistenceId())
@@ -376,7 +409,7 @@ class SpeechManagementWorkflowTest {
                 SpeechScope.Kind.ORGANIZATION, Optional.of(ORG_A))),
                 approved.reviewProvenance().orElseThrow().scope());
         assertThrows(SpeechManagementConflict.class, () -> SpeechCatalog.review(
-                aEntry.persistenceId(), SpeechAssetStatus.REJECTED, SpeechActorRef.player(REVIEWER_A),
+                aEntry.persistenceId(), SpeechCatalog.reviewGeneration(aEntry, ManagementState.snapshot().auditEvents()), SpeechAssetStatus.REJECTED, SpeechActorRef.player(REVIEWER_A),
                 false, Optional.empty(), Optional.empty(), Optional.empty(), NOW));
 
         // A dictionary revision change in company A/locale ja-JP invalidates only that exact key/locale/revision.
@@ -516,10 +549,10 @@ class SpeechManagementWorkflowTest {
                 content.catalog(), content.pronunciationDictionary()));
         long archivedRevision = ManagementState.snapshot().revision();
         assertThrows(SecurityException.class, () -> SpeechCatalog.review(
-                catalog.persistenceId(), SpeechAssetStatus.APPROVED, SpeechActorRef.player(REVIEWER_A),
+                catalog.persistenceId(), SpeechCatalog.reviewGeneration(catalog, ManagementState.snapshot().auditEvents()), SpeechAssetStatus.APPROVED, SpeechActorRef.player(REVIEWER_A),
                 false, Optional.empty(), Optional.empty(), Optional.empty(), NOW));
         assertThrows(SecurityException.class, () -> SpeechCatalog.review(
-                catalog.persistenceId(), SpeechAssetStatus.APPROVED, SpeechActorRef.player(OP),
+                catalog.persistenceId(), SpeechCatalog.reviewGeneration(catalog, ManagementState.snapshot().auditEvents()), SpeechAssetStatus.APPROVED, SpeechActorRef.player(OP),
                 true, Optional.empty(), Optional.empty(), Optional.empty(), NOW));
         assertThrows(SecurityException.class, () -> PronunciationDictionary.review(
                 semanticId, Locale.JAPAN, ReviewStatus.APPROVED, SpeechActorRef.player(REVIEWER_A),
@@ -582,7 +615,7 @@ class SpeechManagementWorkflowTest {
         PronunciationDictionary.submit("public:automation", Locale.JAPAN, automation, false,
                 Optional.empty(), Optional.empty(), Optional.empty(), NOW);
         PronunciationDictionary.review("public:automation", Locale.JAPAN, ReviewStatus.APPROVED,
-                automation, false, Optional.empty(), Optional.empty(), Optional.empty(), NOW);
+                automation, false, Optional.empty(), Optional.of(1L), Optional.empty(), NOW);
         PronunciationEntry approved = PronunciationDictionary.snapshot()
                 .find("public:automation", Locale.JAPAN).orElseThrow();
         assertEquals(SpeechActorType.AUTOMATION, approved.reviewProvenance().orElseThrow().reviewer().type());
