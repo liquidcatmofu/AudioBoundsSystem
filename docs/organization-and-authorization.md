@@ -21,7 +21,7 @@ This is an authorization boundary for ordinary players, Lua programs, WebUI sess
 
 At main `e303c3f`, Speaker and Controller ownership uses an immutable object ID, owner and revision. Placement selection, configure, trigger, link, break and two-sided transfer checks exist. First-writer claims and unchecked shift triggering describe the old implementation. Redstone remains environmental. Runtime Speech requires server-issued handles.
 
-The [static Library](static-audio-authorization.md) uses versioned folder permissions for normal listing, management, preview, configuration and playback. Catalog and pronunciation WebUI operations remain online-OP-only. Scoped IDs are available but are not enforced at all entry points. The static Library has a transfer UI. Organization/member, Public grant and block transfer administration still lack a WebUI. See the [post-Phase 6 audit](post-phase6-audit.md) for the original implementation boundaries and subsequent decisions. The following sections describe the target unless explicitly marked as implemented.
+The [static Library](static-audio-authorization.md) uses versioned folder permissions for normal listing, management, preview, configuration and playback. The Catalog and pronunciation [management API](dynamic-speech-gh.md) checks the current scope and operation. The existing browser controls still expose the administration panel only to OP. Scope-aware controls are deferred to I. The static Library has a transfer UI. Organization/member, Public grant and block transfer administration still lack a WebUI. See the [post-Phase 6 audit](post-phase6-audit.md) for the original implementation boundaries and subsequent decisions. The following sections describe the target unless explicitly marked as implemented.
 
 ## Scopes
 
@@ -241,7 +241,7 @@ Player membership may contain multiple roles.
 | Role | Effective permissions |
 |---|---|
 | Viewer | view approved pronunciation, approved assets and coverage summaries only |
-| Editor | Viewer plus pronunciation editing and preparation-job management |
+| Editor | Viewer plus pronunciation editing, submission, access to unapproved dictionary editing fields and preparation-job management |
 | Reviewer | Viewer plus pending/rejected review candidates, review history and pronunciation/Catalog review; editing is not implied |
 | Operator | resolve/synthesize and operate or link organization world objects |
 | Builder | place, configure and break organization world objects |

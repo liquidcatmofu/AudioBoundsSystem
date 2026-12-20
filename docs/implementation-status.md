@@ -144,6 +144,8 @@ The nested immutable-asset directory is now traversed by Catalog-aware maintenan
 
 ## Dynamic Speech Milestone 2 status
 
+This table describes the Milestone 2 baseline. For the current management API see [G/H authorization](dynamic-speech-gh.md). The browser controls remain at their earlier milestone until I.
+
 Milestone 2 is complete. Core persistence, Catalog-aware GC, pronunciation invalidation and the operator review surface are implemented without changing the legacy Library/WebUI contracts.
 
 | Feature | Status | Evidence | Remaining limitation |
@@ -202,7 +204,7 @@ Initial Fabric acceptance found two loader-specific UX issues. Architectury's pl
 
 Ownership-transfer UI now separates creation from processing. The upper section, `新しい所有権移転を依頼`, contains target kind, target identity and request creation. A divider separates the lower `未完了の移転リクエストを処理` section containing request ID, copy, optional rejection reason, accept, cancel and reject operations. Command placement lifetime is implemented as 30 wall-clock minutes by default with an explicit duration option. The `ABS管理端末` item opens a server-authored screen showing the current selection, lifetime, visible organizations, roles and whether each scope is selectable. Its selection lasts until changed or logout; Sneak-use cycles selectable scopes. Client packets and item state carry no authority, and placement still revalidates the selected organization. Organization membership editing remains command-only.
 
-Remaining gaps include organization/member, Public grant and ownership WebUI, scoped Catalog and pronunciation access, commit-time checks for those resources and approved Public resolution. Public grants now have an OP-only, time-bounded command surface for Player, Automation and Integration actors, restricted to speech/pronunciation/Catalog/job permissions and recorded in the atomic audit snapshot. Catalog and pronunciation entries now carry the latest reviewer actor, global review scope, timestamp and optional reason, with atomic persistence and OP WebUI serialization that does not expose player UUIDs. Milestone 2.5 is therefore not yet a complete multiplayer authorization feature.
+Catalog and pronunciation administration derive ownership from scoped semantic IDs. Management updates apply deltas against the latest ManagementState v2 content. The [G/H permission table](dynamic-speech-gh.md) separates Editor access to dictionary fields from Reviewer access to review history. Public grant administration remains OP-only. Organization/member, grant and transfer WebUI, complete retirement checks and approved single-asset resolution and playback are still open.
 
 ## Audio playback synchronization
 

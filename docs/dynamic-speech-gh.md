@@ -37,6 +37,20 @@ Editor 単独でも同一 scope の未承認辞書の本文・読み・Provider 
 
 Catalog の手動登録は既存の信頼済み内部処理と認証済み OP に限定する。CATALOG_REVIEW は審査のみを許可する。Manager を含め、組織ロールによる登録権限の追加は保留する。
 
+## G・H の実装と検証
+
+認証済みの `/api/speech` 配下で Catalog と辞書を検索・参照する。一覧の絞り込み、直接取得、試聴、審査履歴、Provider 一覧には同じ要求内の管理状態を使う。非 OP には全体の revision と更新時刻を返さない。Provider 一覧は可視 Catalog のメタデータに含まれる ID に限り、エンジンの能力を判定しない。試聴は排他区間外で実ハッシュを確認し、送信前に本人と資源を再確認する。
+
+辞書は `POST /api/speech/pronunciations` または部分更新の PATCH で編集し、`/pronunciations/submit` と `/pronunciations/review` で提出・審査する。旧画面から内容と承認をまとめて送る操作は OP でも拒否する。画面側の分離は I で扱う。Catalog の審査対象は NEEDS_REVIEW。AVAILABLE からの直接承認や最終判定済みの同一版の再審査は許可しない。旧 ID の復旧は OP に限定した個別操作で、一括変換や復旧画面は含まない。
+
+ManagementState.transact 内で本人・OP・現在時刻、最新の組織状態、権限、受付時の対象、指定された期待版を照合する。辞書の発音版より古い同一 ID・locale の Catalog 項目は同時に STALE とし、遅れて届いた旧版の登録も拒否する。期待版が省略された場合に比較できるのはサーバー受付後の変化までで、以前にクライアントが閲覧した時点との一致は保証しない。
+
+2026-12-21、Windows、Temurin 17.0.21.1、Gradle 8.8。実装コミット `59ebd60`。Java 376 件（common 329、authorization-api 3、authorization-core 7、tts-addon 37）、Forge GameTest 必須8件、Forge・Fabric 本体と Addon の build が成功した。Java 8 での初回起動は依存解決前に停止し、Java 17 を明示した。実クライアント・PCM 全体は今回実行していない。
+
+- SpeechCatalogConcurrencyRegressionTest は Catalog 入力列挙中に辞書を更新する。修正前は STALE の期待に対し APPROVED が残った。修正後は無関係な追加項目と STALE の両方が残る。
+- SpeechManagementWorkflowTest は同じ版への並行編集で成功・監査・管理 revision 増分が各1件であること、保存失敗、再読、組織・locale の分離を確認する。新規作成時に期待版を指定した場合の null 参照も再現し、競合拒否に修正した。
+- SpeechAdminApiAuthorizationTest と SpeechAdminHardeningTest で API の認可、失効、試聴、履歴の分離を確認した。既存の canonical key の golden vector は変更していない。
+
 ## N の接続案（未実装・API 変更は要承認）
 
 SpeechRequest は voiceProfile と content.locale を持つ。SpeechRequestId は要求の識別子で、semanticId と二つの revision は指定できない。ResolutionPolicy.standard() に PREPARED_FULL_UTTERANCE は含まれず、AddonRuntimeTtsService は現在、合成権限の検査を経てキャッシュ・新規合成・字幕を扱う。このままでは承認済みの一件を一意に選べない。
