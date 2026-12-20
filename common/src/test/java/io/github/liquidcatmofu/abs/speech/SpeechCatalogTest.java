@@ -77,7 +77,7 @@ class SpeechCatalogTest {
     private static SpeechCatalogEntry entry(SpeechAssetOrigin origin,
             Optional<ManualProductionStatus> manualStatus) {
         SpeechAssetKey key = new SpeechAssetKey(new VoiceProfileId("default"), Locale.JAPAN,
-                "station.mtr:12345", 3, 2);
+                "public:station.mtr:12345", 3, 2);
         String hash = "a".repeat(64);
         return new SpeechCatalogEntry(key, "abs-speech:sha256:" + hash, hash,
                 SpeechGranularity.PHRASE, SpeechAssetStatus.AVAILABLE, origin, manualStatus,

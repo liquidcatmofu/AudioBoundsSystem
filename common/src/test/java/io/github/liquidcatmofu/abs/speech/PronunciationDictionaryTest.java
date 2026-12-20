@@ -40,7 +40,7 @@ class PronunciationDictionaryTest {
         PronunciationDictionary.resetForTests(clock);
         PronunciationDictionary.init(worldRoot);
         assertEquals("にっぽんばし", PronunciationDictionary.snapshot()
-                .find("station.mtr:12345", Locale.JAPAN).orElseThrow().reading());
+                .find("public:station.mtr:12345", Locale.JAPAN).orElseThrow().reading());
         assertEquals(SpeechAssetStatus.STALE,
                 SpeechCatalog.snapshot().find(asset.key()).orElseThrow().status());
     }
@@ -60,18 +60,18 @@ class PronunciationDictionaryTest {
         PronunciationDictionary.resetForTests(Clock.fixed(NOW, ZoneOffset.UTC));
         PronunciationDictionary.init(worldRoot);
         PronunciationDictionary.upsert(entry(1, "にほんばし"));
-        PronunciationEntry approved = new PronunciationEntry("station.mtr:12345", Locale.JAPAN,
+        PronunciationEntry approved = new PronunciationEntry("public:station.mtr:12345", Locale.JAPAN,
                 "日本橋", "にほんばし", PronunciationStrategy.PHRASE_DICTIONARY, "",
                 Map.of("accent", 1), 1, ReviewStatus.REJECTED);
 
         PronunciationDictionary.upsert(approved);
 
         assertEquals(ReviewStatus.REJECTED, PronunciationDictionary.snapshot()
-                .find("station.mtr:12345", Locale.JAPAN).orElseThrow().reviewStatus());
+                .find("public:station.mtr:12345", Locale.JAPAN).orElseThrow().reviewStatus());
     }
 
     private static PronunciationEntry entry(int revision, String reading) {
-        return new PronunciationEntry("station.mtr:12345", Locale.JAPAN, "日本橋", reading,
+        return new PronunciationEntry("public:station.mtr:12345", Locale.JAPAN, "日本橋", reading,
                 PronunciationStrategy.PHRASE_DICTIONARY, "", Map.of("accent", 1),
                 revision, ReviewStatus.APPROVED);
     }
@@ -79,7 +79,7 @@ class PronunciationDictionaryTest {
     private static SpeechCatalogEntry assetAtRevision(int revision) {
         String hash = "d".repeat(64);
         return new SpeechCatalogEntry(new SpeechAssetKey(new VoiceProfileId("default"), Locale.JAPAN,
-                "station.mtr:12345", revision, 1), "abs-speech:sha256:" + hash, hash,
+                "public:station.mtr:12345", revision, 1), "abs-speech:sha256:" + hash, hash,
                 SpeechGranularity.PHRASE, SpeechAssetStatus.APPROVED, SpeechAssetOrigin.MANUAL_IMPORT,
                 Optional.of(ManualProductionStatus.IMPORTED), NOW.minusSeconds(60), Map.of());
     }
