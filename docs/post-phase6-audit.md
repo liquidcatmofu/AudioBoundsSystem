@@ -63,12 +63,12 @@ StaticAudioOwnership と StaticAudioAuthorizationScope は型・マッピング�
 
 ## 承認が必要な選択
 
-以下は推奨案。現行の認可契約・保存形式・通信形式には適用していない。
+判断 1〜5 は承認済み。監査時点の実装との差分は以下のとおり。
 
-静的 Library の判断 1〜3 は [確定仕様](static-audio-authorization.md) に統合。旧共有を含む無版データは非破壊で拒否する。以下の Dynamic Speech の判断は引き続き保留。
+静的 Library の判断 1〜3 は [確定仕様](static-audio-authorization.md) に統合。旧共有を含む無版データは非破壊で拒否する。Dynamic Speech の [操作別認可と N の接続案](dynamic-speech-gh.md) を参照。
 
-4. **所属と監査**　明示 scope を求める計画に対し、既存の正規 scoped ID から所属を導出すれば canonical bytes を維持できる。推奨は新規入力で factory を必須化し、旧 unscoped 値は OP 管理に留める案。独立フィールドを保存する案では ID との不一致拒否と schema 互換が必要。自動 Public 化・再ハッシュはしない。審査時の監査主体を実行者へ変更し、システム処理と区別することも承認対象。
-5. **2.5 の出口**　計画は既存連携での Public 解決を要求する一方、準備済み解決は M3 にある。推奨は既存 API で表現可能な承認済み単一音源の読み取り専用解決までを 2.5 に含め、Inventory・複数分割・生成は M3 に残す案。要求からキーを一意に指定できない場合は API 変更を別審議する。代案は 2.5 を認可判断までに狭め、実解決と Archived 再生の受入を明示的に移すこと。現行の終了条件は未達のまま。
+4. **所属と監査**　ScopedSemanticId を正本とし、所属の独立フィールドは保存しない。旧 unscoped 値は OP 管理に留め、自動 Public 化・再ハッシュ・削除を行わない。実際の操作主体と対象 scope を監査する。
+5. **2.5 の出口**　承認済み単一音源の解決・再生を含む。N の API 拡張は別途レビューする。Inventory、複数音源の組み立て、一括準備・生成は M3 以降とする。
 
 ## レビュー単位と依存順
 
@@ -92,7 +92,7 @@ StaticAudioOwnership と StaticAudioAuthorizationScope は型・マッピング�
 | K Public grant WebUI | J | OP 限定、既存 allowlist・期限・取消・監査をコマンドと照合。Automation／Integration に組織管理権を渡さない |
 | L 移転 WebUI | J、F | 可視依頼、双方の権限、期限、対象 ID・revision、OP 理由、未ロード時の拒否を既存サービスに合わせる。遠隔操作範囲は公開前に承認 |
 | M ライフサイクル | D3、H | 静的資源の組織関連付け・反映待ち検査は実装済み。Dynamic Speech と未ロード物件を含む撤去確認は未完了。確認不能なら tombstone を許可しない。履歴保持と ID 再利用禁止を確認 |
-| N Public 解決 | H、M、判断 5 | 承認済みだけを解決し、Anonymous／Archived で未承認・欠損から合成しない。SCOPE_ONLY と明示的な Public fallback を区別 |
+| N 承認済み単一音源の解決・再生 | H、M、判断 5 | 承認済みだけを解決し、Anonymous／Archived で未承認・欠損から合成しない。SCOPE_ONLY と明示的な Public fallback を区別 |
 
 完了判定では、既存の組織仕様の Required tests と各差分の証拠を対応付ける。特に二組織で同じ表示名に異なる読みを保存し、一般・共有・管理者・連携の各経路で越境しないこと、失権や移転後にも成立することを確認する。未解決の出口条件を成功扱いにしない。
 
