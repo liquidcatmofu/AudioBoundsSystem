@@ -43,13 +43,66 @@ Catalog の手動登録は既存の信頼済み内部処理と認証済み OP �
 
 辞書は `POST /api/speech/pronunciations` または部分更新の PATCH で編集し、`/pronunciations/submit` と `/pronunciations/review` で提出・審査する。旧画面から内容と承認をまとめて送る操作は OP でも拒否する。画面側の分離は I で扱う。Catalog の審査対象は NEEDS_REVIEW。AVAILABLE からの直接承認や最終判定済みの同一版の再審査は許可しない。旧 ID の復旧は OP に限定した個別操作で、一括変換や復旧画面は含まない。
 
-ManagementState.transact 内で本人・OP・現在時刻、最新の組織状態、権限、受付時の対象、指定された期待版を照合する。辞書の発音版より古い同一 ID・locale の Catalog 項目は同時に STALE とし、遅れて届いた旧版の登録も拒否する。期待版が省略された場合に比較できるのはサーバー受付後の変化までで、以前にクライアントが閲覧した時点との一致は保証しない。
+ManagementState.transact 内で本人・OP・現在時刻、最新の組織状態、権限、受付時の対象、指定された期待版を照合する。辞書の発音版より古い同一 ID・locale の Catalog 項目は同時に STALE とし、遅れて届いた旧版の登録も拒否する。審査では閲覧した対象の指定を必須とする。編集等で期待版を省略した場合はサーバーの受付後の変化のみを検出する。
+
+### 審査要求と正規形
+
+| 審査 | 閲覧時の応答 | 承認・拒否の要求 |
+|---|---|---|
+| 辞書 | 対象項目の revision | 同じ semanticId・locale に対する expectedRevision（整数） |
+| Catalog | 審査可能な NEEDS_REVIEW 項目の generation | 同じ keyId に対する expectedGeneration（文字列） |
+
+審査者は一覧・詳細で内容と一緒に得た値を送る。サーバーは要求受付時の項目と最新の項目を比較し、同じトランザクション内で閲覧時の値も検証する。指定漏れと世代不一致は HTTP 409。権限のある審査者は再取得して内容を確認し直す。古い要求に最新値を自動補充しない。I 以前の画面からの世代指定のない審査も拒否する。
+
+Catalog の値は永続キー ID、実音源の contentHash、当該キーに対する最新の catalog.* 監査イベント UUID をコロン区切りで連結し、UTF-8 の SHA-256 を計算する。旧一括登録など個別イベントのない項目では UUID 部分は空。既存の一括登録は同一キーを置換せず、個別再登録は対象キーの監査イベントを同時に追加する。A → B → A と戻しても旧世代は無効になる。別キーの更新は影響しない。クライアントでは不透明な値として扱い、認可には利用しない。非 OP には Catalog 全体の版や更新時刻を返さない。今後監査の圧縮や対象キーを記録しない置換経路を加える際は、この前提を再検討する。
+
+新規入力では ScopedSemanticId.parse(id).value() と入力の一致を要求する。Web 登録・編集は DTO による正規化の前にも検査する。たとえば `public: station.tokyo` は `public:station.tokyo` に読み替えない。既存の非正規形・不正形式は通常の検索結果と更新対象から隔離し、OP の調査対象として保持する。旧 unscoped データ専用の復旧操作はそのまま残す。全文検索の大文字小文字の扱いは資源の同一性判定に使わない。
+
+### 初回 G・H 検証
 
 2026-12-21、Windows、Temurin 17.0.21.1、Gradle 8.8。実装コミット `59ebd60`。Java 376 件（common 329、authorization-api 3、authorization-core 7、tts-addon 37）、Forge GameTest 必須8件、Forge・Fabric 本体と Addon の build が成功した。Java 8 での初回起動は依存解決前に停止し、Java 17 を明示した。実クライアント・PCM 全体は今回実行していない。
 
 - SpeechCatalogConcurrencyRegressionTest は Catalog 入力列挙中に辞書を更新する。修正前は STALE の期待に対し APPROVED が残った。修正後は無関係な追加項目と STALE の両方が残る。
 - SpeechManagementWorkflowTest は同じ版への並行編集で成功・監査・管理 revision 増分が各1件であること、保存失敗、再読、組織・locale の分離を確認する。新規作成時に期待版を指定した場合の null 参照も再現し、競合拒否に修正した。
 - SpeechAdminApiAuthorizationTest と SpeechAdminHardeningTest で API の認可、失効、試聴、履歴の分離を確認した。既存の canonical key の golden vector は変更していない。
+
+### マージ前の検証
+
+2026-12-21、Windows、実装コミット `5b52bed6c04aebffd89893af5d5d588eacff38e1`。初回 common 試験は 331 件中 2 件失敗。既存の OP による Catalog 審査と兼任者による辞書審査が閲覧値を送らず 409 を受けた。成功ケースに対象指定を追加し、省略時の拒否は別途検査した。修正後は Java 378 件（common 331、authorization-api 3、authorization-core 7、tts-addon 37）、Forge GameTest 必須 8 件、両ローダーの本体・Addon ビルドが成功した。
+
+- SpeechAdminApiAuthorizationTest で辞書の編集・再提出、同一キーでの音源置換と元音源の再登録、指定漏れ、最新世代の審査を確認した。拒否前後は監査を含む管理状態全体を比較した。
+- SpeechManagementWorkflowTest で非正規形の Public・組織 ID、不正形式と旧 ID を保存し、通常の登録・編集拒否、正規 ID の更新後の非干渉、再読後の同一性を確認した。canonical key format v1 と既存 golden vector は変更していない。
+
+### Linux の実クライアント回帰
+
+対象は同じ `5b52bed`。Ubuntu 24.04、Java 17.0.21.1、Node.js 24.22.3、接続順 ab。[push ビルド](https://github.com/liquidcatmofu/AudioBoundsSystem/actions/runs/50695667029) 成功。[手動 final](https://github.com/liquidcatmofu/AudioBoundsSystem/actions/runs/50695666361) は 7/8 ジョブ成功。配布 JAR の本体単独と TTS Addon 同梱は両ローダーで成功した。
+
+| 初回実行 | Forge 成功 | Fabric 成功 |
+|---|---:|---:|
+| all（所有権、認可、永続化、静的 Library を含む） | 42 | 42 |
+| audio | 13 | 13 |
+| integration（TTS、再合成を含む） | 4 | 4 |
+| acoustic-probe / bounds / control / sync | 3 / 10 / 4 / 7 | 3 / 10 / 4 / 7 |
+| dimension | 未起動 | 未起動 |
+
+[初回 dimension](https://github.com/liquidcatmofu/AudioBoundsSystem/actions/runs/50695666361/job/156432746851) は Maven Central の HTTP 429 により MCTest 準備時の依存関係を解決できなかった。Forge mxwhkoov-forge-9b0875、Fabric mxwhl1t7-fabric-32e181 とも判定 0 件。初回全体は失敗のまま記録する。
+
+[同じ SHA の dimension 単独実行](https://github.com/liquidcatmofu/AudioBoundsSystem/actions/runs/50696231034) は Forge mxwivfz4-forge-808919 と Fabric mxwizika-fabric-98c941 で各 3 件成功。初回の各 83 件と合わせ、実クライアント試験は各 86 件、合計 172 件成功した。
+
+G・H の審査 API の拒否・成功は Java の HTTP ハンドラー試験で検証した。既存 MCTest は既存機能の回帰確認を目的とし、新しい審査 UI の検証は含まない。
+
+## 発音版と N の判断事項
+
+現行の requireCurrentPronunciation は同じ Scoped ID と locale の辞書が存在し、音源の発音版がそれより小さい場合に拒否する。今回の世代照合はこの登録・承認ポリシーを変えない。
+
+| 例 | 現在の動作とリスク |
+|---|---|
+| 辞書 2、音源 1 | 登録・審査時に旧版を拒否する。辞書更新時に古い音源を STALE にする |
+| 辞書 2、音源 3 | 将来版という理由では拒否されない。辞書が 3 に進んでも同じ版の音源は STALE にならず、事前の承認が残り得る。4 に進めば STALE になる |
+| 辞書なし、音源 1 | 辞書なしでも他の条件を満たせば登録・承認できる。後から辞書 1 を作っても過去の音声とその読みの一致は証明できない |
+| 辞書と音源が同じ版 | 辞書の審査状態は音源とは独立する。辞書が未承認や拒否でも、版の一致だけで音源の適切性は判断できない |
+
+N では辞書依存の音源に対して同一 scope・locale、両者の APPROVED、現在版との完全一致を要求する案を推奨する。先行承認済み音源については当該辞書の成立後の再審査または生成来歴の検証が必要かを別途決める。辞書不要の音源の扱いも未確定であり、版 0 を自動的に辞書不要とはみなさない。Public fallback の場合にも Public 側でこれらを独立に照合する。別 scope の同じ版番号は同じ読みを意味しない。
 
 ## N の接続案（未実装・API 変更は要承認）
 
