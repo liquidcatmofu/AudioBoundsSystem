@@ -36,6 +36,16 @@ public record ManagementStateContent(
         }
     }
 
+    public ManagementStateContent withCatalog(SpeechCatalogSnapshot replacement) {
+        return new ManagementStateContent(organizations, memberships, grants, ownershipTransfers,
+                replacement, pronunciationDictionary);
+    }
+
+    public ManagementStateContent withPronunciationDictionary(PronunciationDictionarySnapshot replacement) {
+        return new ManagementStateContent(organizations, memberships, grants, ownershipTransfers,
+                catalog, replacement);
+    }
+
     public static ManagementStateContent empty() {
         return new ManagementStateContent(List.of(), List.of(), List.of(), List.of(),
                 SpeechCatalogSnapshot.empty(), PronunciationDictionarySnapshot.empty());

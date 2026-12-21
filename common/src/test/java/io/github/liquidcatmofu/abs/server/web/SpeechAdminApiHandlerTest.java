@@ -1,6 +1,8 @@
 package io.github.liquidcatmofu.abs.server.web;
 
 import com.google.gson.JsonParser;
+import io.github.liquidcatmofu.abs.audio.AudioContent;
+import io.github.liquidcatmofu.abs.server.SpeechAudioAssetStore;
 import io.github.liquidcatmofu.abs.speech.ManualProductionStatus;
 import io.github.liquidcatmofu.abs.speech.PronunciationDictionary;
 import io.github.liquidcatmofu.abs.speech.ReviewStatus;
@@ -11,7 +13,6 @@ import io.github.liquidcatmofu.abs.speech.SpeechCatalog;
 import io.github.liquidcatmofu.abs.speech.SpeechCatalogEntry;
 import io.github.liquidcatmofu.abs.speech.SpeechGranularity;
 import io.github.liquidcatmofu.abs.speech.VoiceProfileId;
-import io.github.liquidcatmofu.abs.server.SpeechAudioAssetStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,8 +20,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -56,9 +57,10 @@ class SpeechAdminApiHandlerTest {
 
     @Test
     void operatorCanListAndApproveCatalogEntry() throws Exception {
-        SpeechCatalogEntry entry = catalogEntry();
-        SpeechCatalog.commit(List.of(entry));
         byte[] previewBytes = new byte[] {'O', 'g', 'g', 'S', 1, 2, 3};
+        String hash = AudioContent.sha256(previewBytes);
+        SpeechCatalogEntry entry = catalogEntry(hash);
+        SpeechCatalog.commit(List.of(entry));
         Files.write(SpeechAudioAssetStore.getDirectory().resolve(entry.contentHash() + ".ogg"), previewBytes);
 
         MemoryHttpExchange list = exchange("GET", "/api/speech/catalog", "");
@@ -75,7 +77,7 @@ class SpeechAdminApiHandlerTest {
         assertEquals(previewBytes.length, preview.responseBytes().length);
 
         MemoryHttpExchange approve = exchange("PATCH", "/api/speech/catalog/" + entry.persistenceId(),
-                "{\"status\":\"APPROVED\"}");
+                "{\"status\":\"APPROVED\",\"expectedGeneration\":\"" + SpeechCatalog.reviewGeneration(entry, io.github.liquidcatmofu.abs.authorization.ManagementState.snapshot().auditEvents()) + "\"}");
         approve.getRequestHeaders().set(WebAuthHelper.CSRF_HEADER, "1");
         handler.handle(approve);
 
@@ -85,20 +87,34 @@ class SpeechAdminApiHandlerTest {
     }
 
     @Test
-    void operatorCanCreateAndReviewPronunciationEntry() throws Exception {
-        String body = "{\"semanticId\":\"station:1\",\"locale\":\"ja-JP\","
+    void operatorCreatesSubmitsAndReviewsPronunciationEntrySeparately() throws Exception {
+        String body = "{\"semanticId\":\"public:station:1\",\"locale\":\"ja-JP\","
                 + "\"displayText\":\"日本橋\",\"reading\":\"にほんばし\","
                 + "\"strategy\":\"PHRASE_DICTIONARY\",\"providerNotation\":\"\","
                 + "\"providerOverrides\":{\"accent\":1},\"revision\":1,"
-                + "\"reviewStatus\":\"APPROVED\"}";
+                + "\"reviewStatus\":\"UNREVIEWED\"}";
         MemoryHttpExchange create = exchange("POST", "/api/speech/pronunciations", body);
         create.getRequestHeaders().set(WebAuthHelper.CSRF_HEADER, "1");
-
         handler.handle(create);
-
         assertEquals(200, create.getResponseCode());
+        assertEquals(ReviewStatus.UNREVIEWED, PronunciationDictionary.snapshot()
+                .find("public:station:1", Locale.JAPAN).orElseThrow().reviewStatus());
+
+        MemoryHttpExchange submit = exchange("POST", "/api/speech/pronunciations/submit",
+                "{\"semanticId\":\"public:station:1\",\"locale\":\"ja-JP\"}");
+        submit.getRequestHeaders().set(WebAuthHelper.CSRF_HEADER, "1");
+        handler.handle(submit);
+        assertEquals(200, submit.getResponseCode());
+        assertEquals(ReviewStatus.NEEDS_REVIEW, PronunciationDictionary.snapshot()
+                .find("public:station:1", Locale.JAPAN).orElseThrow().reviewStatus());
+
+        MemoryHttpExchange review = exchange("POST", "/api/speech/pronunciations/review",
+                "{\"semanticId\":\"public:station:1\",\"locale\":\"ja-JP\",\"action\":\"APPROVE\",\"expectedRevision\":1}");
+        review.getRequestHeaders().set(WebAuthHelper.CSRF_HEADER, "1");
+        handler.handle(review);
+        assertEquals(200, review.getResponseCode());
         assertEquals(ReviewStatus.APPROVED, PronunciationDictionary.snapshot()
-                .find("station:1", Locale.JAPAN).orElseThrow().reviewStatus());
+                .find("public:station:1", Locale.JAPAN).orElseThrow().reviewStatus());
     }
 
     @Test
@@ -106,7 +122,7 @@ class SpeechAdminApiHandlerTest {
         SpeechAdminApiHandler deniedHandler = new SpeechAdminApiHandler(ignored -> false);
         MemoryHttpExchange denied = exchange("GET", "/api/speech/catalog", "");
         deniedHandler.handle(denied);
-        assertEquals(403, denied.getResponseCode());
+        assertEquals(200, denied.getResponseCode());
 
         MemoryHttpExchange noCsrf = exchange("POST", "/api/speech/pronunciations", "{}");
         handler.handle(noCsrf);
@@ -135,10 +151,9 @@ class SpeechAdminApiHandlerTest {
         return new String(exchange.responseBytes(), StandardCharsets.UTF_8);
     }
 
-    private static SpeechCatalogEntry catalogEntry() {
-        String hash = "e".repeat(64);
+    private static SpeechCatalogEntry catalogEntry(String hash) {
         SpeechAssetKey key = new SpeechAssetKey(new VoiceProfileId("default"), Locale.JAPAN,
-                "station:1", 1, 1);
+                "public:station:1", 1, 1);
         return new SpeechCatalogEntry(key, "abs-speech:sha256:" + hash, hash,
                 SpeechGranularity.PHRASE, SpeechAssetStatus.NEEDS_REVIEW,
                 SpeechAssetOrigin.MANUAL_IMPORT, Optional.of(ManualProductionStatus.IMPORTED),

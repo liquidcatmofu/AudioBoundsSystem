@@ -90,7 +90,7 @@ class LibraryCacheMaintenanceTest {
         Path orphan = Files.write(speechRoot.resolve(orphanHash + ".ogg"), new byte[] {2});
         Path recent = Files.write(speechRoot.resolve(recentHash + ".ogg"), new byte[] {3});
         SpeechAssetKey key = new SpeechAssetKey(new VoiceProfileId("default"), Locale.JAPAN,
-                "station:1", 1, 1);
+                "public:station:1", 1, 1);
         SpeechCatalog.commit(List.of(new SpeechCatalogEntry(key, "abs-speech:sha256:" + referencedHash,
                 referencedHash, SpeechGranularity.PHRASE, SpeechAssetStatus.APPROVED,
                 SpeechAssetOrigin.MANUAL_IMPORT, Optional.of(ManualProductionStatus.IMPORTED),

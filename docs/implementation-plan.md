@@ -67,7 +67,7 @@ Exit: prepared assets are addressable independently of display paths and revisio
 
 ## Milestone 2.5 — Organizations, authorization and world ownership
 
-Status: Partial. Organization services, handles, management transactions, commands, placement, transfer and world-object controls are implemented. The new static evaluator and folder store exist alongside scoped speech ID factories. Library enforcement, scoped speech administration and commit checks, management WebUI and actual approved Public resolution remain open. See the [decision list and dependencies](post-phase6-audit.md) before implementing the remaining requirements of [the authorization design](organization-and-authorization.md) and ADRs 029–031 and 034.
+Status: Partial. Organization services, handles, management transactions, commands, placement, transfer and world-object controls are implemented. The new static evaluator and folder store exist alongside scoped speech ID factories. Static Library enforcement is active. See [G/H and the proposed N connection](dynamic-speech-gh.md) for Dynamic Speech. Management WebUI and approved single-asset playback remain open. See the [decision list and dependencies](post-phase6-audit.md) before implementing the remaining requirements of [the authorization design](organization-and-authorization.md) and ADRs 029–031 and 034.
 
 The following are target requirements. ADR-034 and S3/S9 retire only legacy static Library authorization data. No conversion is permitted. D3 upgrades management v1 to v2 after backup. Block NBT, other RBAC and network formats are unchanged.
 
@@ -75,14 +75,14 @@ The following are target requirements. ADR-034 and S3/S9 retire only legacy stat
 2. Add Player, Automation, Integration, System and Anonymous actors, the sealed authorization-scope hierarchy and non-persistable server-issued access handles.
 3. Persist organizations, grants, scope-aware Catalog/pronunciation, ownership transfers and logically append-only audit events in one atomic `management-state.json`, retaining the previous generation. No pre-release schema migration is required.
 4. Centralize scoped Semantic IDs while preserving the accepted `SpeechAssetKey` field order and canonical byte format.
-5. Redesign Catalog and pronunciation records with explicit scope and review provenance.
+5. Derive Catalog and pronunciation scope from ScopedSemanticId alone. Validate any supplied scope and record trusted review provenance.
 6. Revise Runtime Speech prepare, availability and cancel operations to accept access handles and enforce request ownership.
 7. Replace Speaker and Audio Controller owner UUIDs with immutable object IDs, ownership revisions and Personal, Organization or Public ownership.
 8. Add server-validated placement-scope selection, expiring two-sided ownership transfer and consistent configure/trigger/link/break checks.
 9. Add organization, membership, Public grant and ownership management surfaces to the authenticated WebUI.
 10. Verify cross-organization isolation, company-specific pronunciation, Public read-only compatibility, Archived/Tombstoned rules, non-persisted handle issuance, audit atomicity, narrow automation grants, transfer acceptance, OP recovery and world-object ownership through unit/component/GameTest/manual multiplayer checks.
 
-Exit: two organizations can safely maintain different readings for identical display text, place and operate separately owned world objects, and expose approved Public speech to an unmodified integration without granting mutation or synthesis authority.
+Exit: two organizations can safely maintain different readings for identical display text, place and operate separately owned world objects, and resolve and play one approved asset by exact key. Anonymous Public access requires no mutation or synthesis authority. Existing text-only requests cannot identify an exact Catalog key.
 
 ### Static Library delivery order (ADR-034)
 
@@ -106,7 +106,7 @@ The cross-cutting in-game documentation checkpoint ships a data-driven GuideME g
 2. Add deterministic inventory compilation, canonical deduplication, cardinality classification and segmentation limits.
 3. Add bounded preparation jobs with ID, state, progress, cancellation, queue limits and the specified priority order.
 4. Add strict, effective and file-count coverage with category, weight and importance semantics.
-5. Add prepared full-utterance, phrase and segment-sequence resolution ahead of cached/live synthesis.
+5. Extend the single-asset resolution from Milestone 2.5 to phrase and segment sequences ahead of cached/live synthesis.
 
 Exit: a finite neutral requirement set can be audited, prepared and resolved with deterministic coverage.
 
