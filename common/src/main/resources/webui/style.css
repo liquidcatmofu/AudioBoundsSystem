@@ -178,7 +178,24 @@ h3 { font-size: 1rem; font-weight: 600; margin-bottom: 12px; }
 .admin-title { margin-bottom: 4px; }
 .admin-list { display: flex; flex-direction: column; gap: 8px; }
 .admin-list + .compact { padding: 16px 0; }
-.admin-item-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.admin-item-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
+.admin-row { align-items: flex-start; }
+.admin-row .audio-info { min-width: 0; }
+.speech-header-actions { align-items: center; }
+.inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--text-muted); flex-direction: row !important; }
+.input-inline { flex: none; min-width: 120px; padding: 4px 8px; font-size: 0.8rem; }
+.input-sm { flex: none; width: 180px; padding: 4px 8px; font-size: 0.78rem; }
+.speech-search-row { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px; }
+.speech-search-row .input { flex: 1; }
+.speech-details { margin-top: 4px; }
+.speech-details summary { cursor: pointer; color: var(--accent2); font-size: 0.78rem; }
+.speech-detail-grid { color: var(--text-muted); font-size: 0.76rem; margin-top: 4px; word-break: break-all; }
+.speech-detail-grid div { margin-top: 2px; }
+.speech-history { margin-top: 6px; border-top: 1px solid var(--border); padding-top: 6px; font-size: 0.76rem; color: var(--text-muted); }
+.speech-history-event { margin-top: 4px; }
+.speech-actions-stack { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.speech-review-reason { width: 150px; }
+.speech-meta-strong { color: var(--text); }
 .status-approved { color: #6ee7a8; }
 .status-rejected, .status-invalid { color: var(--danger); }
 .status-needs-review, .status-unreviewed { color: #ffd166; }

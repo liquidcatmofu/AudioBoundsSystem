@@ -21,6 +21,15 @@ test {
     useJUnitPlatform()
 }
 
+// Test-only full-stack fixture for e2e/speech-admin-browser.mjs. Not packaged into mod artifacts.
+tasks.register('speechBrowserFixture', JavaExec) {
+    group = 'verification'
+    description = 'Runs the test-only Speech admin WebUI fixture for browser verification.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.liquidcatmofu.abs.server.web.SpeechAdminBrowserFixture'
+    workingDir = rootProject.projectDir
+}
+
 // Forge's development module layer cannot resolve a split legacy authorization package.
 // Keep one class owner in development and production by assembling the pure outputs
 // into the common artifact consumed by both loader transforms. The source projects stay pure.

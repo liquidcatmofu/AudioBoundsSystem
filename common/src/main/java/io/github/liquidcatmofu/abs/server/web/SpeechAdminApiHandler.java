@@ -130,7 +130,9 @@ public final class SpeechAdminApiHandler implements HttpHandler {
             Admin admin = currentAdmin(token, playerId);
             String method = exchange.getRequestMethod();
             String path = exchange.getRequestURI().getPath();
-            if (path.equals(ROOT + "/catalog") && "GET".equals(method)) {
+            if (path.equals(ROOT + "/access") && "GET".equals(method)) {
+                sendAccess(exchange, admin);
+            } else if (path.equals(ROOT + "/catalog") && "GET".equals(method)) {
                 sendCatalog(exchange, admin, queryParameter(exchange, "q"));
             } else if (path.equals(ROOT + "/catalog/search") && "GET".equals(method)) {
                 sendCatalog(exchange, admin, requiredQuery(exchange, "q"));
@@ -391,6 +393,28 @@ public final class SpeechAdminApiHandler implements HttpHandler {
         return admin.operator() || admin.permitted(stored.scope.get(), SpeechPermission.CATALOG_REVIEW);
     }
 
+    private static boolean canReviewCatalogEntry(Admin admin, SpeechCatalogEntry entry) {
+        if (entry == null || entry.status() != SpeechAssetStatus.NEEDS_REVIEW) return false;
+        StoredScope stored = storedScope(admin.content(), entry.key().semanticId());
+        if (stored.legacy || !stored.known() || !stored.active()) return false;
+        return admin.operator() || admin.permitted(stored.scope.get(), SpeechPermission.CATALOG_REVIEW);
+    }
+
+    private static boolean canEditPronunciationEntry(Admin admin, PronunciationEntry entry) {
+        StoredScope stored = storedScope(admin.content(), entry.semanticId());
+        if (stored.legacy || !stored.known() || !stored.active()) return false;
+        return admin.operator()
+                || admin.permitted(stored.scope.get(), SpeechPermission.PRONUNCIATION_EDIT);
+    }
+
+    private static boolean canReviewPronunciationEntry(Admin admin, PronunciationEntry entry) {
+        if (entry == null || entry.reviewStatus() != ReviewStatus.NEEDS_REVIEW) return false;
+        StoredScope stored = storedScope(admin.content(), entry.semanticId());
+        if (stored.legacy || !stored.known() || !stored.active()) return false;
+        return admin.operator()
+                || admin.permitted(stored.scope.get(), SpeechPermission.PRONUNCIATION_REVIEW);
+    }
+
     private static boolean canReadHistory(Admin admin, StoredScope stored, SpeechPermission review) {
         if (stored.legacy) return admin.operator();
         if (!stored.known()) return admin.operator();
@@ -399,6 +423,54 @@ public final class SpeechAdminApiHandler implements HttpHandler {
                 || stored.organizationStatus == OrganizationStatus.ARCHIVED) return admin.operator();
         if (!stored.active()) return admin.operator();
         return admin.operator() || admin.permitted(scope, review);
+    }
+
+    private static void sendAccess(HttpExchange exchange, Admin admin) throws IOException {
+        JsonObject response = new JsonObject();
+        response.addProperty("schemaVersion", 1);
+        JsonArray scopes = new JsonArray();
+        addAccessScope(scopes, admin, SpeechScope.publicScope(), "Public", OrganizationStatus.ACTIVE);
+        admin.content().organizations().stream()
+                .filter(org -> org.status() != OrganizationStatus.TOMBSTONED)
+                .sorted(java.util.Comparator.comparing(org -> org.id().value()))
+                .forEach(org -> addAccessScope(scopes, admin,
+                        SpeechScope.organization(org.id()), org.displayName(), org.status()));
+        response.add("scopes", scopes);
+        WebAuthHelper.sendJson(exchange, 200, GSON.toJson(response));
+    }
+
+    private static void addAccessScope(JsonArray scopes, Admin admin, SpeechScope scope,
+                                       String label, OrganizationStatus status) {
+        boolean active = scope.kind() == SpeechScope.Kind.PUBLIC
+                || status == OrganizationStatus.ACTIVE;
+        boolean approvedReadLifecycle = scope.kind() == SpeechScope.Kind.PUBLIC
+                || status == OrganizationStatus.ACTIVE
+                || status == OrganizationStatus.ARCHIVED;
+        if (!approvedReadLifecycle) return;
+        boolean canView = admin.permitted(scope, SpeechPermission.SPEECH_VIEW);
+        boolean canEditPronunciations = active
+                && admin.permitted(scope, SpeechPermission.PRONUNCIATION_EDIT);
+        boolean canReviewPronunciations = active
+                && admin.permitted(scope, SpeechPermission.PRONUNCIATION_REVIEW);
+        boolean canReviewCatalog = active
+                && admin.permitted(scope, SpeechPermission.CATALOG_REVIEW);
+        if (!canView && !canEditPronunciations && !canReviewPronunciations && !canReviewCatalog) {
+            return;
+        }
+        JsonObject json = new JsonObject();
+        json.addProperty("scope", scope.kind() == SpeechScope.Kind.PUBLIC
+                ? "public" : "org." + scope.organizationId().orElseThrow().value());
+        json.addProperty("kind", scope.kind().name());
+        if (scope.kind() == SpeechScope.Kind.ORGANIZATION) {
+            json.addProperty("organizationId", scope.organizationId().orElseThrow().value());
+        }
+        json.addProperty("label", label);
+        json.addProperty("status", status == null ? "ACTIVE" : status.name());
+        json.addProperty("canView", canView);
+        json.addProperty("canEditPronunciations", canEditPronunciations);
+        json.addProperty("canReviewPronunciations", canReviewPronunciations);
+        json.addProperty("canReviewCatalog", canReviewCatalog);
+        scopes.add(json);
     }
 
     private static void sendCatalog(HttpExchange exchange, Admin admin, String query) throws IOException {
@@ -510,7 +582,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
             if (!canViewPronunciationEntry(admin, entry)) continue;
             if (!matchesScopeFilter(admin.content(), entry.semanticId(), scopeFilter)) continue;
             if (!matchesPronunciation(entry, query)) continue;
-            entries.add(pronunciationJson(entry, canSeePronunciationProvenance(admin, entry)));
+            entries.add(pronunciationJson(admin, entry, canSeePronunciationProvenance(admin, entry)));
         }
         response.add("entries", entries);
         WebAuthHelper.sendJson(exchange, 200, GSON.toJson(response));
@@ -532,7 +604,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
             return;
         }
         WebAuthHelper.sendJson(exchange, 200, GSON.toJson(
-                pronunciationJson(entry, canSeePronunciationProvenance(admin, entry))));
+                pronunciationJson(admin, entry, canSeePronunciationProvenance(admin, entry))));
     }
 
     private static void sendPronunciationHistory(HttpExchange exchange, Admin admin, HttpExchange raw)
@@ -873,9 +945,14 @@ public final class SpeechAdminApiHandler implements HttpHandler {
 
     private static JsonObject catalogEntryJson(Admin admin, SpeechCatalogEntry entry, boolean includeProvenance) {
         JsonObject json = new JsonObject();
-        if (entry.status() == SpeechAssetStatus.NEEDS_REVIEW && includeProvenance) {
+        boolean canReview = canReviewCatalogEntry(admin, entry);
+        if (canReview) {
             json.addProperty("generation", admin.generation(entry));
         }
+        json.addProperty("canPreview", canPreviewCatalogEntry(admin, entry));
+        json.addProperty("canReview", canReview);
+        json.addProperty("canViewHistory", canReadHistory(admin,
+                storedScope(admin.content(), entry.key().semanticId()), SpeechPermission.CATALOG_REVIEW));
         json.addProperty("keyId", entry.persistenceId());
         json.addProperty("voiceProfile", entry.key().voiceProfile().value());
         json.addProperty("locale", entry.key().locale().toLanguageTag());
@@ -896,8 +973,14 @@ public final class SpeechAdminApiHandler implements HttpHandler {
         return json;
     }
 
-    private static JsonObject pronunciationJson(PronunciationEntry entry, boolean includeProvenance) {
+    private static JsonObject pronunciationJson(Admin admin, PronunciationEntry entry, boolean includeProvenance) {
         JsonObject json = new JsonObject();
+        boolean canEdit = canEditPronunciationEntry(admin, entry);
+        json.addProperty("canEdit", canEdit);
+        json.addProperty("canSubmit", canEdit && entry.reviewStatus() == ReviewStatus.UNREVIEWED);
+        json.addProperty("canReview", canReviewPronunciationEntry(admin, entry));
+        json.addProperty("canViewHistory", canReadHistory(admin,
+                storedScope(admin.content(), entry.semanticId()), SpeechPermission.PRONUNCIATION_REVIEW));
         json.addProperty("semanticId", entry.semanticId());
         json.addProperty("locale", entry.locale().toLanguageTag());
         json.addProperty("displayText", entry.displayText());

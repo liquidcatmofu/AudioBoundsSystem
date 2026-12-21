@@ -144,7 +144,7 @@ The nested immutable-asset directory is now traversed by Catalog-aware maintenan
 
 ## Dynamic Speech Milestone 2 status
 
-This table describes the Milestone 2 baseline. For the current management API see [G/H authorization](dynamic-speech-gh.md). The browser controls remain at their earlier milestone until I.
+This table describes the Milestone 2 baseline. For the current management API see [G/H authorization](dynamic-speech-gh.md). The browser controls were replaced by the scope-aware Milestone 2.5 I implementation described below.
 
 Milestone 2 is complete. Core persistence, Catalog-aware GC, pronunciation invalidation and the operator review surface are implemented without changing the legacy Library/WebUI contracts.
 
@@ -157,7 +157,7 @@ Milestone 2 is complete. Core persistence, Catalog-aware GC, pronunciation inval
 | Pronunciation dictionary | Implemented and unit tested | atomic world snapshot, review status, JSON-safe Provider overrides and monotonic entry revisions | OP upsert only, without scoped delegation |
 | Revision invalidation | Implemented and unit tested | the new dictionary revision and all matching older Catalog keys becoming `STALE` are committed in the same management snapshot | review history remains append-only audit data; the latest decision is now attached to each entry |
 | Catalog/pronunciation API | Implemented and component tested | authenticated online-OP check, CSRF enforcement, bounded JSON parsing, Catalog status updates, pronunciation upsert and Ogg preview tests | real multiplayer authorization remains a runtime check |
-| Catalog/pronunciation WebUI | Implemented and syntax checked | OP-only `音声管理` panel lists snapshot revisions, previews Catalog Ogg, approves/rejects assets and adds/edits/reviews pronunciation entries; synthesis-affecting edits auto-increment revision | browser layout and interaction await a manual runtime check |
+| Catalog/pronunciation WebUI | Implemented and browser-verified (I) | Scope-aware `音声管理` panel consumes server-computed capabilities, filters Catalog and dictionary, separates edit/submit/review, shows conditional history and lazy preview, and handles 401/403/404/409 and scope-switch races. See [G/H/I authorization and verification](dynamic-speech-gh.md) | Interactive check uses the test-only loopback fixture; a running Minecraft client/Provider PCM session remains separate |
 
 The former two-file Milestone 2 layout has been replaced pre-release by:
 
@@ -204,7 +204,15 @@ Initial Fabric acceptance found two loader-specific UX issues. Architectury's pl
 
 Ownership-transfer UI now separates creation from processing. The upper section, `新しい所有権移転を依頼`, contains target kind, target identity and request creation. A divider separates the lower `未完了の移転リクエストを処理` section containing request ID, copy, optional rejection reason, accept, cancel and reject operations. Command placement lifetime is implemented as 30 wall-clock minutes by default with an explicit duration option. The `ABS管理端末` item opens a server-authored screen showing the current selection, lifetime, visible organizations, roles and whether each scope is selectable. Its selection lasts until changed or logout; Sneak-use cycles selectable scopes. Client packets and item state carry no authority, and placement still revalidates the selected organization. Organization membership editing remains command-only.
 
-Catalog and pronunciation administration derive ownership from scoped semantic IDs. Management updates apply deltas against the latest ManagementState v2 content. The [G/H permission table](dynamic-speech-gh.md) separates Editor access to dictionary fields from Reviewer access to review history. Public grant administration remains OP-only. Organization/member, grant and transfer WebUI, complete retirement checks and approved single-asset resolution and playback are still open.
+Catalog and pronunciation administration derive ownership from scoped semantic IDs. Management updates apply deltas against the latest ManagementState v2 content. The [G/H permission table](dynamic-speech-gh.md) separates Editor access to dictionary fields from Reviewer access to review history. I adds the scope-aware management WebUI and read-only permission-info endpoint without a new frontend framework or client-side RBAC duplication. Public grant administration remains OP-only. Organization/member, grant and transfer WebUI, complete retirement checks and approved single-asset resolution and playback are still open.
+
+## Dynamic Speech Milestone 2.5 I status — 2026-12-22
+
+I implements the Dynamic Speech management WebUI in the existing HTML, CSS and plain JavaScript. `GET /api/speech/access` is a read-only endpoint backed by the existing authorization service; it returns only the actor's usable Public/Organization scopes (including empty active scopes with edit permission, excluding TOMBSTONED) and server-computed capability flags. Catalog entries expose `canPreview`, `canReview`, `canViewHistory` and, only when review is allowed, `generation`. Pronunciation entries expose `canEdit`, `canSubmit`, `canReview` and `canViewHistory`. Non-OP responses do not include Catalog or dictionary global revisions/updatedAt.
+
+The `音声管理` button is no longer hidden by `me.isOp`. The panel supports scope selection, search, review-status filters, entry details, pronunciation and synthesis-profile revisions, reviewer-only approve/reject using the viewed generation, allowed-only history, lazy preview with release on close/scope change, and separate pronunciation create/edit/submit/review actions. The edit form no longer exposes review-status selection. Clients send `expectedRevision` for edits/reviews and `expectedGeneration` for Catalog reviews, never auto-fill or re-send stale review data, and handle 401 session expiry, 403 capability refresh with stale-resource removal and draft preservation, 404 removal from the list, and 409 conflict notification requiring manual refresh. Scope switches abort/ignore late responses.
+
+Verification at 2026-12-22: Java 381 tests passed (common 334, authorization-api 3, authorization-core 7, tts-addon 37), Forge GameTest required 8 passed, and both Forge and Fabric main/addon builds succeeded. `node e2e/speech-admin-browser.mjs` passed 11 real headless-Chrome interaction steps against a test-only loopback fixture using the real `SpeechAdminApiHandler` and management services, covering the role matrix, organization isolation, Public/ARCHIVED limits, empty-scope creation, edit/submit/approve/reject, stale revision/generation, A→B→A replacement, 401/403/404/409, authorized/denied preview and release, async scope switching, and static Library/TTS regression. The fixture uses fixed responses for the unrelated Library/TTS endpoints; real Minecraft-client/Provider PCM playback remains a separate manual check.
 
 ## Audio playback synchronization
 
