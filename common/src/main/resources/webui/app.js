@@ -14,7 +14,7 @@ async function api(method, path, body, signal) {
   if (signal) opts.signal = signal;
   const res = await fetch('/api' + path, opts);
   if (res.status === 401) {
-    stopSpeechPreview();
+    invalidateSpeechSession();
     showError('セッションが切れています。ゲーム内で /abs ui を再実行してください。');
     return null;
   }
@@ -637,10 +637,14 @@ let editingPronunciationScope = null;
 let speechAdminOpen = false;
 let speechAccess = null;
 let activeSpeechScope = null;
+let speechState = 'closed'; // closed | refreshing | loading | ready | failed
 let speechLoadSequence = 0;
 let speechAbortController = null;
+const speechRequestControllers = new Set();
 let speechPreview = null;
-let speechPreviewSequence = 0;
+let speechPreviewRequest = null;
+let pronunciationDialogToken = 0;
+let pronunciationDialogSavingToken = null;
 
 function makeElement(tag, className, text) {
   const element = document.createElement(tag);
@@ -661,6 +665,157 @@ function responseHasRevision(snapshot) {
   return snapshot != null && Object.prototype.hasOwnProperty.call(snapshot, 'revision');
 }
 
+function setSpeechAdminError(message) {
+  const element = document.getElementById('speech-admin-error');
+  if (!element) return;
+  element.textContent = message;
+  element.hidden = !message;
+}
+
+function setPronunciationError(message) {
+  const element = document.getElementById('pronunciation-error');
+  if (!element) return;
+  element.textContent = message;
+  element.hidden = !message;
+}
+
+function abortAllSpeechRequests() {
+  if (speechAbortController) {
+    const controller = speechAbortController;
+    speechAbortController = null;
+    try { controller.abort(); } catch (_) { /* ignore */ }
+  }
+  if (speechPreviewRequest) {
+    const request = speechPreviewRequest;
+    speechPreviewRequest = null;
+    try { request.controller.abort(); } catch (_) { /* ignore */ }
+  }
+  const controllers = [...speechRequestControllers];
+  speechRequestControllers.clear();
+  controllers.forEach(controller => {
+    try { controller.abort(); } catch (_) { /* ignore */ }
+  });
+}
+
+async function speechFetch(method, path, body, controller) {
+  if (controller) {
+    try {
+      return await api(method, path, body, controller.signal);
+    } catch (error) {
+      if (error.name === 'AbortError') return null;
+      throw error;
+    }
+  }
+  const active = new AbortController();
+  speechRequestControllers.add(active);
+  try {
+    return await api(method, path, body, active.signal);
+  } catch (error) {
+    if (error.name === 'AbortError') return null;
+    throw error;
+  } finally {
+    speechRequestControllers.delete(active);
+  }
+}
+
+function invalidateSpeechSession() {
+  speechLoadSequence++;
+  pronunciationDialogToken++;
+  pronunciationDialogSavingToken = null;
+  speechAdminOpen = false;
+  speechState = 'closed';
+  speechAccess = null;
+  speechCatalogSnapshot = null;
+  pronunciationSnapshot = null;
+  activeSpeechScope = null;
+  editingPronunciation = null;
+  editingPronunciationScope = null;
+  abortAllSpeechRequests();
+  releaseSpeechPreviewAudio();
+  speechPreviewRequest = null;
+  const select = document.getElementById('speech-scope');
+  if (select) { select.replaceChildren(); select.disabled = true; }
+  const note = document.getElementById('speech-scope-note');
+  if (note) { note.hidden = true; note.textContent = ''; }
+  const catalogList = document.getElementById('speech-catalog-list');
+  if (catalogList) catalogList.replaceChildren();
+  const pronunciationList = document.getElementById('pronunciation-list');
+  if (pronunciationList) pronunciationList.replaceChildren();
+  const catalogEmpty = document.getElementById('speech-catalog-empty');
+  if (catalogEmpty) catalogEmpty.hidden = true;
+  const pronunciationEmpty = document.getElementById('pronunciation-empty');
+  if (pronunciationEmpty) pronunciationEmpty.hidden = true;
+  const catalogRevision = document.getElementById('speech-catalog-revision');
+  if (catalogRevision) catalogRevision.textContent = '';
+  const pronunciationRevision = document.getElementById('pronunciation-revision');
+  if (pronunciationRevision) pronunciationRevision.textContent = '';
+  updateSpeechPreviewButtons();
+}
+
+function clearSpeechScopeSelector() {
+  const select = document.getElementById('speech-scope');
+  if (!select) return;
+  select.replaceChildren();
+  select.disabled = true;
+}
+
+function updateSpeechControls() {
+  const open = speechAdminOpen;
+  const ready = open && speechState === 'ready';
+  const scopeSelect = document.getElementById('speech-scope');
+  if (scopeSelect) {
+    const canChooseScope = open
+      && (speechState === 'ready' || speechState === 'loading')
+      && Array.isArray(speechAccess?.scopes)
+      && speechAccess.scopes.length > 0;
+    scopeSelect.disabled = !canChooseScope;
+  }
+  for (const id of ['speech-catalog-status-filter', 'speech-pronunciation-status-filter',
+    'speech-search-query', 'btn-speech-search']) {
+    const element = document.getElementById(id);
+    if (element) element.disabled = !ready;
+  }
+  const refresh = document.getElementById('btn-speech-admin-refresh');
+  if (refresh) refresh.disabled = !open;
+  const newButton = document.getElementById('btn-new-pronunciation');
+  if (newButton) {
+    const writable = ready && currentScopeInfo()?.canEditPronunciations === true;
+    newButton.hidden = !writable;
+    newButton.disabled = !writable;
+  }
+  updateSpeechPreviewButtons();
+}
+
+function showSpeechLoading() {
+  const catalogRevision = document.getElementById('speech-catalog-revision');
+  if (catalogRevision) catalogRevision.textContent = '';
+  const pronunciationRevision = document.getElementById('pronunciation-revision');
+  if (pronunciationRevision) pronunciationRevision.textContent = '';
+  const catalogList = document.getElementById('speech-catalog-list');
+  if (catalogList) catalogList.replaceChildren(makeElement('p', 'hint', '読み込み中...'));
+  const pronunciationList = document.getElementById('pronunciation-list');
+  if (pronunciationList) pronunciationList.replaceChildren(makeElement('p', 'hint', '読み込み中...'));
+  const catalogEmpty = document.getElementById('speech-catalog-empty');
+  if (catalogEmpty) catalogEmpty.hidden = true;
+  const pronunciationEmpty = document.getElementById('pronunciation-empty');
+  if (pronunciationEmpty) pronunciationEmpty.hidden = true;
+}
+
+function showSpeechUnavailable(message) {
+  const catalogRevision = document.getElementById('speech-catalog-revision');
+  if (catalogRevision) catalogRevision.textContent = '';
+  const pronunciationRevision = document.getElementById('pronunciation-revision');
+  if (pronunciationRevision) pronunciationRevision.textContent = '';
+  const catalogList = document.getElementById('speech-catalog-list');
+  if (catalogList) catalogList.replaceChildren(makeElement('p', 'hint', message));
+  const pronunciationList = document.getElementById('pronunciation-list');
+  if (pronunciationList) pronunciationList.replaceChildren(makeElement('p', 'hint', message));
+  const catalogEmpty = document.getElementById('speech-catalog-empty');
+  if (catalogEmpty) catalogEmpty.hidden = true;
+  const pronunciationEmpty = document.getElementById('pronunciation-empty');
+  if (pronunciationEmpty) pronunciationEmpty.hidden = true;
+}
+
 async function openSpeechAdmin() {
   document.getElementById('speech-admin-overlay').hidden = false;
   speechAdminOpen = true;
@@ -669,80 +824,156 @@ async function openSpeechAdmin() {
 
 function closeSpeechAdmin() {
   speechAdminOpen = false;
+  speechState = 'closed';
   speechLoadSequence++;
-  if (speechAbortController) {
-    speechAbortController.abort();
-    speechAbortController = null;
-  }
+  abortAllSpeechRequests();
   stopSpeechPreview();
   closePronunciationDialog();
-  document.getElementById('speech-admin-overlay').hidden = true;
+  const overlay = document.getElementById('speech-admin-overlay');
+  if (overlay) overlay.hidden = true;
   speechCatalogSnapshot = null;
   pronunciationSnapshot = null;
   speechAccess = null;
   activeSpeechScope = null;
-  document.getElementById('speech-catalog-list').replaceChildren();
-  document.getElementById('pronunciation-list').replaceChildren();
-  document.getElementById('speech-catalog-empty').hidden = true;
-  document.getElementById('pronunciation-empty').hidden = true;
-  document.getElementById('speech-catalog-revision').textContent = '';
-  document.getElementById('pronunciation-revision').textContent = '';
+  const catalogList = document.getElementById('speech-catalog-list');
+  if (catalogList) catalogList.replaceChildren();
+  const pronunciationList = document.getElementById('pronunciation-list');
+  if (pronunciationList) pronunciationList.replaceChildren();
+  const catalogEmpty = document.getElementById('speech-catalog-empty');
+  if (catalogEmpty) catalogEmpty.hidden = true;
+  const pronunciationEmpty = document.getElementById('pronunciation-empty');
+  if (pronunciationEmpty) pronunciationEmpty.hidden = true;
+  const catalogRevision = document.getElementById('speech-catalog-revision');
+  if (catalogRevision) catalogRevision.textContent = '';
+  const pronunciationRevision = document.getElementById('pronunciation-revision');
+  if (pronunciationRevision) pronunciationRevision.textContent = '';
+  clearSpeechScopeSelector();
+  renderSpeechScopeNote();
+  updateSpeechControls();
+  syncPronunciationDialogAvailability();
 }
 
-function showSpeechLoading() {
-  document.getElementById('speech-catalog-revision').textContent = '';
-  document.getElementById('pronunciation-revision').textContent = '';
-  document.getElementById('speech-catalog-list').replaceChildren(makeElement('p', 'hint', '読み込み中...'));
-  document.getElementById('pronunciation-list').replaceChildren(makeElement('p', 'hint', '読み込み中...'));
-  document.getElementById('speech-catalog-empty').hidden = true;
-  document.getElementById('pronunciation-empty').hidden = true;
+function applySpeechData(access, scope, catalogData, pronunciationData) {
+  speechAccess = access;
+  activeSpeechScope = scope;
+  speechCatalogSnapshot = catalogData;
+  pronunciationSnapshot = pronunciationData;
+  speechState = 'ready';
+  renderSpeechScopeSelector(Array.isArray(access.scopes) ? access.scopes : []);
+  renderSpeechScopeNote();
+  renderSpeechCatalog();
+  renderPronunciations();
+  updateSpeechControls();
+  syncPronunciationDialogAvailability();
 }
 
-async function refreshSpeechAdmin() {
-  setSpeechAdminError('');
+function failSpeechState(message) {
+  speechState = 'failed';
+  speechAccess = null;
+  speechCatalogSnapshot = null;
+  pronunciationSnapshot = null;
+  activeSpeechScope = null;
+  clearSpeechScopeSelector();
+  renderSpeechScopeNote();
+  showSpeechUnavailable('取得できませんでした。');
+  updateSpeechControls();
+  syncPronunciationDialogAvailability();
+  setSpeechAdminError(message);
+}
+
+async function refreshSpeechAdmin(options = {}) {
+  if (!speechAdminOpen) return false;
+  const preferredScope = Object.prototype.hasOwnProperty.call(options, 'preferredScope')
+    ? options.preferredScope : activeSpeechScope;
   const seq = ++speechLoadSequence;
-  if (speechAbortController) {
-    speechAbortController.abort();
-    speechAbortController = null;
-  }
+  abortAllSpeechRequests();
   stopSpeechPreview();
+  speechState = 'refreshing';
+  speechAccess = null;
+  speechCatalogSnapshot = null;
+  pronunciationSnapshot = null;
+  activeSpeechScope = null;
+  clearSpeechScopeSelector();
+  renderSpeechScopeNote();
   showSpeechLoading();
-  const accessRes = await api('GET', '/speech/access');
-  if (!accessRes) return;
+  updateSpeechControls();
+  syncPronunciationDialogAvailability();
+  if (!options.preserveError) setSpeechAdminError('');
+  const controller = new AbortController();
+  speechAbortController = controller;
+  let accessRes;
+  try {
+    accessRes = await speechFetch('GET', '/speech/access', undefined, controller);
+  } catch (_) {
+    if (seq === speechLoadSequence && speechAdminOpen) failSpeechState('権限情報を取得できませんでした。');
+    return false;
+  }
+  if (speechAbortController === controller) speechAbortController = null;
+  if (seq !== speechLoadSequence || !speechAdminOpen) return false;
+  if (!accessRes) return false;
   if (!accessRes.ok) {
-    if (seq === speechLoadSequence) {
-      setSpeechAdminError(await responseError(accessRes, '権限情報を取得できませんでした。'));
-    }
-    return;
+    failSpeechState(await responseError(accessRes, '権限情報を取得できませんでした。'));
+    return false;
   }
   let access;
   try {
     access = await accessRes.json();
   } catch (_) {
-    if (seq === speechLoadSequence) setSpeechAdminError('権限情報を取得できませんでした。');
-    return;
+    failSpeechState('権限情報を取得できませんでした。');
+    return false;
   }
-  if (seq !== speechLoadSequence || !speechAdminOpen) return;
-  speechAccess = access;
+  if (seq !== speechLoadSequence || !speechAdminOpen) return false;
   const scopes = Array.isArray(access.scopes) ? access.scopes : [];
-  if (!scopes.some(scope => scope.scope === activeSpeechScope)) {
-    activeSpeechScope = scopes.length > 0 ? scopes[0].scope : null;
+  const nextScope = scopes.some(scope => scope.scope === preferredScope)
+    ? preferredScope : (scopes.length > 0 ? scopes[0].scope : null);
+  if (!nextScope) {
+    applySpeechData(access, null, { entries: [] }, { entries: [] });
+    return true;
   }
-  renderSpeechScopeSelector(scopes);
-  renderSpeechScopeNote();
-  if (!activeSpeechScope) {
-    speechCatalogSnapshot = null;
-    pronunciationSnapshot = null;
-    renderSpeechCatalog();
-    renderPronunciations();
-    syncPronunciationDialogAvailability();
-    return;
+  const query = document.getElementById('speech-search-query')?.value.trim() || '';
+  const params = new URLSearchParams();
+  params.set('scope', nextScope);
+  if (query) params.set('q', query);
+  const nextController = new AbortController();
+  speechAbortController = nextController;
+  let catalogRes;
+  let pronunciationRes;
+  try {
+    [catalogRes, pronunciationRes] = await Promise.all([
+      speechFetch('GET', '/speech/catalog?' + params.toString(), undefined, nextController),
+      speechFetch('GET', '/speech/pronunciations?' + params.toString(), undefined, nextController)
+    ]);
+  } catch (_) {
+    if (speechAbortController === nextController) speechAbortController = null;
+    if (seq === speechLoadSequence && speechAdminOpen) failSpeechState('音声管理データを取得できませんでした。');
+    return false;
   }
-  await loadSpeechScope(seq);
+  if (speechAbortController === nextController) speechAbortController = null;
+  if (seq !== speechLoadSequence || !speechAdminOpen) return false;
+  if (!catalogRes || !pronunciationRes) return false;
+  if (!catalogRes.ok || !pronunciationRes.ok) {
+    const failed = !catalogRes.ok ? catalogRes : pronunciationRes;
+    failSpeechState(await responseError(failed, '音声管理データを取得できませんでした。'));
+    return false;
+  }
+  let catalogData;
+  let pronunciationData;
+  try {
+    [catalogData, pronunciationData] = await Promise.all([
+      catalogRes.json(), pronunciationRes.json()
+    ]);
+  } catch (_) {
+    failSpeechState('音声管理データを取得できませんでした。');
+    return false;
+  }
+  if (seq !== speechLoadSequence || !speechAdminOpen) return false;
+  applySpeechData(access, nextScope, catalogData, pronunciationData);
+  return true;
 }
 
 function renderSpeechScopeSelector(scopes) {
   const select = document.getElementById('speech-scope');
+  if (!select) return;
   select.replaceChildren();
   scopes.forEach(scope => {
     const option = document.createElement('option');
@@ -757,13 +988,11 @@ function renderSpeechScopeSelector(scopes) {
 
 function renderSpeechScopeNote() {
   const note = document.getElementById('speech-scope-note');
-  const info = currentScopeInfo();
-  const newButton = document.getElementById('btn-new-pronunciation');
+  if (!note) return;
+  const info = speechState === 'ready' && speechAdminOpen ? currentScopeInfo() : null;
   if (!info) {
     note.hidden = true;
     note.textContent = '';
-    newButton.hidden = true;
-    newButton.disabled = true;
     return;
   }
   let text = `Scope: ${info.scope}`;
@@ -774,77 +1003,35 @@ function renderSpeechScopeNote() {
   }
   note.textContent = text;
   note.hidden = false;
-  const writable = info.canEditPronunciations === true;
-  newButton.hidden = !writable;
-  newButton.disabled = !writable;
 }
 
-async function selectSpeechScope(scope) {
-  if (!speechAdminOpen || !scope || scope === activeSpeechScope) return;
-  activeSpeechScope = scope;
-  speechCatalogSnapshot = null;
-  pronunciationSnapshot = null;
-  setSpeechAdminError('');
-  stopSpeechPreview();
-  const seq = ++speechLoadSequence;
-  if (speechAbortController) {
-    speechAbortController.abort();
-    speechAbortController = null;
-  }
-  renderSpeechScopeNote();
-  showSpeechLoading();
-  syncPronunciationDialogAvailability();
-  await loadSpeechScope(seq);
-}
-
-async function reloadCurrentSpeechScope() {
-  if (!speechAdminOpen || !activeSpeechScope) return;
-  setSpeechAdminError('');
-  stopSpeechPreview();
-  const seq = ++speechLoadSequence;
-  if (speechAbortController) {
-    speechAbortController.abort();
-    speechAbortController = null;
-  }
-  showSpeechLoading();
-  await loadSpeechScope(seq);
-}
-
-async function loadSpeechScope(seq) {
-  const scope = activeSpeechScope;
-  if (!scope || seq !== speechLoadSequence || !speechAdminOpen) return;
-  const controller = new AbortController();
-  if (speechAbortController) speechAbortController.abort();
-  speechAbortController = controller;
-  const query = document.getElementById('speech-search-query').value.trim();
+async function loadSpeechScope(seq, scope, access) {
+  if (!speechAdminOpen || seq !== speechLoadSequence || scope !== activeSpeechScope) return false;
+  const query = document.getElementById('speech-search-query')?.value.trim() || '';
   const params = new URLSearchParams();
   params.set('scope', scope);
   if (query) params.set('q', query);
+  const controller = new AbortController();
+  speechAbortController = controller;
   let catalogRes;
   let pronunciationRes;
   try {
     [catalogRes, pronunciationRes] = await Promise.all([
-      api('GET', '/speech/catalog?' + params.toString(), undefined, controller.signal),
-      api('GET', '/speech/pronunciations?' + params.toString(), undefined, controller.signal)
+      speechFetch('GET', '/speech/catalog?' + params.toString(), undefined, controller),
+      speechFetch('GET', '/speech/pronunciations?' + params.toString(), undefined, controller)
     ]);
-  } catch (error) {
-    if (error.name === 'AbortError') return;
-    if (seq === speechLoadSequence) setSpeechAdminError('音声管理データを取得できませんでした。');
-    return;
+  } catch (_) {
+    if (speechAbortController === controller) speechAbortController = null;
+    if (seq === speechLoadSequence && speechAdminOpen) failSpeechState('音声管理データを取得できませんでした。');
+    return false;
   }
-  if (!catalogRes || !pronunciationRes) return;
-  if (seq !== speechLoadSequence || scope !== activeSpeechScope || !speechAdminOpen) return;
+  if (speechAbortController === controller) speechAbortController = null;
+  if (seq !== speechLoadSequence || !speechAdminOpen || scope !== activeSpeechScope) return false;
+  if (!catalogRes || !pronunciationRes) return false;
   if (!catalogRes.ok || !pronunciationRes.ok) {
     const failed = !catalogRes.ok ? catalogRes : pronunciationRes;
-    if (failed.status === 403) {
-      await refreshAfterForbidden(await responseError(failed, '音声管理データの閲覧権限がありません。'));
-    } else if (failed.status === 404) {
-      await refreshSpeechAdmin();
-      setSpeechAdminError('参照できない項目がありました。最新の情報を表示しました。');
-    } else {
-      setSpeechAdminError(await responseError(failed, '音声管理データを取得できませんでした。'));
-    }
-    return;
+    failSpeechState(await responseError(failed, '音声管理データを取得できませんでした。'));
+    return false;
   }
   let catalogData;
   let pronunciationData;
@@ -853,41 +1040,94 @@ async function loadSpeechScope(seq) {
       catalogRes.json(), pronunciationRes.json()
     ]);
   } catch (_) {
-    if (seq === speechLoadSequence) setSpeechAdminError('音声管理データを取得できませんでした。');
-    return;
+    failSpeechState('音声管理データを取得できませんでした。');
+    return false;
   }
-  if (seq !== speechLoadSequence || scope !== activeSpeechScope || !speechAdminOpen) return;
-  speechCatalogSnapshot = catalogData;
-  pronunciationSnapshot = pronunciationData;
-  renderSpeechScopeNote();
-  renderSpeechCatalog();
-  renderPronunciations();
-  syncPronunciationDialogAvailability();
+  if (seq !== speechLoadSequence || !speechAdminOpen || scope !== activeSpeechScope) return false;
+  applySpeechData(access, scope, catalogData, pronunciationData);
+  return true;
 }
 
-async function refreshAfterForbidden(message, onError) {
-  await refreshSpeechAdmin();
-  const text = (message || 'この操作の権限がありません。') + ' 権限を再確認しました。';
-  if (typeof onError === 'function') onError(text);
+async function selectSpeechScope(scope) {
+  if (!speechAdminOpen || !scope || scope === activeSpeechScope) return;
+  if (!speechAccess || !Array.isArray(speechAccess.scopes)
+      || !speechAccess.scopes.some(item => item.scope === scope)) return;
+  if (speechState !== 'ready' && speechState !== 'loading') return;
+  const access = speechAccess;
+  activeSpeechScope = scope;
+  const seq = ++speechLoadSequence;
+  abortAllSpeechRequests();
+  stopSpeechPreview();
+  speechState = 'loading';
+  speechCatalogSnapshot = null;
+  pronunciationSnapshot = null;
+  setSpeechAdminError('');
+  renderSpeechScopeNote();
+  showSpeechLoading();
+  updateSpeechControls();
+  syncPronunciationDialogAvailability();
+  await loadSpeechScope(seq, scope, access);
+}
+
+async function reloadCurrentSpeechScope() {
+  if (!speechAdminOpen || !activeSpeechScope || !speechAccess) return false;
+  const scope = activeSpeechScope;
+  const access = speechAccess;
+  const seq = ++speechLoadSequence;
+  abortAllSpeechRequests();
+  stopSpeechPreview();
+  speechState = 'loading';
+  speechCatalogSnapshot = null;
+  pronunciationSnapshot = null;
+  setSpeechAdminError('');
+  renderSpeechScopeNote();
+  showSpeechLoading();
+  updateSpeechControls();
+  syncPronunciationDialogAvailability();
+  return loadSpeechScope(seq, scope, access);
+}
+
+async function accessChangeMessage(response, fallback) {
+  if (response.status === 403) return fallback || '操作する権限がありません。';
+  if (response.status === 404) return '対象を参照できなくなりました。';
+  return responseError(response, fallback);
+}
+
+async function refreshAfterAccessChange(message, options = {}) {
+  const preferredScope = Object.prototype.hasOwnProperty.call(options, 'preferredScope')
+    ? options.preferredScope : activeSpeechScope;
+  const base = message || '操作できませんでした。';
+  const ok = await refreshSpeechAdmin({ preferredScope });
+  if (!speechAdminOpen) return;
+  const text = ok
+    ? `${base} 権限と表示内容を再確認しました。`
+    : `${base} 権限と表示内容を再取得できませんでした。`;
+  if (typeof options.onError === 'function') options.onError(text);
   else setSpeechAdminError(text);
 }
 
 function renderSpeechCatalog() {
+  if (!speechAdminOpen || speechState !== 'ready') return;
   const list = document.getElementById('speech-catalog-list');
+  if (!list) return;
   const allEntries = speechCatalogSnapshot?.entries || [];
-  const statusFilter = document.getElementById('speech-catalog-status-filter').value;
+  const statusFilter = document.getElementById('speech-catalog-status-filter')?.value || 'ALL';
   const entries = statusFilter === 'ALL'
     ? allEntries
     : allEntries.filter(entry => entry.status === statusFilter);
   list.replaceChildren();
   const empty = document.getElementById('speech-catalog-empty');
-  empty.hidden = entries.length !== 0;
-  empty.textContent = allEntries.length > 0
-    ? '条件に一致するCatalog項目がありません。'
-    : 'Catalog項目がありません。';
-  document.getElementById('speech-catalog-revision').textContent =
-    responseHasRevision(speechCatalogSnapshot)
+  if (empty) {
+    empty.hidden = entries.length !== 0;
+    empty.textContent = allEntries.length > 0
+      ? '条件に一致するCatalog項目がありません。'
+      : 'Catalog項目がありません。';
+  }
+  const revision = document.getElementById('speech-catalog-revision');
+  if (revision) {
+    revision.textContent = responseHasRevision(speechCatalogSnapshot)
       ? `Snapshot revision ${speechCatalogSnapshot.revision}` : '';
+  }
   entries.forEach(entry => {
     const row = document.createElement('div');
     row.className = 'audio-row admin-row';
@@ -969,25 +1209,28 @@ async function reviewCatalogEntry(entry, scope, status, reason) {
     setSpeechAdminError('審査に必要な世代情報がありません。更新して最新の情報を確認してください。');
     return;
   }
+  if (!speechAdminOpen || speechState !== 'ready' || activeSpeechScope !== scope) return;
   const seq = speechLoadSequence;
   const body = { status, expectedGeneration: entry.generation };
   const trimmed = (reason || '').trim();
   if (trimmed) body.reason = trimmed;
-  const res = await api('PATCH',
-    `/speech/catalog/${entry.keyId}?scope=${encodeURIComponent(scope)}`, body);
+  let res;
+  try {
+    res = await speechFetch('PATCH',
+      `/speech/catalog/${entry.keyId}?scope=${encodeURIComponent(scope)}`, body);
+  } catch (_) {
+    if (speechAdminOpen && seq === speechLoadSequence) setSpeechAdminError('Catalog状態を更新できませんでした。');
+    return;
+  }
   if (!res) return;
-  if (!speechAdminOpen || activeSpeechScope !== scope || seq !== speechLoadSequence) return;
+  if (!speechAdminOpen || activeSpeechScope !== scope || seq !== speechLoadSequence || speechState !== 'ready') return;
   if (res.status === 409) {
     setSpeechAdminError('対象が変更されました。最新の情報を確認してから再試行してください。');
     return;
   }
-  if (res.status === 403) {
-    await refreshAfterForbidden(await responseError(res, 'Catalogを審査する権限がありません。'));
-    return;
-  }
-  if (res.status === 404) {
-    removeCatalogEntry(entry.keyId);
-    setSpeechAdminError('対象を参照できなくなったため一覧から除外しました。');
+  if (res.status === 403 || res.status === 404) {
+    await refreshAfterAccessChange(await accessChangeMessage(res, 'Catalogを審査する権限がありません。'),
+      { preferredScope: scope });
     return;
   }
   if (!res.ok) {
@@ -997,33 +1240,28 @@ async function reviewCatalogEntry(entry, scope, status, reason) {
   await reloadCurrentSpeechScope();
 }
 
-function removeCatalogEntry(keyId) {
-  if (speechPreview?.keyId === keyId) stopSpeechPreview();
-  if (speechCatalogSnapshot?.entries) {
-    speechCatalogSnapshot = {
-      ...speechCatalogSnapshot,
-      entries: speechCatalogSnapshot.entries.filter(entry => entry.keyId !== keyId)
-    };
-  }
-  renderSpeechCatalog();
-}
-
 function renderPronunciations() {
+  if (!speechAdminOpen || speechState !== 'ready') return;
   const list = document.getElementById('pronunciation-list');
+  if (!list) return;
   const allEntries = pronunciationSnapshot?.entries || [];
-  const statusFilter = document.getElementById('speech-pronunciation-status-filter').value;
+  const statusFilter = document.getElementById('speech-pronunciation-status-filter')?.value || 'ALL';
   const entries = statusFilter === 'ALL'
     ? allEntries
     : allEntries.filter(entry => entry.reviewStatus === statusFilter);
   list.replaceChildren();
   const empty = document.getElementById('pronunciation-empty');
-  empty.hidden = entries.length !== 0;
-  empty.textContent = allEntries.length > 0
-    ? '条件に一致する発音エントリがありません。'
-    : '発音エントリがありません。';
-  document.getElementById('pronunciation-revision').textContent =
-    responseHasRevision(pronunciationSnapshot)
+  if (empty) {
+    empty.hidden = entries.length !== 0;
+    empty.textContent = allEntries.length > 0
+      ? '条件に一致する発音エントリがありません。'
+      : '発音エントリがありません。';
+  }
+  const revision = document.getElementById('pronunciation-revision');
+  if (revision) {
+    revision.textContent = responseHasRevision(pronunciationSnapshot)
       ? `Snapshot revision ${pronunciationSnapshot.revision}` : '';
+  }
   entries.forEach(entry => {
     const row = document.createElement('div');
     row.className = 'audio-row admin-row';
@@ -1099,24 +1337,27 @@ function renderPronunciations() {
 }
 
 async function submitPronunciationEntry(entry, scope) {
+  if (!speechAdminOpen || speechState !== 'ready' || activeSpeechScope !== scope) return;
   const seq = speechLoadSequence;
-  const res = await api('POST',
-    `/speech/pronunciations/submit?scope=${encodeURIComponent(scope)}`,
-    { semanticId: entry.semanticId, locale: entry.locale,
-      expectedRevision: entry.revision, scope });
+  let res;
+  try {
+    res = await speechFetch('POST',
+      `/speech/pronunciations/submit?scope=${encodeURIComponent(scope)}`,
+      { semanticId: entry.semanticId, locale: entry.locale,
+        expectedRevision: entry.revision, scope });
+  } catch (_) {
+    if (speechAdminOpen && seq === speechLoadSequence) setSpeechAdminError('発音エントリを提出できませんでした。');
+    return;
+  }
   if (!res) return;
-  if (!speechAdminOpen || activeSpeechScope !== scope || seq !== speechLoadSequence) return;
+  if (!speechAdminOpen || activeSpeechScope !== scope || seq !== speechLoadSequence || speechState !== 'ready') return;
   if (res.status === 409) {
     setSpeechAdminError('対象が変更されました。最新の情報を確認してから再試行してください。');
     return;
   }
-  if (res.status === 403) {
-    await refreshAfterForbidden(await responseError(res, '発音エントリを提出する権限がありません。'));
-    return;
-  }
-  if (res.status === 404) {
-    removePronunciationEntry(entry.semanticId, entry.locale);
-    setSpeechAdminError('対象を参照できなくなったため一覧から除外しました。');
+  if (res.status === 403 || res.status === 404) {
+    await refreshAfterAccessChange(await accessChangeMessage(res, '発音エントリを提出する権限がありません。'),
+      { preferredScope: scope });
     return;
   }
   if (!res.ok) {
@@ -1127,6 +1368,7 @@ async function submitPronunciationEntry(entry, scope) {
 }
 
 async function reviewPronunciationEntry(entry, scope, action, reason) {
+  if (!speechAdminOpen || speechState !== 'ready' || activeSpeechScope !== scope) return;
   const seq = speechLoadSequence;
   const body = {
     semanticId: entry.semanticId, locale: entry.locale,
@@ -1134,21 +1376,23 @@ async function reviewPronunciationEntry(entry, scope, action, reason) {
   };
   const trimmed = (reason || '').trim();
   if (trimmed) body.reason = trimmed;
-  const res = await api('POST',
-    `/speech/pronunciations/review?scope=${encodeURIComponent(scope)}`, body);
+  let res;
+  try {
+    res = await speechFetch('POST',
+      `/speech/pronunciations/review?scope=${encodeURIComponent(scope)}`, body);
+  } catch (_) {
+    if (speechAdminOpen && seq === speechLoadSequence) setSpeechAdminError('発音エントリを審査できませんでした。');
+    return;
+  }
   if (!res) return;
-  if (!speechAdminOpen || activeSpeechScope !== scope || seq !== speechLoadSequence) return;
+  if (!speechAdminOpen || activeSpeechScope !== scope || seq !== speechLoadSequence || speechState !== 'ready') return;
   if (res.status === 409) {
     setSpeechAdminError('対象が変更されました。最新の情報を確認してから再試行してください。');
     return;
   }
-  if (res.status === 403) {
-    await refreshAfterForbidden(await responseError(res, '発音エントリを審査する権限がありません。'));
-    return;
-  }
-  if (res.status === 404) {
-    removePronunciationEntry(entry.semanticId, entry.locale);
-    setSpeechAdminError('対象を参照できなくなったため一覧から除外しました。');
+  if (res.status === 403 || res.status === 404) {
+    await refreshAfterAccessChange(await accessChangeMessage(res, '発音エントリを審査する権限がありません。'),
+      { preferredScope: scope });
     return;
   }
   if (!res.ok) {
@@ -1158,24 +1402,31 @@ async function reviewPronunciationEntry(entry, scope, action, reason) {
   await reloadCurrentSpeechScope();
 }
 
-function removePronunciationEntry(semanticId, locale) {
-  if (pronunciationSnapshot?.entries) {
-    pronunciationSnapshot = {
-      ...pronunciationSnapshot,
-      entries: pronunciationSnapshot.entries.filter(entry =>
-        !(entry.semanticId === semanticId && entry.locale === locale))
-    };
+function canSavePronunciationDialog() {
+  if (!speechAdminOpen || speechState !== 'ready' || !editingPronunciationScope) return false;
+  if (editingPronunciation) {
+    const current = (pronunciationSnapshot?.entries || []).find(entry =>
+      entry.semanticId === editingPronunciation.semanticId
+      && entry.locale === editingPronunciation.locale);
+    return current?.canEdit === true;
   }
-  renderPronunciations();
-  syncPronunciationDialogAvailability();
+  return editingPronunciationScope === activeSpeechScope
+    && currentScopeInfo()?.canEditPronunciations === true;
+}
+
+function syncPronunciationDialogAvailability() {
+  const overlay = document.getElementById('pronunciation-overlay');
+  if (!overlay || overlay.hidden) return;
+  const save = document.getElementById('btn-pronunciation-save');
+  if (!save) return;
+  const busy = pronunciationDialogSavingToken === pronunciationDialogToken;
+  save.disabled = busy || !canSavePronunciationDialog();
 }
 
 function openPronunciationDialog(entry) {
-  if (!activeSpeechScope) return;
-  if (!entry) {
-    const info = currentScopeInfo();
-    if (!info?.canEditPronunciations) return;
-  }
+  if (!speechAdminOpen || speechState !== 'ready' || !activeSpeechScope) return;
+  if (!entry && currentScopeInfo()?.canEditPronunciations !== true) return;
+  pronunciationDialogToken++;
   editingPronunciation = entry || null;
   editingPronunciationScope = activeSpeechScope;
   document.getElementById('pronunciation-dialog-title').textContent = entry ? '発音を編集' : '発音を追加';
@@ -1201,31 +1452,21 @@ function openPronunciationDialog(entry) {
 }
 
 function closePronunciationDialog() {
-  document.getElementById('pronunciation-overlay').hidden = true;
+  const closingToken = pronunciationDialogToken;
+  pronunciationDialogToken++;
+  if (pronunciationDialogSavingToken === closingToken) pronunciationDialogSavingToken = null;
+  const overlay = document.getElementById('pronunciation-overlay');
+  if (overlay) overlay.hidden = true;
   editingPronunciation = null;
   editingPronunciationScope = null;
   setPronunciationError('');
 }
 
-function syncPronunciationDialogAvailability() {
-  const overlay = document.getElementById('pronunciation-overlay');
-  if (!overlay || overlay.hidden) return;
-  const save = document.getElementById('btn-pronunciation-save');
-  let allowed = false;
-  if (editingPronunciation) {
-    const current = (pronunciationSnapshot?.entries || []).find(entry =>
-      entry.semanticId === editingPronunciation.semanticId
-      && entry.locale === editingPronunciation.locale);
-    allowed = current?.canEdit === true;
-  } else {
-    allowed = editingPronunciationScope === activeSpeechScope
-      && currentScopeInfo()?.canEditPronunciations === true;
-  }
-  save.disabled = !allowed;
-}
-
 async function savePronunciation() {
-  if (!editingPronunciationScope) return;
+  if (!speechAdminOpen || speechState !== 'ready' || !editingPronunciationScope) return;
+  const dialogToken = pronunciationDialogToken;
+  if (pronunciationDialogSavingToken === dialogToken) return;
+  if (!canSavePronunciationDialog()) return;
   let overrides;
   try {
     overrides = JSON.parse(document.getElementById('pronunciation-overrides').value || '{}');
@@ -1236,62 +1477,82 @@ async function savePronunciation() {
     setPronunciationError('Provider OverridesはJSON objectで入力してください: ' + error.message);
     return;
   }
-  const semanticId = document.getElementById('pronunciation-semantic-id').value;
-  const locale = document.getElementById('pronunciation-locale').value.trim();
-  const displayText = document.getElementById('pronunciation-display-text').value.trim();
-  const reading = document.getElementById('pronunciation-reading').value.trim();
-  const strategy = document.getElementById('pronunciation-strategy').value;
-  const providerNotation = document.getElementById('pronunciation-provider-notation').value.trim();
-  if (!semanticId || !locale || !displayText) {
+  const editing = Boolean(editingPronunciation);
+  const target = editing ? {
+    semanticId: editingPronunciation.semanticId,
+    locale: editingPronunciation.locale,
+    revision: editingPronunciation.revision
+  } : null;
+  const form = {
+    semanticId: document.getElementById('pronunciation-semantic-id').value,
+    locale: document.getElementById('pronunciation-locale').value.trim(),
+    displayText: document.getElementById('pronunciation-display-text').value.trim(),
+    reading: document.getElementById('pronunciation-reading').value.trim(),
+    strategy: document.getElementById('pronunciation-strategy').value,
+    providerNotation: document.getElementById('pronunciation-provider-notation').value.trim(),
+    providerOverrides: overrides
+  };
+  if (!form.semanticId || !form.locale || !form.displayText) {
     setPronunciationError('Semantic ID、Locale、表示テキストを確認してください。');
     return;
   }
   const scope = editingPronunciationScope;
-  const seq = speechLoadSequence;
-  const editing = Boolean(editingPronunciation);
   const payload = {
-    semanticId: editing ? editingPronunciation.semanticId : semanticId,
-    locale: editing ? editingPronunciation.locale : locale,
-    displayText,
-    reading,
-    strategy,
-    providerNotation,
-    providerOverrides: overrides,
+    semanticId: editing ? target.semanticId : form.semanticId,
+    locale: editing ? target.locale : form.locale,
+    displayText: form.displayText,
+    reading: form.reading,
+    strategy: form.strategy,
+    providerNotation: form.providerNotation,
+    providerOverrides: form.providerOverrides,
     scope
   };
   if (editing) {
-    payload.expectedRevision = editingPronunciation.revision;
+    payload.expectedRevision = target.revision;
   } else {
     payload.revision = 1;
   }
-  const button = document.getElementById('btn-pronunciation-save');
-  button.disabled = true;
+  pronunciationDialogSavingToken = dialogToken;
+  syncPronunciationDialogAvailability();
   let res;
   try {
-    res = await api(editing ? 'PATCH' : 'POST',
+    res = await speechFetch(editing ? 'PATCH' : 'POST',
       `/speech/pronunciations?scope=${encodeURIComponent(scope)}`, payload);
   } catch (_) {
-    setPronunciationError('発音エントリを保存できませんでした。');
-    return;
+    if (speechAdminOpen && dialogToken === pronunciationDialogToken) {
+      setPronunciationError('発音エントリを保存できませんでした。');
+    }
+    res = null;
   } finally {
-    syncPronunciationDialogAvailability();
+    if (pronunciationDialogSavingToken === dialogToken) {
+      pronunciationDialogSavingToken = null;
+      syncPronunciationDialogAvailability();
+    }
   }
   if (!res) return;
-  if (!speechAdminOpen || activeSpeechScope !== scope || seq !== speechLoadSequence) return;
+  const sameDialog = speechAdminOpen && dialogToken === pronunciationDialogToken;
+  if (!sameDialog) {
+    if (speechAdminOpen && (res.status === 403 || res.status === 404)) {
+      await refreshAfterAccessChange(
+        await accessChangeMessage(res, '発音エントリを編集する権限がありません。'),
+        { preferredScope: scope });
+    }
+    return;
+  }
   if (res.status === 409) {
     setPronunciationError('対象が変更されました。最新の情報を確認してから再試行してください。');
     return;
   }
-  if (res.status === 403) {
-    await refreshAfterForbidden(await responseError(res, '発音エントリを編集する権限がありません。'),
-      setPronunciationError);
-    return;
-  }
-  if (res.status === 404) {
-    if (editing) {
-      removePronunciationEntry(editingPronunciation.semanticId, editingPronunciation.locale);
-    }
-    setPronunciationError('対象を参照できなくなったため一覧から除外しました。');
+  if (res.status === 403 || res.status === 404) {
+    await refreshAfterAccessChange(
+      await accessChangeMessage(res, '発音エントリを編集する権限がありません。'),
+      {
+        preferredScope: scope,
+        onError: text => {
+          if (speechAdminOpen && dialogToken === pronunciationDialogToken) setPronunciationError(text);
+          else if (speechAdminOpen) setSpeechAdminError(text);
+        }
+      });
     return;
   }
   if (!res.ok) {
@@ -1304,6 +1565,7 @@ async function savePronunciation() {
 }
 
 async function toggleCatalogHistory(entry, scope, slot, button) {
+  if (!speechAdminOpen || speechState !== 'ready' || activeSpeechScope !== scope) return;
   if (!slot.hidden) {
     slot.hidden = true;
     slot.replaceChildren();
@@ -1313,17 +1575,20 @@ async function toggleCatalogHistory(entry, scope, slot, button) {
   const seq = speechLoadSequence;
   button.disabled = true;
   try {
-    const res = await api('GET',
-      `/speech/catalog/${entry.keyId}/history?scope=${encodeURIComponent(scope)}`);
-    if (!res) return;
-    if (!speechAdminOpen || activeSpeechScope !== scope || seq !== speechLoadSequence) return;
-    if (res.status === 403) {
-      await refreshAfterForbidden(await responseError(res, '審査履歴を閲覧する権限がありません。'));
+    let res;
+    try {
+      res = await speechFetch('GET',
+        `/speech/catalog/${entry.keyId}/history?scope=${encodeURIComponent(scope)}`);
+    } catch (_) {
+      if (speechAdminOpen && seq === speechLoadSequence) setSpeechAdminError('審査履歴を取得できませんでした。');
       return;
     }
-    if (res.status === 404) {
-      removeCatalogEntry(entry.keyId);
-      setSpeechAdminError('対象を参照できなくなったため一覧から除外しました。');
+    if (!res) return;
+    if (!speechAdminOpen || activeSpeechScope !== scope || seq !== speechLoadSequence
+        || speechState !== 'ready') return;
+    if (res.status === 403 || res.status === 404) {
+      await refreshAfterAccessChange(await accessChangeMessage(res, '審査履歴を閲覧する権限がありません。'),
+        { preferredScope: scope });
       return;
     }
     if (!res.ok) {
@@ -1331,7 +1596,8 @@ async function toggleCatalogHistory(entry, scope, slot, button) {
       return;
     }
     const data = await res.json();
-    if (!speechAdminOpen || activeSpeechScope !== scope || seq !== speechLoadSequence) return;
+    if (!speechAdminOpen || activeSpeechScope !== scope || seq !== speechLoadSequence
+        || speechState !== 'ready' || !slot.isConnected) return;
     renderHistory(slot, data.events || []);
     slot.hidden = false;
     button.textContent = '履歴を隠す';
@@ -1341,6 +1607,7 @@ async function toggleCatalogHistory(entry, scope, slot, button) {
 }
 
 async function togglePronunciationHistory(entry, scope, slot, button) {
+  if (!speechAdminOpen || speechState !== 'ready' || activeSpeechScope !== scope) return;
   if (!slot.hidden) {
     slot.hidden = true;
     slot.replaceChildren();
@@ -1354,16 +1621,19 @@ async function togglePronunciationHistory(entry, scope, slot, button) {
     params.set('semanticId', entry.semanticId);
     params.set('locale', entry.locale);
     params.set('scope', scope);
-    const res = await api('GET', '/speech/pronunciations/history?' + params.toString());
-    if (!res) return;
-    if (!speechAdminOpen || activeSpeechScope !== scope || seq !== speechLoadSequence) return;
-    if (res.status === 403) {
-      await refreshAfterForbidden(await responseError(res, '審査履歴を閲覧する権限がありません。'));
+    let res;
+    try {
+      res = await speechFetch('GET', '/speech/pronunciations/history?' + params.toString());
+    } catch (_) {
+      if (speechAdminOpen && seq === speechLoadSequence) setSpeechAdminError('審査履歴を取得できませんでした。');
       return;
     }
-    if (res.status === 404) {
-      removePronunciationEntry(entry.semanticId, entry.locale);
-      setSpeechAdminError('対象を参照できなくなったため一覧から除外しました。');
+    if (!res) return;
+    if (!speechAdminOpen || activeSpeechScope !== scope || seq !== speechLoadSequence
+        || speechState !== 'ready') return;
+    if (res.status === 403 || res.status === 404) {
+      await refreshAfterAccessChange(await accessChangeMessage(res, '審査履歴を閲覧する権限がありません。'),
+        { preferredScope: scope });
       return;
     }
     if (!res.ok) {
@@ -1371,7 +1641,8 @@ async function togglePronunciationHistory(entry, scope, slot, button) {
       return;
     }
     const data = await res.json();
-    if (!speechAdminOpen || activeSpeechScope !== scope || seq !== speechLoadSequence) return;
+    if (!speechAdminOpen || activeSpeechScope !== scope || seq !== speechLoadSequence
+        || speechState !== 'ready' || !slot.isConnected) return;
     renderHistory(slot, data.events || []);
     slot.hidden = false;
     button.textContent = '履歴を隠す';
@@ -1408,42 +1679,61 @@ function releaseSpeechPreviewAudio() {
 }
 
 function stopSpeechPreview() {
-  speechPreviewSequence++;
+  if (speechPreviewRequest) {
+    const request = speechPreviewRequest;
+    speechPreviewRequest = null;
+    try { request.controller.abort(); } catch (_) { /* ignore */ }
+  }
   releaseSpeechPreviewAudio();
   updateSpeechPreviewButtons();
 }
 
 function updateSpeechPreviewButtons() {
   document.querySelectorAll('.speech-preview-btn').forEach(button => {
-    const playing = speechPreview != null && speechPreview.keyId === button.dataset.keyId;
-    button.textContent = playing ? '⏹ 停止' : '▶ 試聴';
+    const keyId = button.dataset.keyId;
+    const playing = speechPreview != null && speechPreview.keyId === keyId;
+    const loading = speechPreviewRequest != null && speechPreviewRequest.keyId === keyId;
+    button.textContent = playing ? '⏹ 停止' : loading ? '取得中...' : '▶ 試聴';
   });
 }
 
+function currentPreviewRequest(request, scope, loadSeq) {
+  return speechPreviewRequest === request
+    && !request.controller.signal.aborted
+    && speechAdminOpen
+    && speechState === 'ready'
+    && activeSpeechScope === scope
+    && loadSeq === speechLoadSequence;
+}
+
 async function toggleSpeechPreview(keyId, scope) {
-  if (!speechAdminOpen || !activeSpeechScope) return;
+  if (!speechAdminOpen || speechState !== 'ready' || !activeSpeechScope) return;
   const previewScope = scope || activeSpeechScope;
   if (speechPreview?.keyId === keyId && speechPreview?.scope === previewScope) {
     stopSpeechPreview();
     return;
   }
+  if (speechPreviewRequest && speechPreviewRequest.keyId === keyId
+      && speechPreviewRequest.scope === previewScope) {
+    return;
+  }
   stopSpeechPreview();
   setSpeechAdminError('');
-  const previewSeq = speechPreviewSequence;
+  const request = { keyId, scope: previewScope, controller: new AbortController() };
+  speechPreviewRequest = request;
   const loadSeq = speechLoadSequence;
+  updateSpeechPreviewButtons();
   try {
-    const res = await api('GET',
-      `/speech/catalog/${keyId}/preview?scope=${encodeURIComponent(previewScope)}`);
+    const res = await speechFetch('GET',
+      `/speech/catalog/${keyId}/preview?scope=${encodeURIComponent(previewScope)}`,
+      undefined, request.controller);
+    if (!currentPreviewRequest(request, previewScope, loadSeq)) return;
     if (!res) return;
-    if (!speechAdminOpen || activeSpeechScope !== previewScope
-        || previewSeq !== speechPreviewSequence || loadSeq !== speechLoadSequence) return;
-    if (res.status === 403) {
-      await refreshAfterForbidden(await responseError(res, '試聴する権限がありません。'));
-      return;
-    }
-    if (res.status === 404) {
-      removeCatalogEntry(keyId);
-      setSpeechAdminError('試聴対象を参照できなくなったため一覧から除外しました。');
+    if (res.status === 403 || res.status === 404) {
+      speechPreviewRequest = null;
+      updateSpeechPreviewButtons();
+      await refreshAfterAccessChange(await accessChangeMessage(res, '試聴する権限がありません。'),
+        { preferredScope: previewScope });
       return;
     }
     if (!res.ok) {
@@ -1451,11 +1741,11 @@ async function toggleSpeechPreview(keyId, scope) {
       return;
     }
     const blob = await res.blob();
-    if (!speechAdminOpen || activeSpeechScope !== previewScope
-        || previewSeq !== speechPreviewSequence || loadSeq !== speechLoadSequence) return;
+    if (!currentPreviewRequest(request, previewScope, loadSeq)) return;
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
     speechPreview = { keyId, scope: previewScope, audio, url };
+    speechPreviewRequest = null;
     audio.addEventListener('ended', () => {
       if (speechPreview?.audio === audio) stopSpeechPreview();
     });
@@ -1475,7 +1765,14 @@ async function toggleSpeechPreview(keyId, scope) {
       }
     }
   } catch (error) {
-    if (error.name !== 'AbortError') setSpeechAdminError('試聴を読み込めませんでした。');
+    if (error.name !== 'AbortError' && currentPreviewRequest(request, previewScope, loadSeq)) {
+      setSpeechAdminError('試聴を読み込めませんでした。');
+    }
+  } finally {
+    if (speechPreviewRequest === request) {
+      speechPreviewRequest = null;
+      updateSpeechPreviewButtons();
+    }
   }
 }
 
@@ -1487,18 +1784,6 @@ async function responseError(response, fallback) {
   } catch (_) {
     return fallback;
   }
-}
-
-function setSpeechAdminError(message) {
-  const element = document.getElementById('speech-admin-error');
-  element.textContent = message;
-  element.hidden = !message;
-}
-
-function setPronunciationError(message) {
-  const element = document.getElementById('pronunciation-error');
-  element.textContent = message;
-  element.hidden = !message;
 }
 
 // ── event bindings ─────────────────────────────────────
@@ -1555,10 +1840,14 @@ document.getElementById('speech-admin-overlay').addEventListener('click', e => {
 document.getElementById('speech-scope').addEventListener('change', e => selectSpeechScope(e.target.value));
 document.getElementById('speech-search-form').addEventListener('submit', e => {
   e.preventDefault();
-  reloadCurrentSpeechScope();
+  if (speechAdminOpen && speechState === 'ready') reloadCurrentSpeechScope();
 });
-document.getElementById('speech-catalog-status-filter').addEventListener('change', renderSpeechCatalog);
-document.getElementById('speech-pronunciation-status-filter').addEventListener('change', renderPronunciations);
+document.getElementById('speech-catalog-status-filter').addEventListener('change', () => {
+  if (speechAdminOpen && speechState === 'ready') renderSpeechCatalog();
+});
+document.getElementById('speech-pronunciation-status-filter').addEventListener('change', () => {
+  if (speechAdminOpen && speechState === 'ready') renderPronunciations();
+});
 document.getElementById('btn-new-pronunciation').addEventListener('click', () => openPronunciationDialog(null));
 document.getElementById('btn-pronunciation-cancel').addEventListener('click', closePronunciationDialog);
 document.getElementById('btn-pronunciation-save').addEventListener('click', savePronunciation);

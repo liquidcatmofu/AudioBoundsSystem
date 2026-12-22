@@ -177,8 +177,33 @@ class Cdp {
     });
     await this.send('Page.addScriptToEvaluateOnNewDocument', {
       source: `(() => {
-        const probe = { plays: 0, pauses: 0, revokes: 0, playSources: [], pauseSources: [], revokeUrls: [] };
+        const probe = { plays: 0, pauses: 0, revokes: 0, playSources: [], pauseSources: [], revokeUrls: [], fetches: [], abortedFetches: [] };
         window.__browserProbe = probe;
+        const originalFetch = window.fetch;
+        window.fetch = function(input, init) {
+          let url = typeof input === 'string' ? input : input?.url;
+          try {
+            const parsed = new URL(url, location.href);
+            url = parsed.pathname + parsed.search;
+          } catch (_) { /* keep raw url */ }
+          const entry = { url: String(url), aborted: false };
+          probe.fetches.push(entry);
+          const signal = init?.signal;
+          if (signal) {
+            if (signal.aborted) {
+              entry.aborted = true;
+              probe.abortedFetches.push(entry.url);
+            } else {
+              signal.addEventListener('abort', () => {
+                if (!entry.aborted) {
+                  entry.aborted = true;
+                  probe.abortedFetches.push(entry.url);
+                }
+              }, { once: true });
+            }
+          }
+          return originalFetch.apply(this, arguments);
+        };
         const originalPlay = HTMLMediaElement.prototype.play;
         HTMLMediaElement.prototype.play = function() {
           probe.plays++;
@@ -740,17 +765,126 @@ async function main() {
       await closeSpeechAdmin();
     });
 
-    await step('404 removes an inaccessible item from the displayed list', async () => {
-      await login('reviewer_empty');
-      await openSpeechAdmin('org.company_empty');
-      const row = pronRow('org.company_empty:station.new');
-      assert.ok(await exists(row));
-      await fixtureAction('revokeMembership', { org: 'company_empty', player: 'reviewer_empty' });
-      await click(inRow(row, '.speech-history-btn'));
-      await waitFor(`!document.querySelector(${JSON.stringify(row)})`, 'row removed after 404');
-      await waitFor(`document.getElementById('pronunciation-empty').hidden === false`, 'empty message after 404');
-      assert.equal(await textOf('#pronunciation-empty'), '発音エントリがありません。');
-      assert.ok((await errorText()).includes('一覧から除外'), await errorText());
+    await step('404 refreshes all visible resources after removal from a multi-resource organization', async () => {
+      await login('manager');
+      await openSpeechAdmin('org.company_a');
+      assert.ok((await catalogIds()).length >= 2);
+      assert.ok((await pronIds()).length >= 3);
+      const target = catalogRow('org.company_a:cat.needs');
+      assert.ok(await exists(inRow(target, '[data-speech-action="catalog-approve"]')));
+      await fixtureAction('revokeMembership', { org: 'company_a', player: 'manager' });
+      await click(inRow(target, '[data-speech-action="catalog-approve"]'));
+      await waitSpeechReady('public');
+      assert.deepEqual(await scopeOptions(), ['public']);
+      assert.deepEqual(await catalogIds(), ['public:cat.approved']);
+      assert.deepEqual(await pronIds(), ['public:pron.approved']);
+      const listText = await evaluate(`document.getElementById('speech-catalog-list').textContent + document.getElementById('pronunciation-list').textContent`);
+      assert.equal(listText.includes('org.company_a:'), false, 'every stale scope row must be removed');
+      // A filter event must not bring back any pre-refresh row.
+      await evaluate(`(() => {
+        const catalog = document.getElementById('speech-catalog-status-filter');
+        catalog.value = 'NEEDS_REVIEW';
+        catalog.dispatchEvent(new Event('change', { bubbles: true }));
+        const pron = document.getElementById('speech-pronunciation-status-filter');
+        pron.value = 'NEEDS_REVIEW';
+        pron.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      assert.equal((await evaluate(`document.querySelectorAll('.admin-row').length`)), 0);
+      assert.ok((await errorText()).includes('再確認'), await errorText());
+      await closeSpeechAdmin();
+    });
+
+    await step('delayed or failed permission re-fetch never re-displays stale lists', async () => {
+      await login('combined');
+      await openSpeechAdmin('org.company_a');
+      assert.ok((await catalogIds()).length >= 2);
+      assert.ok((await pronIds()).length >= 3);
+      await fixtureAction('delayAccess', { ms: '700' });
+      await fixtureAction('revokeMembership', { org: 'company_a', player: 'combined' });
+      await click(inRow(catalogRow('org.company_a:cat.needs'), '[data-speech-action="catalog-approve"]'));
+      await waitFor(`document.getElementById('speech-catalog-list').textContent.includes('読み込み中...')`, 'permission refresh loading');
+      assert.equal(await evaluate(`document.querySelectorAll('.admin-row').length`), 0, 'old rows must clear immediately');
+      assert.equal(await evaluate(`document.getElementById('speech-scope').disabled`), true);
+      assert.equal(await evaluate(`document.getElementById('speech-scope').options.length`), 0);
+      assert.equal(await evaluate(`document.getElementById('speech-catalog-status-filter').disabled`), true);
+      assert.equal(await evaluate(`document.getElementById('speech-pronunciation-status-filter').disabled`), true);
+      await evaluate(`(() => {
+        const catalog = document.getElementById('speech-catalog-status-filter');
+        catalog.value = 'NEEDS_REVIEW';
+        catalog.dispatchEvent(new Event('change', { bubbles: true }));
+        const pron = document.getElementById('speech-pronunciation-status-filter');
+        pron.value = 'NEEDS_REVIEW';
+        pron.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      assert.equal(await evaluate(`document.querySelectorAll('.admin-row').length`), 0,
+        'filter events during refresh must not render old snapshots');
+      await evaluate(`(() => {
+        for (const id of ['speech-catalog-status-filter', 'speech-pronunciation-status-filter']) {
+          const select = document.getElementById(id);
+          select.value = 'ALL';
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      })()`);
+      assert.equal(await evaluate(`document.querySelectorAll('.admin-row').length`), 0);
+      await waitSpeechReady('public');
+      assert.deepEqual(await scopeOptions(), ['public']);
+      assert.deepEqual(await catalogIds(), ['public:cat.approved']);
+      assert.equal((await pronIds()).includes('org.company_a:pron.draft'), false);
+      await closeSpeechAdmin();
+
+      await login('viewer');
+      await openSpeechAdmin('public');
+      assert.deepEqual(await catalogIds(), ['public:cat.approved']);
+      await fixtureAction('failAccess', { status: '503' });
+      await click('#btn-speech-admin-refresh');
+      await waitFor(`!document.getElementById('speech-admin-error').hidden && document.getElementById('speech-admin-error').textContent.includes('fixture access failure')`, 'failed permission fetch');
+      assert.equal(await evaluate(`document.querySelectorAll('.admin-row').length`), 0);
+      assert.equal(await evaluate(`document.getElementById('speech-catalog-list').textContent.includes('取得できませんでした')`), true);
+      assert.equal(await evaluate(`document.getElementById('speech-scope').disabled`), true);
+      assert.equal(await evaluate(`document.getElementById('speech-scope').options.length`), 0);
+      assert.equal(await evaluate(`document.getElementById('speech-catalog-status-filter').disabled`), true);
+      assert.equal(await evaluate(`document.getElementById('btn-new-pronunciation').hidden`), true);
+      await evaluate(`(() => {
+        const catalog = document.getElementById('speech-catalog-status-filter');
+        catalog.value = 'APPROVED';
+        catalog.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      assert.equal(await evaluate(`document.querySelectorAll('.admin-row').length`), 0,
+        'failed refresh must not restore old list through filters');
+      await click('#btn-speech-admin-refresh');
+      await waitSpeechReady('public');
+      assert.deepEqual(await catalogIds(), ['public:cat.approved']);
+      await closeSpeechAdmin();
+    });
+
+    await step('late pronunciation save response does not close or alter another edit dialog', async () => {
+      await login('public_editor');
+      await openSpeechAdmin('public');
+      await click(inRow(pronRow('public:pron.draft'), '.pronunciation-edit-btn'));
+      await waitFor(`!document.getElementById('pronunciation-overlay').hidden`, 'dialog A open');
+      assert.equal(await valueOf('#pronunciation-semantic-id'), 'public:pron.draft');
+      await fill('#pronunciation-display-text', 'A保存遅延');
+      await fixtureAction('delayPronunciationSave', { ms: '900' });
+      await click('#btn-pronunciation-save');
+      await waitFor(`document.getElementById('btn-pronunciation-save').disabled`, 'dialog A save in flight');
+      await click('#btn-pronunciation-cancel');
+      await waitFor(`document.getElementById('pronunciation-overlay').hidden`, 'dialog A closed');
+      await click(inRow(pronRow('public:pron.approved'), '.pronunciation-edit-btn'));
+      await waitFor(`!document.getElementById('pronunciation-overlay').hidden`, 'dialog B open');
+      assert.equal(await valueOf('#pronunciation-semantic-id'), 'public:pron.approved');
+      await fill('#pronunciation-display-text', 'B編集中');
+      await sleep(1300);
+      assert.equal(await evaluate(`document.getElementById('pronunciation-overlay').hidden`), false,
+        'late A response must not close dialog B');
+      assert.equal(await valueOf('#pronunciation-semantic-id'), 'public:pron.approved');
+      assert.equal(await valueOf('#pronunciation-display-text'), 'B編集中');
+      assert.equal(await evaluate(`document.getElementById('pronunciation-error').hidden`), true);
+      assert.equal(await evaluate(`document.getElementById('btn-pronunciation-save').disabled`), false);
+      await click('#btn-pronunciation-cancel');
+      await waitFor(`document.getElementById('pronunciation-overlay').hidden`, 'dialog B closed');
+      await click('#btn-speech-admin-refresh');
+      await waitSpeechReady('public');
+      assert.ok((await textOf(pronRow('public:pron.draft'))).includes('A保存遅延'));
       await closeSpeechAdmin();
     });
 
@@ -795,6 +929,70 @@ async function main() {
       await closeSpeechAdmin();
     });
 
+    await step('rapid preview clicks, scope changes and close abort only one in-flight download', async () => {
+      await login('reviewer');
+      await openSpeechAdmin('org.company_a');
+      const approved = inRow(catalogRow('org.company_a:cat.approved'), '.speech-preview-btn');
+      const candidate = inRow(catalogRow('org.company_a:cat.needs'), '.speech-preview-btn');
+      const previewFetches = () => evaluate(`window.__browserProbe.fetches.filter(f => f.url.includes('/preview')).length`);
+      const previewAborts = () => evaluate(`window.__browserProbe.abortedFetches.filter(url => url.includes('/preview')).length`);
+      await fixtureAction('delayPreview', { ms: '800' });
+      await clearRequests();
+      for (let i = 0; i < 4; i++) await click(approved);
+      await waitFor(`document.querySelector(${JSON.stringify(approved)}).textContent === '取得中...'`, 'preview loading indicator');
+      assert.equal(await previewFetches(), 1, 'rapid clicks must share one in-flight preview request');
+      await waitFor(`window.__browserProbe.plays >= 1`, 'delayed first preview played', 5000);
+      assert.equal(await previewFetches(), 1);
+      assert.equal((await fixtureRequests()).filter(r => r.path.endsWith('/preview')).length, 1);
+
+      await fixtureAction('delayPreview', { ms: '800' });
+      await click(candidate);
+      await waitFor(`document.querySelector(${JSON.stringify(candidate)}).textContent === '取得中...'`, 'candidate preview loading');
+      await click(candidate);
+      await click(candidate);
+      assert.equal(await previewFetches(), 2, 'repeated clicks while loading must not add downloads');
+      await switchScope('public');
+      await waitFor(`window.__browserProbe.abortedFetches.filter(url => url.includes('/preview')).length >= 1`, 'scope switch aborts pending preview');
+      const afterSwitch = await probe();
+      assert.equal(afterSwitch.plays, 1, 'aborted preview must never start playback');
+      assert.ok(afterSwitch.pauses >= 1 && afterSwitch.revokes >= 1, JSON.stringify(afterSwitch));
+      await sleep(900);
+      assert.equal((await probe()).plays, 1);
+      assert.equal(await previewAborts(), 1);
+
+      await fixtureAction('delayPreview', { ms: '800' });
+      const publicPreview = inRow(catalogRow('public:cat.approved'), '.speech-preview-btn');
+      await click(publicPreview);
+      await waitFor(`document.querySelector(${JSON.stringify(publicPreview)}).textContent === '取得中...'`, 'public preview loading');
+      await closeSpeechAdmin();
+      await waitFor(`window.__browserProbe.abortedFetches.filter(url => url.includes('/preview')).length >= 2`, 'close aborts pending preview');
+      await sleep(900);
+      assert.equal((await probe()).plays, 1, 'closed screen must discard delayed preview response');
+      assert.equal(await exists('#speech-admin-overlay:not([hidden])'), false);
+      assert.equal((await probe()).revokes >= 1, true);
+    });
+
+    await step('session expiry during concurrent requests invalidates state without exceptions or redisplay', async () => {
+      await login('reviewer');
+      await openSpeechAdmin('org.company_a');
+      await fixtureAction('delayPreview', { ms: '700' });
+      await fixtureAction('delayHistory', { ms: '700' });
+      await clearRequests();
+      const row = catalogRow('org.company_a:cat.approved');
+      await click(inRow(row, '.speech-preview-btn'));
+      await click(inRow(row, '.speech-history-btn'));
+      await waitFor(`document.querySelector(${JSON.stringify(inRow(row, '.speech-preview-btn'))}).textContent === '取得中...'`, 'preview in flight');
+      await waitFor(`document.querySelector(${JSON.stringify(inRow(row, '.speech-history-btn'))}).disabled === true`, 'history in flight');
+      await fixtureAction('invalidateSession', { player: 'reviewer' });
+      await waitFor(`document.body.textContent.includes('セッションが切れています')`, 'session expired during concurrent requests', 6000);
+      await sleep(1000);
+      assert.equal(await exists('#speech-admin-overlay'), false);
+      assert.equal(await evaluate(`document.querySelectorAll('.admin-row').length`), 0);
+      assert.equal(await evaluate(`document.body.textContent.includes('org.company_a:cat.approved')`), false,
+        'late responses must not redisplay resources');
+      waitNoException();
+    });
+
     await step('permission revocation while editing refreshes capabilities and removes hidden resources', async () => {
       await login('editor');
       await openSpeechAdmin('org.company_a');
@@ -804,7 +1002,7 @@ async function main() {
       await fill('#pronunciation-display-text', '権限失効前の編集');
       await fixtureAction('revokeMembership', { org: 'company_a', player: 'editor' });
       await click('#btn-pronunciation-save');
-      await waitFor(`!document.getElementById('pronunciation-error').hidden && document.getElementById('pronunciation-error').textContent.includes('権限を再確認')`, 'forbidden refresh');
+      await waitFor(`!document.getElementById('pronunciation-error').hidden && document.getElementById('pronunciation-error').textContent.includes('再確認')`, 'forbidden refresh');
       await waitFor(`document.getElementById('speech-scope').value === 'public'`, 'scope falls back after revocation');
       await waitSpeechReady('public');
       assert.equal(await valueOf('#speech-scope'), 'public');

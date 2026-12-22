@@ -107,14 +107,19 @@ G・H の審査 API の拒否・成功は Java の HTTP ハンドラー試験で
 - Catalog は scope、検索条件、審査状態で絞り込み、詳細、試聴、発音版、合成プロファイル版を表示する。承認・却下は `canReview` の項目だけに表示し、閲覧時に得た `generation` を `expectedGeneration` として送る。古い審査要求に最新の世代を自動補充・再送しない。履歴は `canViewHistory` の項目だけに表示し、クリック時だけ取得する。
 - 試聴はボタンのクリック時だけ音源を取得し、事前読み込みや一括取得をしない。画面を閉じる場合、scope を変更する場合、更新する場合は再生を停止して Object URL と参照を解放する。
 - 発音辞書は内容編集（新規・編集で UNREVIEWED）、提出（NEEDS_REVIEW）、審査（APPROVED／REJECTED）を独立した操作にした。旧編集フォームの審査状態選択欄を撤去した。Editor は同一 scope の未承認項目を編集・提出でき、Reviewer 単独には編集操作を表示しない。編集は閲覧時の revision を `expectedRevision` として送り、審査も閲覧時の revision を必須にする。編集・提出・審査を一括送信しない。
-- 401 は認証失効として画面を破棄して再認証を案内する。403 は権限情報と現在 scope の一覧を再取得し、失効した操作と表示対象を除去する。編集中の入力内容は保持するが、取得できなくなった資源情報は通常の一覧に残さず、サーバーが返す最新能力で保存可否を更新する。404 は対象を一覧から除去する。409 は対象変更を通知して最新情報の確認を求め、自動更新・自動再送しない。
+- 401 は認証失効として画面を破棄して再認証を案内する。内部状態、scope、一覧、編集ダイアログの識別子を無効化し、進行中の取得・保存・試聴要求を中断する。遅延応答は状態照合で破棄し、破棄後の画面操作で例外を起こさない。
+- 403 と 404 はどちらも権限情報と可視資源を再取得する。操作対象の1行だけを削除せず、失効した scope の他の資源・操作を残さない。再取得中と失敗時は旧権限・旧一覧を消去して操作を無効化し、フィルター操作でも旧スナップショットを再表示しない。編集中の入力内容は保持するが、サーバーから最新権限を確認できるまで保存を無効化する。409 は対象変更を通知して最新情報の確認を求め、自動更新・自動再送しない。
+- 編集ダイアログは一覧の取得世代と独立したダイアログ世代を持ち、保存開始時の対象・revision・scope・ダイアログ世代を固定する。古い保存結果は別のダイアログを閉じたり別対象のエラーを表示したりせず、409 の自動再送も行わない。
 - scope 切替時は進行中の取得を中断し、scope と要求世代を照合して古い応答を破棄する。これにより別 scope の表示混入を防ぐ。
+- 試聴は同時に1件だけ取得する。取得中の同一項目への連打は追加要求を発生させず、別項目への切替は前の要求を中断する。画面終了・scope 切替・更新時は進行中の取得を中断し、不要な応答を再生しない。常駐処理や音源キャッシュは追加しない。
 
 ### I の検証
 
 2026-12-22、Windows 11、Temurin 17.0.21.1、Gradle 8.8、Node.js 26.14.0、Google Chrome 159.0.8154.113。Java 381 件（common 334、authorization-api 3、authorization-core 7、tts-addon 37）、Forge GameTest 必須 8 件、Forge・Fabric 本体と Addon の build が成功した。追加の `SpeechAdminAccessApiTest` は `/access` の scope 列挙、空 scope、ARCHIVED、TOMBSTONED 除外、Public grant の期限、項目別操作可否を確認した。
 
-`node e2e/speech-admin-browser.mjs` はテスト専用ループバック fixture（`SpeechAdminBrowserFixture`）上で実 `SpeechAdminApiHandler`、`ManagementState`、`SpeechCatalog`、`PronunciationDictionary`、`SpeechAudioAssetStore` を使い、ヘッドレス Chrome を CDP で操作して 11 ステップすべてに成功した。確認範囲は Viewer／Editor／Reviewer／兼任者／Manager／OP の表示・操作差、別組織の非表示と非干渉、Public と ARCHIVED の制限、空 scope での正規形 ID 新規作成、編集→提出→却下→再編集→承認、旧 revision と旧 generation の競合拒否と入力保持、A→B→A 差し替え後の旧審査拒否、403 権限失効時の再取得と非表示化、404 の一覧除去、401 セッション失効、試聴の遅延読み込みと close／scope 変更時の解放、未承認音源の試聴拒否、scope 切替中の遅延応答破棄、静的 Library 表示と既存 TTS ダイアログの回帰である。fixture の `/api/me`、Library、TTS 一覧は画面回帰用の固定応答であり、実 Minecraft クライアント、実 Provider、実 PCM 再生はこの検証に含めない。
+`node e2e/speech-admin-browser.mjs` はテスト専用ループバック fixture（`SpeechAdminBrowserFixture`）上で実 `SpeechAdminApiHandler`、`ManagementState`、`SpeechCatalog`、`PronunciationDictionary`、`SpeechAudioAssetStore` を使い、ヘッドレス Chrome を CDP で操作して 15 ステップすべてに成功した。確認範囲は Viewer／Editor／Reviewer／兼任者／Manager／OP の表示・操作差、別組織の非表示と非干渉、Public と ARCHIVED の制限、空 scope での正規形 ID 新規作成、編集→提出→却下→再編集→承認、旧 revision と旧 generation の競合拒否と入力保持、A→B→A 差し替え後の旧審査拒否、複数資源を持つ組織からの除名後の 404 による全可視範囲更新、403 権限失効時の再取得と非表示化、権限再取得の遅延・失敗中の旧一覧非表示、遅延保存応答と別編集ダイアログの隔離、並行要求中の 401 セッション失効、試聴の遅延読み込み、連打・切替・画面終了時の中断と解放、未承認音源の試聴拒否、scope 切替中の遅延応答破棄、静的 Library 表示と既存 TTS ダイアログの回帰である。fixture の `/api/me`、Library、TTS 一覧は画面回帰用の固定応答である。
+
+実 Minecraft クライアントの `integration` シナリオ（固定 VOICEVOX 互換 Provider、Forge・Fabric、Node.js 24.11.1、Java 17/21）にも `speech-admin-api-and-preview-over-web-rpc` を追加し、実 WebUI→Minecraft Web RPC 経由で `/api/speech/access`、Catalog 登録・審査、発音辞書の作成・編集・提出・審査、非 OP の全体 revision 非公開、承認済み Ogg 試聴と未承認試聴拒否を確認して両ローダーで成功した。
 
 ## 発音版と N の判断事項
 

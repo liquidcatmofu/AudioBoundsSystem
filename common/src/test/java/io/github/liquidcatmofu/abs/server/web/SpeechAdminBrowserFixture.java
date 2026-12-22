@@ -64,6 +64,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Test-only loopback server used by {@code e2e/speech-admin-browser.mjs}. It combines the real
@@ -90,6 +91,11 @@ public final class SpeechAdminBrowserFixture {
     private final Map<String, UUID> sessionTokens = new ConcurrentHashMap<>();
     private final List<RequestRecord> requests = new CopyOnWriteArrayList<>();
     private final Map<String, Long> delayedCatalogScopes = new ConcurrentHashMap<>();
+    private final AtomicReference<Long> delayedAccessMillis = new AtomicReference<>();
+    private final AtomicReference<Integer> failedAccessStatus = new AtomicReference<>();
+    private final AtomicReference<Long> delayedPronunciationSaveMillis = new AtomicReference<>();
+    private final AtomicReference<Long> delayedPreviewMillis = new AtomicReference<>();
+    private final AtomicReference<Long> delayedHistoryMillis = new AtomicReference<>();
     private final AtomicBoolean shutdown = new AtomicBoolean();
     private final CountDownLatch stopped = new CountDownLatch(1);
     private final SpeechAdminApiHandler speechHandler;
@@ -245,14 +251,26 @@ public final class SpeechAdminBrowserFixture {
                 String scope = queryParameter(exchange, "scope");
                 String method = exchange.getRequestMethod();
                 if ("GET".equals(method) && path.equals("/api/speech/catalog") && scope != null) {
-                    Long delay = delayedCatalogScopes.remove(scope);
-                    if (delay != null && delay > 0) {
-                        try {
-                            Thread.sleep(delay);
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                        }
+                    sleepFor(delayedCatalogScopes.remove(scope));
+                }
+                if ("GET".equals(method) && path.equals("/api/speech/access")) {
+                    sleepFor(delayedAccessMillis.getAndSet(null));
+                    Integer failure = failedAccessStatus.getAndSet(null);
+                    if (failure != null) {
+                        WebAuthHelper.sendError(exchange, failure, "fixture access failure");
+                        requests.add(new RequestRecord(method, path, "", failure));
+                        return;
                     }
+                }
+                if (("PATCH".equals(method) || "POST".equals(method))
+                        && path.equals("/api/speech/pronunciations")) {
+                    sleepFor(delayedPronunciationSaveMillis.getAndSet(null));
+                }
+                if ("GET".equals(method) && path.endsWith("/preview")) {
+                    sleepFor(delayedPreviewMillis.getAndSet(null));
+                }
+                if ("GET".equals(method) && path.endsWith("/history")) {
+                    sleepFor(delayedHistoryMillis.getAndSet(null));
                 }
                 int status = 500;
                 try {
@@ -339,6 +357,16 @@ public final class SpeechAdminBrowserFixture {
                 String scope = queryParameter(exchange, "scope");
                 long millis = Long.parseLong(queryParameter(exchange, "ms"));
                 delayedCatalogScopes.put(scope, millis);
+            } else if ("delayAccess".equals(name)) {
+                delayedAccessMillis.set(Long.parseLong(queryParameter(exchange, "ms")));
+            } else if ("failAccess".equals(name)) {
+                failedAccessStatus.set(Integer.parseInt(queryParameter(exchange, "status")));
+            } else if ("delayPronunciationSave".equals(name)) {
+                delayedPronunciationSaveMillis.set(Long.parseLong(queryParameter(exchange, "ms")));
+            } else if ("delayPreview".equals(name)) {
+                delayedPreviewMillis.set(Long.parseLong(queryParameter(exchange, "ms")));
+            } else if ("delayHistory".equals(name)) {
+                delayedHistoryMillis.set(Long.parseLong(queryParameter(exchange, "ms")));
             } else if ("shutdown".equals(name)) {
                 response.addProperty("stopping", true);
                 WebAuthHelper.sendJson(exchange, 200, GSON.toJson(response));
@@ -505,6 +533,15 @@ public final class SpeechAdminBrowserFixture {
             return;
         }
         WebAuthHelper.sendError(exchange, 404, "Not Found");
+    }
+
+    private static void sleepFor(Long delay) {
+        if (delay == null || delay <= 0) return;
+        try {
+            Thread.sleep(delay);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static String queryParameter(HttpExchange exchange, String key) {
