@@ -14,6 +14,7 @@ async function api(method, path, body, signal) {
   if (signal) opts.signal = signal;
   const res = await fetch('/api' + path, opts);
   if (res.status === 401) {
+    invalidateOrgSession();
     invalidateSpeechSession();
     showError('セッションが切れています。ゲーム内で /abs ui を再実行してください。');
     return null;
@@ -28,6 +29,7 @@ async function init() {
   me = await meRes.json();
   document.getElementById('player-name').textContent = me.name + (me.isOp ? ' (OP)' : '');
   document.getElementById('btn-speech-admin').hidden = false;
+  document.getElementById('btn-org-admin').hidden = false;
   if (me.isOp) {
     document.getElementById('btn-speakers').hidden = false;
   }
@@ -1786,6 +1788,864 @@ async function responseError(response, fallback) {
   }
 }
 
+// ── Organization / member admin ───────────────────────
+let orgAdminOpen = false;
+let orgAdminState = 'closed'; // closed | loading | ready | failed
+let orgAdminData = null; // { canCreate, organizations, roles }
+let orgAdminSequence = 0;
+let orgAdminAbortController = null;
+const orgRequestControllers = new Set();
+let selectedOrgId = null;
+let selectedOrgMembers = null; // { organizationId, members }
+let orgMembersState = 'none'; // none | loading | ready | failed
+let orgMembersSequence = 0;
+let orgMembersAbortController = null;
+let orgArchivePending = null; // { organizationId, token, reason, expiresAt }
+let orgCreateSaving = false;
+let orgMemberAddSaving = false;
+let orgArchiveBusy = false;
+
+function setOrgAdminError(message) {
+  const element = document.getElementById('org-admin-error');
+  if (!element) return;
+  element.textContent = message || '';
+  element.hidden = !message;
+}
+
+function abortOrgRequests() {
+  if (orgAdminAbortController) {
+    const controller = orgAdminAbortController;
+    orgAdminAbortController = null;
+    try { controller.abort(); } catch (_) { /* ignore */ }
+  }
+  if (orgMembersAbortController) {
+    const controller = orgMembersAbortController;
+    orgMembersAbortController = null;
+    try { controller.abort(); } catch (_) { /* ignore */ }
+  }
+  const controllers = [...orgRequestControllers];
+  orgRequestControllers.clear();
+  controllers.forEach(controller => {
+    try { controller.abort(); } catch (_) { /* ignore */ }
+  });
+}
+
+async function orgFetch(method, path, body, controller) {
+  if (controller) {
+    try {
+      return await api(method, path, body, controller.signal);
+    } catch (error) {
+      if (error.name === 'AbortError') return null;
+      throw error;
+    }
+  }
+  const active = new AbortController();
+  orgRequestControllers.add(active);
+  try {
+    return await api(method, path, body, active.signal);
+  } catch (error) {
+    if (error.name === 'AbortError') return null;
+    throw error;
+  } finally {
+    orgRequestControllers.delete(active);
+  }
+}
+
+function orgRoleCheckbox(role, checked) {
+  const label = document.createElement('label');
+  label.className = 'role-check';
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.value = role.role;
+  input.checked = Boolean(checked);
+  input.dataset.role = role.role;
+  const text = document.createElement('span');
+  text.textContent = role.role;
+  label.append(input, text);
+  return label;
+}
+
+function currentOrg() {
+  if (!orgAdminData || !selectedOrgId) return null;
+  return orgAdminData.organizations.find(organization => organization.id === selectedOrgId) || null;
+}
+
+function clearOrgAddMemberDraft() {
+  const uuid = document.getElementById('org-member-add-uuid');
+  if (uuid) uuid.value = '';
+  const roles = document.getElementById('org-member-add-roles');
+  if (roles) roles.querySelectorAll('input[type=checkbox]').forEach(input => { input.checked = false; });
+}
+
+function invalidateOrgSession() {
+  orgAdminSequence++;
+  orgMembersSequence++;
+  orgAdminOpen = false;
+  orgAdminState = 'closed';
+  orgAdminData = null;
+  selectedOrgId = null;
+  selectedOrgMembers = null;
+  orgMembersState = 'none';
+  orgArchivePending = null;
+  orgCreateSaving = false;
+  orgMemberAddSaving = false;
+  orgArchiveBusy = false;
+  abortOrgRequests();
+  const overlay = document.getElementById('org-admin-overlay');
+  if (overlay) overlay.hidden = true;
+  for (const id of ['org-list', 'org-detail', 'org-members-list', 'org-roles-list']) {
+    const element = document.getElementById(id);
+    if (element) element.replaceChildren();
+  }
+  for (const id of ['org-create-section', 'org-detail-section', 'org-archive-request',
+    'org-archive-pending', 'org-archive-none', 'org-members-section', 'org-member-add',
+    'org-list-empty', 'org-members-empty']) {
+    const element = document.getElementById(id);
+    if (element) element.hidden = true;
+  }
+  setOrgAdminError('');
+}
+
+function updateOrgAdminControls() {
+  const ready = orgAdminOpen && orgAdminState === 'ready' && orgAdminData != null;
+  const refresh = document.getElementById('btn-org-admin-refresh');
+  if (refresh) refresh.disabled = !orgAdminOpen;
+  const createId = document.getElementById('org-create-id');
+  const createName = document.getElementById('org-create-name');
+  const createButton = document.getElementById('btn-org-create');
+  if (createId) createId.disabled = !ready || !orgAdminData.canCreate || orgCreateSaving;
+  if (createName) createName.disabled = !ready || !orgAdminData.canCreate || orgCreateSaving;
+  if (createButton) createButton.disabled = !ready || !orgAdminData.canCreate || orgCreateSaving;
+  const addUuid = document.getElementById('org-member-add-uuid');
+  const addButton = document.getElementById('btn-org-member-add');
+  const org = currentOrg();
+  const canSet = ready && org?.canSetMembers === true;
+  if (addUuid) addUuid.disabled = !canSet || orgMemberAddSaving;
+  if (addButton) addButton.disabled = !canSet || orgMemberAddSaving;
+  const addRoles = document.getElementById('org-member-add-roles');
+  if (addRoles) addRoles.querySelectorAll('input[type=checkbox]').forEach(input => {
+    input.disabled = !canSet || orgMemberAddSaving;
+  });
+  const requestArchive = document.getElementById('btn-org-archive-request');
+  const requestReason = document.getElementById('org-archive-reason');
+  if (requestArchive) requestArchive.disabled = !ready || org?.canArchive !== true || orgArchiveBusy;
+  if (requestReason) requestReason.disabled = !ready || org?.canArchive !== true || orgArchiveBusy;
+  const confirmArchive = document.getElementById('btn-org-archive-confirm');
+  if (confirmArchive) confirmArchive.disabled = !ready || orgArchiveBusy
+    || !orgArchivePending || orgArchivePending.organizationId !== selectedOrgId;
+}
+
+function renderOrgAddRoleChecks() {
+  const container = document.getElementById('org-member-add-roles');
+  if (!container || !orgAdminData) return;
+  const checked = new Set(Array.from(container.querySelectorAll('input[type=checkbox]:checked'))
+    .map(input => input.value));
+  container.replaceChildren();
+  orgAdminData.roles.forEach(role => {
+    container.append(orgRoleCheckbox(role, checked.has(role.role)));
+  });
+}
+
+function renderOrgList() {
+  const list = document.getElementById('org-list');
+  const empty = document.getElementById('org-list-empty');
+  if (!list) return;
+  list.replaceChildren();
+  const organizations = orgAdminData?.organizations || [];
+  if (empty) {
+    empty.hidden = organizations.length !== 0;
+    empty.textContent = orgAdminState === 'loading' ? '読み込み中...' : '表示できる組織がありません。';
+  }
+  organizations.forEach(organization => {
+    const row = document.createElement('div');
+    row.className = 'audio-row org-row';
+    row.dataset.orgId = organization.id;
+    if (organization.id === selectedOrgId) row.classList.add('org-row-selected');
+    const info = document.createElement('div');
+    info.className = 'audio-info';
+    info.append(
+      makeElement('div', 'audio-name', organization.displayName),
+      makeElement('div', 'audio-meta', `ID: ${organization.id} / ${organization.status}`),
+      makeElement('div', 'audio-meta',
+        `自身のロール: ${(organization.roles || []).length ? organization.roles.join(', ') : 'なし'}`)
+    );
+    const actions = document.createElement('div');
+    actions.className = 'admin-item-actions';
+    const open = makeElement('button', 'btn btn-ghost btn-sm', '詳細を開く');
+    open.dataset.orgAction = 'select';
+    open.disabled = orgAdminState !== 'ready';
+    open.addEventListener('click', () => selectOrganization(organization.id));
+    actions.append(open);
+    row.append(info, actions);
+    list.append(row);
+  });
+}
+
+function renderOrgRoles() {
+  const list = document.getElementById('org-roles-list');
+  if (!list) return;
+  list.replaceChildren();
+  (orgAdminData?.roles || []).forEach(role => {
+    const row = document.createElement('div');
+    row.className = 'audio-row org-role-item';
+    row.dataset.role = role.role;
+    const info = document.createElement('div');
+    info.className = 'audio-info';
+    info.append(
+      makeElement('div', 'audio-name', role.role),
+      makeElement('div', 'audio-meta', `権限: ${(role.permissions || []).join(', ')}`)
+    );
+    row.append(info);
+    list.append(row);
+  });
+}
+
+function renderOrgMembers() {
+  const list = document.getElementById('org-members-list');
+  const empty = document.getElementById('org-members-empty');
+  if (!list) return;
+  list.replaceChildren();
+  const org = currentOrg();
+  if (orgMembersState === 'loading') {
+    if (empty) empty.hidden = true;
+    list.append(makeElement('p', 'hint', 'メンバーを読み込み中...'));
+    return;
+  }
+  if (orgMembersState === 'failed') {
+    if (empty) empty.hidden = true;
+    list.append(makeElement('p', 'hint', 'メンバー一覧を取得できませんでした。'));
+    return;
+  }
+  const members = selectedOrgMembers?.organizationId === selectedOrgId
+    ? (selectedOrgMembers.members || []) : [];
+  if (empty) {
+    empty.hidden = members.length !== 0;
+    empty.textContent = 'メンバーがいません。';
+  }
+  members.forEach(member => {
+    const row = document.createElement('div');
+    row.className = 'audio-row org-member-row';
+    row.dataset.playerUuid = member.playerUuid;
+    const info = document.createElement('div');
+    info.className = 'audio-info';
+    info.append(
+      makeElement('div', 'audio-name mono', member.playerUuid),
+      makeElement('div', 'audio-meta',
+        `現在のロール集合: ${(member.roles || []).join(', ') || 'なし'}`)
+    );
+    const roleChecks = document.createElement('div');
+    roleChecks.className = 'role-checks';
+    const canSet = org?.canSetMembers === true;
+    (orgAdminData?.roles || []).forEach(role => {
+      const checkbox = orgRoleCheckbox(role, (member.roles || []).includes(role.role));
+      const input = checkbox.querySelector('input');
+      input.disabled = !canSet;
+      roleChecks.append(checkbox);
+    });
+    info.append(roleChecks);
+    const actions = document.createElement('div');
+    actions.className = 'speech-actions-stack org-member-actions';
+    const expectedRoles = [...(member.roles || [])].sort();
+    if (canSet) {
+      const save = makeElement('button', 'btn btn-primary btn-sm org-member-save', 'ロール集合を保存');
+      save.dataset.memberAction = 'save';
+      save.addEventListener('click', () => saveMemberRoles(
+        selectedOrgId, member.playerUuid, expectedRoles, row));
+      actions.append(save);
+    }
+    if (org?.canRemoveMembers === true) {
+      const reason = document.createElement('input');
+      reason.className = 'input input-sm org-member-reason';
+      reason.type = 'text';
+      reason.placeholder = '除去理由（任意）';
+      const remove = makeElement('button', 'btn btn-danger btn-sm org-member-remove', '除去');
+      remove.dataset.memberAction = 'remove';
+      remove.addEventListener('click', () => removeMember(
+        selectedOrgId, member.playerUuid, expectedRoles, row));
+      actions.append(reason, remove);
+    }
+    if (!canSet && org?.canRemoveMembers !== true) {
+      actions.append(makeElement('span', 'hint', '閲覧のみ'));
+    }
+    row.append(info, actions);
+    list.append(row);
+  });
+}
+
+function renderOrgDetail() {
+  const section = document.getElementById('org-detail-section');
+  const detail = document.getElementById('org-detail');
+  if (!section || !detail) return;
+  const org = currentOrg();
+  if (!org || orgAdminState !== 'ready') {
+    section.hidden = true;
+    detail.replaceChildren();
+    for (const id of ['org-archive-request', 'org-archive-pending', 'org-archive-none',
+      'org-members-section']) {
+      const element = document.getElementById(id);
+      if (element) element.hidden = true;
+    }
+    return;
+  }
+  section.hidden = false;
+  detail.replaceChildren();
+  detail.append(
+    makeElement('div', 'audio-name', org.displayName),
+    makeElement('div', 'audio-meta mono', `組織 ID: ${org.id}`),
+    makeElement('div', 'audio-meta', `ライフサイクル状態: ${org.status}`),
+    makeElement('div', 'audio-meta',
+      `自身の所属ロール: ${(org.roles || []).length ? org.roles.join(', ') : 'なし'}`),
+    makeElement('div', 'audio-meta',
+      `メンバー管理: ${org.canManageMembers ? '可' : '不可'} / ロール設定: ${org.canSetMembers ? '可' : '不可'} / 除去: ${org.canRemoveMembers ? '可' : '不可'}`)
+  );
+  const archiveNone = document.getElementById('org-archive-none');
+  const archiveRequest = document.getElementById('org-archive-request');
+  const archivePending = document.getElementById('org-archive-pending');
+  const pendingForOrg = orgArchivePending && orgArchivePending.organizationId === org.id;
+  if (archiveNone) {
+    archiveNone.hidden = org.canArchive || pendingForOrg;
+    archiveNone.textContent = org.canArchive ? '' : `アーカイブ操作は利用できません（状態: ${org.status}）。`;
+  }
+  if (archiveRequest) archiveRequest.hidden = !org.canArchive || Boolean(pendingForOrg);
+  if (archivePending) {
+    archivePending.hidden = !pendingForOrg;
+    const pendingInfo = document.getElementById('org-archive-pending-info');
+    if (pendingInfo) {
+      pendingInfo.textContent = pendingForOrg
+        ? `対象: ${org.id} / 理由: ${orgArchivePending.reason} / 有効期限: ${orgArchivePending.expiresAt}`
+        : '';
+    }
+  }
+  const membersSection = document.getElementById('org-members-section');
+  const memberAdd = document.getElementById('org-member-add');
+  if (membersSection) membersSection.hidden = !org.canManageMembers;
+  if (memberAdd) memberAdd.hidden = !org.canSetMembers;
+  if (org.canManageMembers) renderOrgMembers();
+  updateOrgAdminControls();
+}
+
+function renderOrgAdmin() {
+  const createSection = document.getElementById('org-create-section');
+  if (createSection) createSection.hidden = !(orgAdminData?.canCreate === true);
+  renderOrgList();
+  renderOrgRoles();
+  renderOrgAddRoleChecks();
+  renderOrgDetail();
+  updateOrgAdminControls();
+}
+
+function showOrgAdminLoading() {
+  const list = document.getElementById('org-list');
+  const empty = document.getElementById('org-list-empty');
+  if (list) list.textContent = '';
+  if (empty) { empty.hidden = false; empty.textContent = '読み込み中...'; }
+  const detailSection = document.getElementById('org-detail-section');
+  if (detailSection) detailSection.hidden = true;
+  const detail = document.getElementById('org-detail');
+  if (detail) detail.replaceChildren();
+  const membersSection = document.getElementById('org-members-section');
+  if (membersSection) membersSection.hidden = true;
+  const membersList = document.getElementById('org-members-list');
+  if (membersList) membersList.replaceChildren();
+  const rolesList = document.getElementById('org-roles-list');
+  if (rolesList) rolesList.replaceChildren();
+  const createSection = document.getElementById('org-create-section');
+  if (createSection) createSection.hidden = true;
+  updateOrgAdminControls();
+}
+
+async function openOrgAdmin() {
+  const overlay = document.getElementById('org-admin-overlay');
+  if (overlay) overlay.hidden = false;
+  orgAdminOpen = true;
+  await refreshOrgAdmin();
+}
+
+function closeOrgAdmin() {
+  orgAdminOpen = false;
+  orgAdminState = 'closed';
+  orgAdminSequence++;
+  orgMembersSequence++;
+  abortOrgRequests();
+  const overlay = document.getElementById('org-admin-overlay');
+  if (overlay) overlay.hidden = true;
+  orgAdminData = null;
+  selectedOrgId = null;
+  selectedOrgMembers = null;
+  orgMembersState = 'none';
+  orgArchivePending = null;
+  orgCreateSaving = false;
+  orgMemberAddSaving = false;
+  orgArchiveBusy = false;
+  for (const id of ['org-list', 'org-detail', 'org-members-list', 'org-roles-list']) {
+    const element = document.getElementById(id);
+    if (element) element.replaceChildren();
+  }
+  for (const id of ['org-create-section', 'org-detail-section', 'org-archive-request',
+    'org-archive-pending', 'org-archive-none', 'org-members-section', 'org-member-add',
+    'org-list-empty', 'org-members-empty']) {
+    const element = document.getElementById(id);
+    if (element) element.hidden = true;
+  }
+  setOrgAdminError('');
+}
+
+async function refreshOrgAdmin(options = {}) {
+  if (!orgAdminOpen) return false;
+  const preferred = Object.prototype.hasOwnProperty.call(options, 'preferredOrgId')
+    ? options.preferredOrgId : selectedOrgId;
+  const seq = ++orgAdminSequence;
+  orgMembersSequence++;
+  abortOrgRequests();
+  orgAdminState = 'loading';
+  orgAdminData = null;
+  selectedOrgId = preferred;
+  selectedOrgMembers = null;
+  orgMembersState = 'none';
+  orgArchivePending = null;
+  showOrgAdminLoading();
+  if (!options.preserveError) setOrgAdminError('');
+  const controller = new AbortController();
+  orgAdminAbortController = controller;
+  let listRes;
+  let rolesRes;
+  try {
+    [listRes, rolesRes] = await Promise.all([
+      orgFetch('GET', '/organizations', undefined, controller),
+      orgFetch('GET', '/organizations/roles', undefined, controller)
+    ]);
+  } catch (_) {
+    if (orgAdminAbortController === controller) orgAdminAbortController = null;
+    if (seq === orgAdminSequence && orgAdminOpen) failOrgAdminState('組織一覧を取得できませんでした。');
+    return false;
+  }
+  if (orgAdminAbortController === controller) orgAdminAbortController = null;
+  if (seq !== orgAdminSequence || !orgAdminOpen) return false;
+  if (!listRes || !rolesRes) return false;
+  if (!listRes.ok || !rolesRes.ok) {
+    const failed = !listRes.ok ? listRes : rolesRes;
+    failOrgAdminState(await responseError(failed, '組織一覧を取得できませんでした。'));
+    return false;
+  }
+  let listData;
+  let rolesData;
+  try {
+    [listData, rolesData] = await Promise.all([listRes.json(), rolesRes.json()]);
+  } catch (_) {
+    failOrgAdminState('組織一覧を取得できませんでした。');
+    return false;
+  }
+  if (seq !== orgAdminSequence || !orgAdminOpen) return false;
+  const organizations = Array.isArray(listData?.organizations) ? listData.organizations : [];
+  orgAdminData = {
+    canCreate: listData?.canCreate === true,
+    organizations,
+    roles: Array.isArray(rolesData?.roles) ? rolesData.roles : []
+  };
+  orgAdminState = 'ready';
+  if (selectedOrgId && !organizations.some(organization => organization.id === selectedOrgId)) {
+    selectedOrgId = null;
+  }
+  renderOrgAdmin();
+  const selected = currentOrg();
+  if (selected && selected.canManageMembers === true) {
+    await loadOrgMembers(selected.id);
+  }
+  return true;
+}
+
+function failOrgAdminState(message) {
+  orgAdminState = 'failed';
+  orgAdminData = null;
+  selectedOrgId = null;
+  selectedOrgMembers = null;
+  orgMembersState = 'none';
+  const list = document.getElementById('org-list');
+  if (list) list.replaceChildren();
+  const empty = document.getElementById('org-list-empty');
+  if (empty) { empty.hidden = false; empty.textContent = '取得できませんでした。'; }
+  const detailSection = document.getElementById('org-detail-section');
+  if (detailSection) detailSection.hidden = true;
+  const rolesList = document.getElementById('org-roles-list');
+  if (rolesList) rolesList.replaceChildren();
+  const createSection = document.getElementById('org-create-section');
+  if (createSection) createSection.hidden = true;
+  updateOrgAdminControls();
+  setOrgAdminError(message);
+}
+
+async function refreshAfterOrgAccessChange(message, options = {}) {
+  const preferred = Object.prototype.hasOwnProperty.call(options, 'preferredOrgId')
+    ? options.preferredOrgId : selectedOrgId;
+  const base = message || '操作できませんでした。';
+  const ok = await refreshOrgAdmin({ preferredOrgId: preferred, preserveError: true });
+  if (!orgAdminOpen) return;
+  const text = ok
+    ? `${base} 権限と表示内容を再確認しました。`
+    : `${base} 権限と表示内容を再取得できませんでした。`;
+  setOrgAdminError(text);
+}
+
+async function selectOrganization(orgId) {
+  if (!orgAdminOpen || orgAdminState !== 'ready' || !orgAdminData) return;
+  const org = orgAdminData.organizations.find(organization => organization.id === orgId);
+  if (!org) return;
+  if (selectedOrgId !== orgId) {
+    selectedOrgId = orgId;
+    selectedOrgMembers = null;
+    orgMembersState = 'none';
+    orgArchivePending = null;
+    orgMembersSequence++;
+  }
+  renderOrgList();
+  renderOrgDetail();
+  if (org.canManageMembers === true) await loadOrgMembers(orgId);
+}
+
+async function loadOrgMembers(orgId) {
+  if (!orgAdminOpen || orgAdminState !== 'ready' || !orgAdminData) return false;
+  const org = orgAdminData.organizations.find(organization => organization.id === orgId);
+  if (!org || org.canManageMembers !== true) {
+    orgMembersState = 'none';
+    selectedOrgMembers = null;
+    renderOrgMembers();
+    return false;
+  }
+  if (selectedOrgId !== orgId) return false;
+  const seq = ++orgMembersSequence;
+  if (orgMembersAbortController) {
+    try { orgMembersAbortController.abort(); } catch (_) { /* ignore */ }
+  }
+  const controller = new AbortController();
+  orgMembersAbortController = controller;
+  orgMembersState = 'loading';
+  selectedOrgMembers = null;
+  renderOrgMembers();
+  let res;
+  try {
+    res = await orgFetch('GET',
+      `/organizations/${encodeURIComponent(orgId)}/members`, undefined, controller);
+  } catch (_) {
+    if (orgMembersAbortController === controller) orgMembersAbortController = null;
+    if (seq === orgMembersSequence && orgAdminOpen && selectedOrgId === orgId) {
+      orgMembersState = 'failed';
+      renderOrgDetail();
+      setOrgAdminError('メンバー一覧を取得できませんでした。');
+    }
+    return false;
+  }
+  if (orgMembersAbortController === controller) orgMembersAbortController = null;
+  if (seq !== orgMembersSequence || !orgAdminOpen || selectedOrgId !== orgId
+      || orgAdminState !== 'ready' || !res) return false;
+  if (res.status === 403 || res.status === 404) {
+    orgMembersState = 'none';
+    await refreshAfterOrgAccessChange(
+      await accessChangeMessage(res, 'メンバー一覧を取得する権限がありません。'),
+      { preferredOrgId: orgId });
+    return false;
+  }
+  if (!res.ok) {
+    orgMembersState = 'failed';
+    renderOrgDetail();
+    setOrgAdminError(await responseError(res, 'メンバー一覧を取得できませんでした。'));
+    return false;
+  }
+  let data;
+  try { data = await res.json(); } catch (_) {
+    if (seq === orgMembersSequence && orgAdminOpen && selectedOrgId === orgId) {
+      orgMembersState = 'failed';
+      renderOrgDetail();
+      setOrgAdminError('メンバー一覧を取得できませんでした。');
+    }
+    return false;
+  }
+  if (seq !== orgMembersSequence || !orgAdminOpen || selectedOrgId !== orgId
+      || orgAdminState !== 'ready') return false;
+  selectedOrgMembers = {
+    organizationId: orgId,
+    members: Array.isArray(data?.members) ? data.members : []
+  };
+  orgMembersState = 'ready';
+  renderOrgDetail();
+  return true;
+}
+
+async function createOrganization() {
+  if (!orgAdminOpen || orgAdminState !== 'ready' || !orgAdminData?.canCreate || orgCreateSaving) return;
+  const id = document.getElementById('org-create-id').value.trim();
+  const displayName = document.getElementById('org-create-name').value.trim();
+  if (!id || !displayName) {
+    setOrgAdminError('組織 ID と表示名を入力してください。');
+    return;
+  }
+  const seq = orgAdminSequence;
+  orgCreateSaving = true;
+  updateOrgAdminControls();
+  let res;
+  try {
+    res = await orgFetch('POST', '/organizations', { id, displayName });
+  } catch (_) {
+    if (orgAdminOpen && seq === orgAdminSequence) setOrgAdminError('組織を作成できませんでした。');
+    res = null;
+  } finally {
+    orgCreateSaving = false;
+    updateOrgAdminControls();
+  }
+  if (!res) return;
+  if (!orgAdminOpen || seq !== orgAdminSequence) return;
+  if (res.status === 403 || res.status === 404) {
+    await refreshAfterOrgAccessChange(await accessChangeMessage(res, '組織を作成する権限がありません。'),
+      { preferredOrgId: selectedOrgId });
+    return;
+  }
+  if (!res.ok) {
+    setOrgAdminError(await responseError(res, '組織を作成できませんでした。'));
+    return;
+  }
+  let createdId = id;
+  try { createdId = (await res.json()).id || id; } catch (_) { /* use input id */ }
+  document.getElementById('org-create-id').value = '';
+  document.getElementById('org-create-name').value = '';
+  setOrgAdminError('');
+  await refreshOrgAdmin({ preferredOrgId: createdId });
+}
+
+async function addOrganizationMember() {
+  if (!orgAdminOpen || orgAdminState !== 'ready' || orgMemberAddSaving) return;
+  const org = currentOrg();
+  if (!org || org.canSetMembers !== true) return;
+  const uuid = document.getElementById('org-member-add-uuid').value.trim();
+  const roleChecks = document.getElementById('org-member-add-roles');
+  const roles = Array.from(roleChecks.querySelectorAll('input[type=checkbox]:checked'))
+    .map(input => input.value);
+  if (!uuid) {
+    setOrgAdminError('追加するプレイヤーの UUID を入力してください。');
+    return;
+  }
+  if (roles.length === 0) {
+    setOrgAdminError('設定するロール集合を1つ以上選択してください。');
+    return;
+  }
+  const orgId = org.id;
+  const seq = orgAdminSequence;
+  orgMemberAddSaving = true;
+  updateOrgAdminControls();
+  let res;
+  try {
+    res = await orgFetch('POST',
+      `/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(uuid)}`,
+      { roles, expectedRoles: [] });
+  } catch (_) {
+    if (orgAdminOpen && seq === orgAdminSequence) setOrgAdminError('メンバーを追加できませんでした。');
+    res = null;
+  } finally {
+    orgMemberAddSaving = false;
+    updateOrgAdminControls();
+  }
+  if (!res) return;
+  if (!orgAdminOpen || seq !== orgAdminSequence) return;
+  if (res.status === 409) {
+    setOrgAdminError('メンバーが既に存在するか、状態が変更されました。最新の情報を確認してください。');
+    return;
+  }
+  if (res.status === 403 || res.status === 404) {
+    await refreshAfterOrgAccessChange(await accessChangeMessage(res, 'メンバーを追加する権限がありません。'),
+      { preferredOrgId: orgId });
+    return;
+  }
+  if (!res.ok) {
+    setOrgAdminError(await responseError(res, 'メンバーを追加できませんでした。'));
+    return;
+  }
+  clearOrgAddMemberDraft();
+  setOrgAdminError('');
+  await refreshOrgAdmin({ preferredOrgId: orgId });
+}
+
+async function saveMemberRoles(orgId, playerUuid, expectedRoles, row) {
+  if (!orgAdminOpen || orgAdminState !== 'ready' || !orgAdminData) return;
+  const org = orgAdminData.organizations.find(organization => organization.id === orgId);
+  if (!org || org.canSetMembers !== true || selectedOrgId !== orgId) return;
+  const roles = Array.from(row.querySelectorAll('.role-checks input[type=checkbox]:checked'))
+    .map(input => input.value);
+  if (roles.length === 0) {
+    setOrgAdminError('設定するロール集合を1つ以上選択してください。');
+    return;
+  }
+  const seq = orgAdminSequence;
+  const memberSeq = orgMembersSequence;
+  row.querySelectorAll('button, input').forEach(element => { element.disabled = true; });
+  let res;
+  try {
+    res = await orgFetch('POST',
+      `/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(playerUuid)}`,
+      { roles, expectedRoles });
+  } catch (_) {
+    if (orgAdminOpen && seq === orgAdminSequence) setOrgAdminError('メンバーのロール集合を保存できませんでした。');
+    res = null;
+  } finally {
+    if (row.isConnected) row.querySelectorAll('button, input').forEach(element => { element.disabled = false; });
+  }
+  if (!res) return;
+  if (!orgAdminOpen || seq !== orgAdminSequence || memberSeq !== orgMembersSequence
+      || selectedOrgId !== orgId) return;
+  if (res.status === 409) {
+    setOrgAdminError('メンバーのロール集合が変更されました。最新の情報を確認してから再試行してください。');
+    return;
+  }
+  if (res.status === 403 || res.status === 404) {
+    await refreshAfterOrgAccessChange(await accessChangeMessage(res, 'メンバーを変更する権限がありません。'),
+      { preferredOrgId: orgId });
+    return;
+  }
+  if (!res.ok) {
+    setOrgAdminError(await responseError(res, 'メンバーのロール集合を保存できませんでした。'));
+    return;
+  }
+  setOrgAdminError('');
+  await refreshOrgAdmin({ preferredOrgId: orgId });
+}
+
+async function removeMember(orgId, playerUuid, expectedRoles, row) {
+  if (!orgAdminOpen || orgAdminState !== 'ready' || !orgAdminData) return;
+  const org = orgAdminData.organizations.find(organization => organization.id === orgId);
+  if (!org || org.canRemoveMembers !== true || selectedOrgId !== orgId) return;
+  const reasonInput = row.querySelector('.org-member-reason');
+  const body = { expectedRoles };
+  const reason = reasonInput ? reasonInput.value.trim() : '';
+  if (reason) body.reason = reason;
+  const seq = orgAdminSequence;
+  const memberSeq = orgMembersSequence;
+  row.querySelectorAll('button, input').forEach(element => { element.disabled = true; });
+  let res;
+  try {
+    res = await orgFetch('DELETE',
+      `/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(playerUuid)}`, body);
+  } catch (_) {
+    if (orgAdminOpen && seq === orgAdminSequence) setOrgAdminError('メンバーを除去できませんでした。');
+    res = null;
+  } finally {
+    if (row.isConnected) row.querySelectorAll('button, input').forEach(element => { element.disabled = false; });
+  }
+  if (!res) return;
+  if (!orgAdminOpen || seq !== orgAdminSequence || memberSeq !== orgMembersSequence
+      || selectedOrgId !== orgId) return;
+  if (res.status === 409) {
+    setOrgAdminError('メンバーのロール集合が変更されました。最新の情報を確認してから再試行してください。');
+    return;
+  }
+  if (res.status === 403 || res.status === 404) {
+    await refreshAfterOrgAccessChange(await accessChangeMessage(res, 'メンバーを除去する権限がありません。'),
+      { preferredOrgId: orgId });
+    return;
+  }
+  if (!res.ok) {
+    setOrgAdminError(await responseError(res, 'メンバーを除去できませんでした。'));
+    return;
+  }
+  setOrgAdminError('');
+  await refreshOrgAdmin({ preferredOrgId: orgId });
+}
+
+async function requestOrganizationArchive() {
+  if (!orgAdminOpen || orgAdminState !== 'ready' || orgArchiveBusy) return;
+  const org = currentOrg();
+  if (!org || org.canArchive !== true) return;
+  const reason = document.getElementById('org-archive-reason').value.trim();
+  if (!reason) {
+    setOrgAdminError('アーカイブ理由を入力してください。');
+    return;
+  }
+  const orgId = org.id;
+  const seq = orgAdminSequence;
+  orgArchiveBusy = true;
+  updateOrgAdminControls();
+  let res;
+  try {
+    res = await orgFetch('POST',
+      `/organizations/${encodeURIComponent(orgId)}/archive/request`, { reason });
+  } catch (_) {
+    if (orgAdminOpen && seq === orgAdminSequence) setOrgAdminError('アーカイブ確認を要求できませんでした。');
+    res = null;
+  } finally {
+    orgArchiveBusy = false;
+    updateOrgAdminControls();
+  }
+  if (!res) return;
+  if (!orgAdminOpen || seq !== orgAdminSequence || selectedOrgId !== orgId) return;
+  if (res.status === 403 || res.status === 404) {
+    await refreshAfterOrgAccessChange(await accessChangeMessage(res, '組織をアーカイブする権限がありません。'),
+      { preferredOrgId: orgId });
+    return;
+  }
+  if (!res.ok) {
+    setOrgAdminError(await responseError(res, 'アーカイブ確認を要求できませんでした。'));
+    return;
+  }
+  let data;
+  try { data = await res.json(); } catch (_) {
+    setOrgAdminError('アーカイブ確認応答を読み取れませんでした。');
+    return;
+  }
+  if (!data?.token || !data?.expiresAt) {
+    setOrgAdminError('アーカイブ確認応答が不足しています。');
+    return;
+  }
+  orgArchivePending = {
+    organizationId: orgId,
+    token: data.token,
+    reason: data.reason || reason,
+    expiresAt: data.expiresAt
+  };
+  setOrgAdminError('');
+  renderOrgDetail();
+}
+
+async function confirmOrganizationArchive() {
+  if (!orgAdminOpen || orgAdminState !== 'ready' || orgArchiveBusy) return;
+  const org = currentOrg();
+  if (!org || !orgArchivePending || orgArchivePending.organizationId !== org.id) return;
+  const orgId = org.id;
+  const token = orgArchivePending.token;
+  const seq = orgAdminSequence;
+  orgArchiveBusy = true;
+  updateOrgAdminControls();
+  let res;
+  try {
+    res = await orgFetch('POST',
+      `/organizations/${encodeURIComponent(orgId)}/archive/confirm`, { token });
+  } catch (_) {
+    if (orgAdminOpen && seq === orgAdminSequence) setOrgAdminError('組織をアーカイブできませんでした。');
+    res = null;
+  } finally {
+    orgArchiveBusy = false;
+    updateOrgAdminControls();
+  }
+  if (!res) return;
+  if (!orgAdminOpen || seq !== orgAdminSequence || selectedOrgId !== orgId) return;
+  if (res.status === 403 || res.status === 404) {
+    orgArchivePending = null;
+    await refreshAfterOrgAccessChange(await accessChangeMessage(res, '組織をアーカイブする権限がありません。'),
+      { preferredOrgId: orgId });
+    return;
+  }
+  if (res.status === 409) {
+    orgArchivePending = null;
+    renderOrgDetail();
+    setOrgAdminError('アーカイブ確認の有効期限が切れたか、状態が変更されました。必要なら再要求してください。');
+    return;
+  }
+  if (!res.ok) {
+    orgArchivePending = null;
+    renderOrgDetail();
+    setOrgAdminError(await responseError(res, '組織をアーカイブできませんでした。'));
+    return;
+  }
+  orgArchivePending = null;
+  setOrgAdminError('');
+  await refreshOrgAdmin({ preferredOrgId: orgId });
+}
+
 // ── event bindings ─────────────────────────────────────
 document.getElementById('btn-new-folder').addEventListener('click', openDialog);
 document.getElementById('btn-settings').addEventListener('click', () => { settingsOpen = !settingsOpen; render(); });
@@ -1832,6 +2692,16 @@ document.getElementById('picker-overlay').addEventListener('click', e => {
   if (e.target === e.currentTarget) closePickerOverlay();
 });
 document.getElementById('btn-speech-admin').addEventListener('click', openSpeechAdmin);
+document.getElementById('btn-org-admin').addEventListener('click', openOrgAdmin);
+document.getElementById('btn-org-admin-refresh').addEventListener('click', () => refreshOrgAdmin());
+document.getElementById('btn-org-admin-close').addEventListener('click', closeOrgAdmin);
+document.getElementById('org-admin-overlay').addEventListener('click', e => {
+  if (e.target === e.currentTarget) closeOrgAdmin();
+});
+document.getElementById('btn-org-create').addEventListener('click', createOrganization);
+document.getElementById('btn-org-member-add').addEventListener('click', addOrganizationMember);
+document.getElementById('btn-org-archive-request').addEventListener('click', requestOrganizationArchive);
+document.getElementById('btn-org-archive-confirm').addEventListener('click', confirmOrganizationArchive);
 document.getElementById('btn-speech-admin-refresh').addEventListener('click', refreshSpeechAdmin);
 document.getElementById('btn-speech-admin-close').addEventListener('click', closeSpeechAdmin);
 document.getElementById('speech-admin-overlay').addEventListener('click', e => {

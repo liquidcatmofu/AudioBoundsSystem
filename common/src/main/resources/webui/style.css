@@ -241,3 +241,22 @@ select.input { cursor: pointer; }
 }
 .seq-delay { width: 64px !important; flex: none !important; text-align: right; }
 .seq-label-inp { flex: 1; }
+
+/* Organization / member admin */
+.org-form-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.org-form-row .input { flex: 1 1 180px; }
+.org-form-column { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.org-detail-card { background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; margin-bottom: 12px; }
+.org-pending { margin: 12px 0; padding: 12px; border: 1px solid var(--danger); border-radius: var(--radius); background: rgba(233, 69, 96, .08); }
+.org-row-selected { border-color: var(--accent2); }
+.org-member-add { margin-top: 16px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); display: flex; flex-direction: column; gap: 8px; }
+.org-member-row { align-items: flex-start; }
+.org-member-row .audio-info { display: flex; flex-direction: column; gap: 6px; }
+.org-member-actions { min-width: 210px; }
+.org-member-reason { width: 180px; }
+.role-checks { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.role-check { display: inline-flex; align-items: center; gap: 4px; font-size: 0.78rem; color: var(--text); cursor: pointer; }
+.role-check input { accent-color: var(--accent2); }
+.org-role-item { padding: 8px 12px; }
+.org-detail-card .audio-meta { word-break: break-all; }
+h4 { font-size: 0.92rem; font-weight: 600; }

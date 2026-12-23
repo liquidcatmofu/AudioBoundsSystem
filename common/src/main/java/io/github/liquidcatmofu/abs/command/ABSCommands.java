@@ -56,7 +56,7 @@ public final class ABSCommands {
             .ofPattern("yyyy-MM-dd HH:mm:ss XXX")
             .withZone(ZoneId.systemDefault());
     private static final OrganizationArchiveConfirmations ARCHIVE_CONFIRMATIONS =
-            new OrganizationArchiveConfirmations();
+            OrganizationArchiveConfirmations.shared();
 
     private ABSCommands() {}
 

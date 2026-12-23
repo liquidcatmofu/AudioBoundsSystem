@@ -26,8 +26,18 @@ public final class OrganizationManagementService implements OrganizationManageme
         return AuthorizationMappings.membership(delegate.setMembership(actor, operator, id, player,
                 roles == null ? null : roles.stream().map(Enum::name).collect(Collectors.toUnmodifiableSet()), now));
     }
+    public OrganizationMembership setMembership(SpeechActorRef actor, boolean operator, OrganizationId id, UUID player, Set<OrganizationRole> roles, Set<OrganizationRole> expectedRoles, Instant now) throws IOException {
+        return AuthorizationMappings.membership(delegate.setMembership(actor, operator, id, player,
+                roles == null ? null : roles.stream().map(Enum::name).collect(Collectors.toUnmodifiableSet()),
+                expectedRoles == null ? null : expectedRoles.stream().map(Enum::name).collect(Collectors.toUnmodifiableSet()),
+                now));
+    }
     public void removeMembership(SpeechActorRef actor, boolean operator, OrganizationId id, UUID player, Instant now, String reason) throws IOException {
         delegate.removeMembership(actor, operator, id, player, now, reason);
+    }
+    public void removeMembership(SpeechActorRef actor, boolean operator, OrganizationId id, UUID player, Instant now, String reason, Set<OrganizationRole> expectedRoles) throws IOException {
+        delegate.removeMembership(actor, operator, id, player, now, reason,
+                expectedRoles == null ? null : expectedRoles.stream().map(Enum::name).collect(Collectors.toUnmodifiableSet()));
     }
     public List<OrganizationMembership> listMemberships(SpeechActorRef actor, boolean operator, OrganizationId id, Instant now) {
         return delegate.listMemberships(actor, operator, id, now).stream().map(AuthorizationMappings::membership).toList();

@@ -191,6 +191,128 @@ export async function integrationScenario(context) {
     h.record({speechAdmin:{approvedKey, pendingKey, previewBytes:ogg.length,
       pronunciationRevision:2, contentHash:entry.contentHash}});
   });
+  await h.check('organization-member-admin-over-web-rpc', async () => {
+    const before = await h.state();
+    const deniedCommand = await h.playerCommand(h.a, 'abs organization create deniedorg Denied');
+    assert((await h.state()).organizations.every(org => org.id !== 'deniedorg'), JSON.stringify(deniedCommand));
+    const deniedCreate = await web.request('/api/organizations', {
+      method:'POST', headers:requestHeaders,
+      body:JSON.stringify({id:'deniedweb', displayName:'Denied Web'})
+    });
+    await expectStatus(deniedCreate, 403);
+    assert((await h.state()).organizations.every(org => org.id !== 'deniedweb'));
+
+    await h.command('abs organization create webteam Web Team');
+    await h.command('abs organization member set webteam PlayerOne MANAGER');
+    const list = await web.request('/api/organizations');
+    await expectStatus(list, 200);
+    const listBody = await list.json();
+    const org = listBody.organizations.find(item => item.id === 'webteam');
+    assert(org?.displayName === 'Web Team' && org.status === 'ACTIVE');
+    assert.deepEqual(org.roles, ['MANAGER']);
+    assert.equal(org.canManageMembers, true);
+    assert.equal(org.canSetMembers, true);
+    assert.equal(org.canArchive, false);
+    assert.equal('revision' in listBody, false);
+
+    const memberId = actor.uuid;
+    const add = await web.request(`/api/organizations/webteam/members/${memberId}`, {
+      method:'POST', headers:requestHeaders,
+      body:JSON.stringify({roles:['MANAGER','EDITOR','VIEWER'], expectedRoles:['MANAGER']})
+    });
+    await expectStatus(add, 200);
+    let persisted = await h.state();
+    let membership = persisted.memberships.find(item =>
+      item.organizationId === 'webteam' && item.playerId === memberId);
+    assert.deepEqual([...membership.roles].sort(), ['EDITOR','MANAGER','VIEWER']);
+    const commandList = await h.command('abs organization member list webteam');
+    assert(commandList.output.some(line => String(line.text ?? line).includes(memberId)),
+      'command must see membership added through Web RPC');
+
+    const change = await web.request(`/api/organizations/webteam/members/${memberId}`, {
+      method:'POST', headers:requestHeaders,
+      body:JSON.stringify({roles:['MANAGER','REVIEWER'], expectedRoles:['EDITOR','MANAGER','VIEWER']})
+    });
+    await expectStatus(change, 200);
+    const omittedExpected = await web.request(`/api/organizations/webteam/members/${memberId}`, {
+      method:'POST', headers:requestHeaders,
+      body:JSON.stringify({roles:['VIEWER']})
+    });
+    await expectStatus(omittedExpected, 400);
+    const invalidExpected = await web.request(`/api/organizations/webteam/members/${memberId}`, {
+      method:'DELETE', headers:requestHeaders,
+      body:JSON.stringify({expectedRoles:'MANAGER'})
+    });
+    await expectStatus(invalidExpected, 400);
+    persisted = await h.state();
+    membership = persisted.memberships.find(item =>
+      item.organizationId === 'webteam' && item.playerId === memberId);
+    assert.deepEqual([...membership.roles].sort(), ['MANAGER','REVIEWER']);
+    const stale = await web.request(`/api/organizations/webteam/members/${memberId}`, {
+      method:'POST', headers:requestHeaders,
+      body:JSON.stringify({roles:['OPERATOR'], expectedRoles:['EDITOR','MANAGER','VIEWER']})
+    });
+    await expectStatus(stale, 409);
+    persisted = await h.state();
+    membership = persisted.memberships.find(item =>
+      item.organizationId === 'webteam' && item.playerId === memberId);
+    assert.deepEqual([...membership.roles].sort(), ['MANAGER','REVIEWER']);
+    const remove = await web.request(`/api/organizations/webteam/members/${memberId}`, {
+      method:'DELETE', headers:requestHeaders,
+      body:JSON.stringify({expectedRoles:['MANAGER','REVIEWER'], reason:'integration removal'})
+    });
+    await expectStatus(remove, 200);
+    persisted = await h.state();
+    assert.equal(persisted.memberships.some(item =>
+      item.organizationId === 'webteam' && item.playerId === memberId), false);
+
+    const deniedArchive = await web.request('/api/organizations/webteam/archive/request', {
+      method:'POST', headers:requestHeaders, body:JSON.stringify({reason:'manager cannot'})
+    });
+    await expectStatus(deniedArchive, 403);
+    await h.command('abs organization member set webteam PlayerOne VIEWER');
+    try {
+      await h.command('op PlayerOne');
+      const request = await web.request('/api/organizations/webteam/archive/request', {
+        method:'POST', headers:requestHeaders, body:JSON.stringify({reason:'web rpc archive'})
+      });
+      await expectStatus(request, 200);
+      const pending = await request.json();
+      assert(pending.token && pending.expiresAt);
+      let state = await h.state();
+      assert.equal(state.organizations.find(item => item.id === 'webteam').status, 'ACTIVE');
+      const confirmed = await web.request('/api/organizations/webteam/archive/confirm', {
+        method:'POST', headers:requestHeaders, body:JSON.stringify({token:pending.token})
+      });
+      await expectStatus(confirmed, 200);
+      state = await h.state();
+      assert.equal(state.organizations.find(item => item.id === 'webteam').status, 'ARCHIVED');
+      assert(state.auditEvents.some(event => event.action === 'organization.archived'
+        && event.details?.reason === 'web rpc archive'));
+      const replay = await web.request('/api/organizations/webteam/archive/confirm', {
+        method:'POST', headers:requestHeaders, body:JSON.stringify({token:pending.token})
+      });
+      await expectStatus(replay, 403);
+      const archivedRemoval = await web.request(`/api/organizations/webteam/members/${memberId}`, {
+        method:'DELETE', headers:requestHeaders,
+        body:JSON.stringify({expectedRoles:['VIEWER'], reason:'archived removal'})
+      });
+      await expectStatus(archivedRemoval, 409);
+      const archivedState = await h.state();
+      const archivedMembership = archivedState.memberships.find(item =>
+        item.organizationId === 'webteam' && item.playerId === memberId);
+      assert.deepEqual([...archivedMembership.roles], ['VIEWER']);
+      const archivedMutation = await web.request(`/api/organizations/webteam/members/${memberId}`, {
+        method:'POST', headers:requestHeaders,
+        body:JSON.stringify({roles:['REVIEWER'], expectedRoles:['VIEWER']})
+      });
+      await expectStatus(archivedMutation, 409);
+    } finally {
+      await h.command('deop PlayerOne');
+    }
+    h.record({organizationAdmin:{created:'webteam', archived:true,
+      deniedNonOperatorCommand:deniedCommand.output.length}});
+  });
   await h.check('tts-delivery-playback-and-subtitles', async () => {
     await h.command('tp PlayerOne 1.5 -60 2.5');
     await h.playerCommand(h.a, 'abs ownership place personal');

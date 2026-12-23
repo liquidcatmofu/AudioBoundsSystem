@@ -67,7 +67,7 @@ Exit: prepared assets are addressable independently of display paths and revisio
 
 ## Milestone 2.5 — Organizations, authorization and world ownership
 
-Status: Partial. Organization services, handles, management transactions, commands, placement, transfer and world-object controls are implemented. The new static evaluator and folder store exist alongside scoped speech ID factories. Static Library enforcement is active. See [G/H and the proposed N connection](dynamic-speech-gh.md) for Dynamic Speech. Management WebUI and approved single-asset playback remain open. See the [decision list and dependencies](post-phase6-audit.md) before implementing the remaining requirements of [the authorization design](organization-and-authorization.md) and ADRs 029–031 and 034.
+Status: Partial. Organization services, handles, management transactions, commands, placement, transfer and world-object controls are implemented. The new static evaluator and folder store exist alongside scoped speech ID factories. Static Library enforcement is active. See [G/H and the proposed N connection](dynamic-speech-gh.md) for Dynamic Speech. I adds the Dynamic Speech management WebUI and J adds the organization/member management WebUI over the existing services; Public grant (K), block transfer WebUI (L), complete retirement checks and approved single-asset playback remain open. See the [decision list and dependencies](post-phase6-audit.md) before implementing the remaining requirements of [the authorization design](organization-and-authorization.md) and ADRs 029–031 and 034.
 
 The following are target requirements. ADR-034 and S3/S9 retire only legacy static Library authorization data. No conversion is permitted. D3 upgrades management v1 to v2 after backup. Block NBT, other RBAC and network formats are unchanged.
 
@@ -79,7 +79,7 @@ The following are target requirements. ADR-034 and S3/S9 retire only legacy stat
 6. Revise Runtime Speech prepare, availability and cancel operations to accept access handles and enforce request ownership.
 7. Replace Speaker and Audio Controller owner UUIDs with immutable object IDs, ownership revisions and Personal, Organization or Public ownership.
 8. Add server-validated placement-scope selection, expiring two-sided ownership transfer and consistent configure/trigger/link/break checks.
-9. Add organization, membership, Public grant and ownership management surfaces to the authenticated WebUI.
+9. Add organization, membership, Public grant and ownership management surfaces to the authenticated WebUI. (I Dynamic Speech and J organization/member surfaces are implemented; K Public grant and L block-transfer WebUI remain.)
 10. Verify cross-organization isolation, company-specific pronunciation, Public read-only compatibility, Archived/Tombstoned rules, non-persisted handle issuance, audit atomicity, narrow automation grants, transfer acceptance, OP recovery and world-object ownership through unit/component/GameTest/manual multiplayer checks.
 
 Exit: two organizations can safely maintain different readings for identical display text, place and operate separately owned world objects, and resolve and play one approved asset by exact key. Anonymous Public access requires no mutation or synthesis authority. Existing text-only requests cannot identify an exact Catalog key.
