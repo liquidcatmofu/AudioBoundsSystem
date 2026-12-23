@@ -9,6 +9,29 @@ gradle.beforeProject { p ->
         // Fabric uses upstream's named dev artifact. Do not remove/falsify the
         // production jar's Loom version marker to bypass its compatibility guard.
         p.dependencies.add(p.name == 'fabric' ? 'runtimeOnly' : 'modRuntimeOnly', p.files(tool))
+        // The existing real-client scenarios exercise the optional detailed
+        // authorization session. Load that addon only for E2E launches; normal
+        // development runs and GameTests remain on the standard ABS session.
+        if (p.name == 'forge') {
+            p.loom.mods {
+                abs_permissions {
+                    sourceSet p.rootProject.project(':permissions-addon').sourceSets.main
+                    sourceSet p.rootProject.project(':permissions-addon-forge').sourceSets.main
+                    sourceSet p.rootProject.project(':authorization-core').sourceSets.main
+                }
+            }
+            p.tasks.matching { it.name in ['runServer', 'runClientOne', 'runClientTwo'] }.configureEach {
+                dependsOn p.rootProject.project(':permissions-addon').tasks.named('classes')
+                dependsOn p.rootProject.project(':permissions-addon-forge').tasks.named('classes')
+                dependsOn p.rootProject.project(':authorization-core').tasks.named('classes')
+            }
+        } else {
+            p.dependencies.add('runtimeOnly', p.rootProject.dependencies.project(
+                    path: ':permissions-addon', configuration: 'namedElements'))
+            p.dependencies.add('runtimeOnly', p.rootProject.dependencies.project(
+                    path: ':permissions-addon-fabric', configuration: 'namedElements'))
+            p.dependencies.add('runtimeOnly', p.rootProject.project(':authorization-core'))
+        }
     }
     p.afterEvaluate {
         def session = p.rootProject.file(p.rootProject.property('e2eSession'))

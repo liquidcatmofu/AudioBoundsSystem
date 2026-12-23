@@ -25,7 +25,9 @@ const fixtures=compatibility?[
   {name:'new-old',clients:[true]},
   {name:'old-new',legacyServer:true,clients:[false]},
   {name:'mixed',clients:[true,false]},
-]:[{name:'base',clients:[false]},{name:'tts',addon:true,clients:[false]}];
+]:[{name:'base',clients:[false]},{name:'tts',addon:true,clients:[false]},
+   {name:'permissions',permissions:true,clients:[false]},
+   {name:'tts-permissions',addon:true,permissions:true,clients:[false]}];
 try {await withRunLock(join(stateRoot,'run.lock'),async()=>{
   const started=Date.now(),session=join(stateRoot,'smoke',`${started.toString(36)}-${loader}`);await mkdir(session,{recursive:true});
   const inputs=await inputDigest(),monitor=monitorInputs(inputs),cases=[],runs=[];let distribution,tool,failure;
@@ -44,7 +46,7 @@ try {await withRunLock(join(stateRoot,'run.lock'),async()=>{
     const launch=await json(join(distribution.dir,'launch.json')),launcher=join(session,'launcher');await mkdir(launcher);
     await command(javaBin(java,'javac'),['--release','17','-encoding','UTF-8','-d',launcher,...['ServerLauncher','ClientLauncher','RuntimeProbe','ArgFileWriter'].map(x=>join(root,'e2e/launcher',x+'.java'))],{signal:signals.signal,timeoutMs:30000,log:join(session,'compile.log'),label:'smoke-launcher-compile'});
     for(const combination of fixtures) {
-      await checkInputs();const {name:fixture,clients}=combination,addon=Boolean(combination.addon);
+      await checkInputs();const {name:fixture,clients}=combination,addon=Boolean(combination.addon),permissions=Boolean(combination.permissions);
       const base=join(session,fixture),serverDir=join(base,'server'),clientDir=join(base,'client');
       const clientDirs=clients.map((_,index)=>index===0?clientDir:join(base,'client-2'));
       const artifactFor=old=>old?legacy:artifacts[loader];
@@ -58,6 +60,7 @@ try {await withRunLock(join(stateRoot,'run.lock'),async()=>{
         await copyFile(artifact.path,join(cwd,'mods','abs.jar'));
         assert.equal(await fileHash(join(cwd,'mods','abs.jar')),artifact.sha256);
         if(addon)await copyFile(artifacts['tts-addon-'+loader].path,join(cwd,'mods','abs-tts.jar'));
+        if(permissions)await copyFile(artifacts['permissions-addon-'+loader].path,join(cwd,'mods','abs-permissions.jar'));
         await copyFile(join(tool.dir,'distribution.jar'),join(cwd,'mods','mctest.jar'));
       }
       await writeFile(join(serverDir,'eula.txt'),'eula=true\n');await copyFile(join(root,'e2e/config/server.properties'),join(serverDir,'server.properties'));await installWorldFiles(serverDir);
@@ -76,6 +79,7 @@ try {await withRunLock(join(stateRoot,'run.lock'),async()=>{
         const child=await scope.start(javaBin(java),['@'+arg],{cwd,env:javaEnvironment(java),label:side,log:join(base,side+'.log')});managed[side]=child;
         await until(async()=>{scope.assertRunning();let r;try{r=await RpcClient.connect(port,{signal:signals.signal,onRecord:x=>record({side,...x})});const status=await r.call('status');if(!status.ready){r.close();return false;}assertGameIdentity(status,child,cwd,await scope.sample());rpc[side]=r;
           assert(status.mods.some(x=>x.id==='abs'));assert.equal(status.mods.some(x=>x.id==='abs_tts'),addon);
+          assert.equal(status.mods.some(x=>x.id==='abs_permissions'),permissions,'Permissions addon presence differs from requested combination');
           const flags=await exec(javaBin(java,'jcmd'),[String(child.pid),'VM.flags'],{windowsHide:true,timeout:10000});await writeFile(join(base,side+'-vm-flags.txt'),flags.stdout);
           assert.equal(Number(flags.stdout.match(/\bMaxHeapSize=(\d+)/)?.[1]),(side==='server'?1024:1536)*1024*1024);return true;}catch(e){r?.close();if(e.kind==='connect')return false;throw e;}},{signal:signals.signal,timeoutMs:180000,label:side+' readiness'});
       }
@@ -119,7 +123,19 @@ try {await withRunLock(join(stateRoot,'run.lock'),async()=>{
           const result=await rpc.server.call('command',{command:`setblock 0 -60 0 abs:${block}`,ticks:2});assert.equal(result.success,true);assert.equal((await rpc.server.call('block',{x:0,y:-60,z:0})).id,'abs:'+block);
         }
         const serverLog=await readFile(join(base,'server.log'),'utf8');assert.equal(serverLog.includes('ABS TTS Addon initialized'),addon,'TTS addon presence differs from requested combination');
-        assert(serverLog.includes('ownership config loaded (publicRequiresOp=true, defaultOwner=PERSONAL)'),'Existing ownership TOML was not applied');
+        assert.equal(serverLog.includes("authorization provider 'abs_permissions' initialized"),permissions,'Permissions provider presence differs from requested combination');
+        if(!compatibility){
+          const orgResult=await rpc.server.call('command',{command:'abs organization create smokeorg SmokeOrg',ticks:2});
+          const orgOutput=(orgResult.output??[]).map(line=>typeof line==='string'?line:(line.text??'')).join('\n');
+          if(permissions){
+            assert.equal(orgResult.result,1,JSON.stringify(orgResult));
+            assert(orgOutput.includes('smokeorg'),'Organization creation did not use the loaded Permissions addon: '+orgOutput);
+          }else{
+            assert.equal(orgResult.result,0,JSON.stringify(orgResult));
+            assert(orgOutput.includes('ORGANIZATION_MANAGEMENT_UNAVAILABLE'),'Standard mode must not expose organization management: '+orgOutput);
+          }
+        }
+        assert(serverLog.includes('ownership config loaded (publicRequiresOp=true, defaultOwner=PERSONAL, allowEditOthers=true)'),'Existing ownership TOML was not applied');
         const ownership=await readFile(ownershipFile,'utf8');assert.match(ownership,/public_requires_op\s*=\s*true/);assert.match(ownership,/default_placement_owner\s*=\s*"PERSONAL"/);assert(ownership.includes('When true, only Minecraft operators'),'Ownership TOML was not rewritten by its existing serializer');
         if(addon)for(const side of ['server','client']) {
           const cwd=side==='server'?serverDir:clientDir,config=await readFile(join(cwd,'config/abs-tts.toml'),'utf8'),log=await readFile(join(base,side+'.log'),'utf8');
@@ -159,7 +175,7 @@ try {await withRunLock(join(stateRoot,'run.lock'),async()=>{
             clients:clients.map(old=>artifactFor(old).sha256),audioHash:hash});
         }
         await rpc.client.call('screenshot',{name:'distribution-'+fixture,maxSize:960});
-        cases.push({name:fixture,passed:true});completed=true;return {fixture,artifact:artifacts[loader],addon:addon?artifacts['tts-addon-'+loader]:null};
+        cases.push({name:fixture,passed:true});completed=true;return {fixture,artifact:artifacts[loader],addon:addon?artifacts['tts-addon-'+loader]:null,permissions:permissions?artifacts['permissions-addon-'+loader]:null};
       },stop:async()=>{
         if(!completed) {
           if(rpc.client&&!rpc.client.failure)try{await rpc.client.call('screenshot',{name:'failure',maxSize:960},{timeoutMs:3000});}catch{}
