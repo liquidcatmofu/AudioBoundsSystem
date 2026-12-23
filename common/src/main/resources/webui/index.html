@@ -222,18 +222,41 @@
     </div>
   </div>
 
-  <!-- Dynamic Speech Catalog / 発音辞書（OP専用） -->
+  <!-- Dynamic Speech Catalog / 発音辞書（サーバーが scope と操作を判定） -->
   <div id="speech-admin-overlay" class="overlay" hidden>
     <div class="dialog dialog-admin">
       <div class="section-header admin-title">
         <h3>Dynamic Speech 管理</h3>
-        <button id="btn-speech-admin-refresh" class="btn btn-ghost btn-sm">↻ 更新</button>
+        <div class="header-actions speech-header-actions">
+          <label class="inline-field">Scope
+            <select id="speech-scope" class="input input-inline"></select>
+          </label>
+          <button id="btn-speech-admin-refresh" class="btn btn-ghost btn-sm">↻ 更新</button>
+        </div>
       </div>
-      <p id="speech-admin-error" class="error-msg" hidden></p>
+      <p id="speech-scope-note" class="hint" hidden></p>
+      <form id="speech-search-form" class="speech-search-row">
+        <input id="speech-search-query" class="input" type="search" placeholder="Semantic ID、表示テキスト、読み、状態で検索">
+        <button id="btn-speech-search" class="btn btn-ghost btn-sm" type="submit">検索</button>
+      </form>
+      <p id="speech-admin-error" class="error-msg" role="alert" hidden></p>
       <section>
         <div class="section-header">
           <h3>音声Catalog</h3>
-          <span id="speech-catalog-revision" class="hint"></span>
+          <div class="header-actions">
+            <span id="speech-catalog-revision" class="hint"></span>
+            <label class="inline-field">審査状態
+              <select id="speech-catalog-status-filter" class="input input-inline">
+                <option value="ALL">すべて</option>
+                <option value="NEEDS_REVIEW">審査待ち</option>
+                <option value="APPROVED">承認済み</option>
+                <option value="REJECTED">却下</option>
+                <option value="STALE">失効</option>
+                <option value="AVAILABLE">利用可能</option>
+                <option value="INVALID">無効</option>
+              </select>
+            </label>
+          </div>
         </div>
         <div id="speech-catalog-list" class="admin-list"></div>
         <p id="speech-catalog-empty" class="empty-msg compact" hidden>Catalog項目がありません。</p>
@@ -243,9 +266,19 @@
           <h3>発音辞書</h3>
           <div class="header-actions">
             <span id="pronunciation-revision" class="hint"></span>
+            <label class="inline-field">審査状態
+              <select id="speech-pronunciation-status-filter" class="input input-inline">
+                <option value="ALL">すべて</option>
+                <option value="UNREVIEWED">未審査</option>
+                <option value="NEEDS_REVIEW">審査待ち</option>
+                <option value="APPROVED">承認済み</option>
+                <option value="REJECTED">却下</option>
+              </select>
+            </label>
             <button id="btn-new-pronunciation" class="btn btn-primary btn-sm">+ 発音を追加</button>
           </div>
         </div>
+        <p id="speech-pronunciation-note" class="hint" hidden></p>
         <div id="pronunciation-list" class="admin-list"></div>
         <p id="pronunciation-empty" class="empty-msg compact" hidden>発音エントリがありません。</p>
       </section>
@@ -258,8 +291,9 @@
   <div id="pronunciation-overlay" class="overlay overlay-front" hidden>
     <div class="dialog dialog-wide">
       <h3 id="pronunciation-dialog-title">発音を追加</h3>
-      <label>Semantic ID
-        <input id="pronunciation-semantic-id" class="input" type="text" placeholder="station.mtr:12345">
+      <p id="pronunciation-scope-info" class="hint"></p>
+      <label>Semantic ID（正規形: public:&lt;id&gt; または org.&lt;組織ID&gt;:&lt;id&gt;）
+        <input id="pronunciation-semantic-id" class="input" type="text" placeholder="public:station.tokyo">
       </label>
       <label>Locale
         <input id="pronunciation-locale" class="input" type="text" value="ja-JP">
@@ -285,19 +319,10 @@
       <label>Provider Overrides（JSON object）
         <textarea id="pronunciation-overrides" class="input mono" rows="3">{}</textarea>
       </label>
-      <label>Revision
-        <input id="pronunciation-entry-revision" class="input" type="number" min="0" value="1">
-      </label>
-      <label>Review Status
-        <select id="pronunciation-review-status" class="input">
-          <option value="UNREVIEWED">未レビュー</option>
-          <option value="NEEDS_REVIEW">レビュー必要</option>
-          <option value="APPROVED">承認</option>
-          <option value="REJECTED">却下</option>
-        </select>
-      </label>
-      <p class="hint">読み・方式・Provider指定を変更するとRevisionを自動的に繰り上げます。</p>
-      <p id="pronunciation-error" class="error-msg" hidden></p>
+      <p class="hint">現在の状態: <span id="pronunciation-current-status">UNREVIEWED</span> ・
+        <span id="pronunciation-entry-revision-info">Revision 1</span>。
+        内容編集は未審査（UNREVIEWED）に戻ります。提出・承認・却下は一覧の各操作から個別に行います。</p>
+      <p id="pronunciation-error" class="error-msg" role="alert" hidden></p>
       <div class="dialog-actions">
         <button id="btn-pronunciation-cancel" class="btn btn-ghost">キャンセル</button>
         <button id="btn-pronunciation-save" class="btn btn-primary">保存</button>

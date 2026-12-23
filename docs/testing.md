@@ -1,5 +1,30 @@
 # Testing Record and Strategy
 
+## Dynamic Speech Milestone 2.5 I WebUI verification — 2026-12-22
+
+| Field | Result |
+|---|---|
+| Milestone | Dynamic Speech Milestone 2.5 — I management WebUI |
+| Environment | Windows 11 amd64; Temurin 17.0.21.1; Gradle 8.8; Node.js 26.14.0; Google Chrome 159.0.8154.113 |
+| Commands | `./gradlew test --no-daemon`; `./gradlew build --no-daemon`; `./gradlew :forge:runGameTestServer --no-daemon`; `$env:ABS_JAVA17_HOME=...; node e2e/speech-admin-browser.mjs` |
+| Java tests | 381 passed, 0 failed/errors/skipped (common 334, authorization-api 3, authorization-core 7, tts-addon 37). New `SpeechAdminAccessApiTest` covers `/api/speech/access` scope filtering, empty/archived/tombstoned visibility, Public grant expiry and per-entry capability flags. |
+| Forge GameTest | All 8 required tests passed. |
+| Builds | Forge and Fabric main modules and both TTS addon modules built successfully. |
+| Browser interaction | 11/11 steps passed with no uncaught page exceptions. The script drives headless Chrome via CDP against the test-only loopback `SpeechAdminBrowserFixture`, which uses the real `SpeechAdminApiHandler`, `ManagementState`, `SpeechCatalog`, `PronunciationDictionary` and `SpeechAudioAssetStore` with fixed fixture responses only for the unrelated library/TTS screens. Steps cover Viewer/Editor/Reviewer/combined/Manager/OP differences, organization isolation, Public and ARCHIVED restrictions, lazy authorized preview and denied unapproved preview, empty-scope canonical creation, edit/submit/reject/re-edit/approve, old revision and old generation conflicts with draft preservation, A→B→A replacement old-review rejection, 404 row removal, 403 permission revocation, 401 session expiry, delayed scope-switch response isolation, and static Library/TTS dialog regression. |
+| Evidence | Local result saved by the script under `out/speech-admin-browser/result.json` (generated output, not committed). No new frontend framework, production worker or production dependency was added; the fixture and Chrome driver are test-only. |
+| Limits | The fixture's `/api/me`, static Library and TTS list endpoints are fixed UI-regression responses. This run did not exercise a live Minecraft client, real Web RPC transport, real providers or audible PCM playback. The browser script requires a local Chromium/Chrome/Edge executable (`ABS_BROWSER_PATH` can override discovery). |
+
+## Dynamic Speech Milestone 2.5 I follow-up hardening — 2026-12-22
+
+| Field | Result |
+|---|---|
+| Scope | Permission-loss display hardening, asynchronous edit-dialog identity, preview request control and regression coverage on PR #7 (`3c26ec0` follow-up). |
+| Environment | Windows 11 amd64; Temurin 17.0.21.1 / 21.0.13.1; Gradle 8.8; Node.js 26.14.0 for browser fixture, Node.js 24.11.1 for Minecraft E2E; Google Chrome 159.0.8154.113. |
+| Java / build / GameTest | `./gradlew test --no-daemon`: 381 passed (common 334, authorization-api 3, authorization-core 7, tts-addon 37), 0 failed/errors/skipped. `./gradlew build --no-daemon`: Forge/Fabric main and addon builds succeeded. `./gradlew :forge:runGameTestServer --no-daemon`: all 8 required tests passed. |
+| Browser interaction | `node e2e/speech-admin-browser.mjs`: 15/15 steps passed, no uncaught page exceptions. Added checks: organization removal with multiple resources refreshes every visible row after 404; delayed and failed permission re-fetch clears old lists and ignores filter events; rapid clicks share one in-flight preview request; scope switch and screen close abort pending preview and discard late responses; delayed content save does not close or alter another dialog's contents; session expiry during concurrent preview/history requests invalidates state without exceptions or redisplay. |
+| Real Minecraft Web RPC | `node e2e/verify.mjs e2eTest --loader forge --suite integration` passed (verification `mxy0kk11`, runner `mxy0kk8u-forge-b7c4b7`, 116.5 s). `--loader fabric` passed (verification `mxy0n4ww`, runner `mxy0n54d-fabric-d25457`, 217.9 s). Both ran the added `speech-admin-api-and-preview-over-web-rpc` assertion group through the real local WebUI and Minecraft Web RPC transport: access/capabilities, OP Catalog registration and approval, editor pronunciation create/edit/submit, editor review denial, OP review, global revision omitted for non-OP, exact approved Ogg preview bytes, and 404 for unapproved preview. The first added-scenario Forge attempt failed in the test assertion because it consumed a response body twice (`Body is unusable`); the assertion helper was corrected and both loaders then passed. |
+| Notes | No production Java authorization or persistence contract changed. Preview request control uses one AbortController per fetch with no new resident worker or audio cache. The browser fixture still supplies fixed `/api/me`, Library and TTS screen data; real Library/TTS regression is covered by the existing integration scenario. |
+
 ## Real-client E2E Phase 4 — 2026-12-10
 
 The approved primary entry is `node e2e/verify.mjs` with `test`, `gameTest`, `smokeTest`, `e2eTest` and `verifyAll`; Gradle retains lightweight `test` / `gameTest` aliases. The final Linux manual CI at `7b3e286` passes 276 unit tests, six actual Forge GameTests, 47 runner tests, four distribution-JAR combinations and 36 real-client assertion groups per loader. Earlier Linux runs accidentally discovered zero GameTests because of a source-directory case mismatch; they are excluded from overall acceptance and both entry points now reject zero tests. Windows has a prior complete successful run, but its latest full verification fails on Fabric distribution-client connection timeout, leaving later E2E stages explicitly unrun. This failure and the earlier unresolved Forge timeout remain visible. See [Phase 4 results, resources and limits](e2e-phase4-verification.md), [execution instructions](e2e-testing.md) and [the independently approved NightConfig packaging fix](nightconfig-packaging-verification.md).

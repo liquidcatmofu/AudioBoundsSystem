@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {access} from 'node:fs/promises';
+import {access, mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileHash} from '../lib/util.mjs';
 import {configureSpeaker} from './audio.mjs';
@@ -9,6 +9,12 @@ import {ownedRoot, verifyWebSession} from './web-session.mjs';
 
 const target = {dimension:'minecraft:overworld', x:0, y:-60, z:0};
 const requestHeaders = {'Content-Type':'application/json', 'X-ABS-CSRF':'1'};
+async function expectStatus(response, expected) {
+  if (response.status !== expected) {
+    throw Error(`Expected HTTP ${expected}, got ${response.status}: ${await response.text()}`);
+  }
+  return response;
+}
 
 export async function integrationScenario(context) {
   const h = harness(context);
@@ -62,6 +68,128 @@ export async function integrationScenario(context) {
     assert.equal(provider.requests.filter(request=>request.kind==='query').length,3);
     assert.equal(provider.requests.filter(request=>request.kind==='synthesis').length,1);
     h.record({tts:'cache reuse',queries:3,syntheses:1,contentHash:entry.contentHash});
+  });
+  await h.check('speech-admin-api-and-preview-over-web-rpc', async () => {
+    const speechDirectory = join(h.serverDir, 'world/abs_cache/speech');
+    await mkdir(speechDirectory, {recursive: true});
+    const ogg = await readFile(join(h.serverDir, 'world/abs_cache', entry.cacheFile));
+    await writeFile(join(speechDirectory, `${entry.contentHash}.ogg`), ogg);
+    await h.command('abs organization create speechorg SpeechOrg');
+    await h.command('abs organization member set speechorg PlayerOne EDITOR');
+    let approvedKey;
+    let pendingKey;
+    try {
+      await h.command('op PlayerOne');
+      const registration = (semanticId, status) => ({
+        method:'POST', headers:requestHeaders,
+        body:JSON.stringify({
+          voiceProfile:'default', locale:'ja-JP', semanticId,
+          pronunciationRevision:1, synthesisProfileRevision:1,
+          contentHash:entry.contentHash, granularity:'PHRASE', status,
+          origin:'MANUAL_IMPORT', manualProductionStatus:'IMPORTED',
+          metadata:{provider:'voicevox'}
+        })
+      });
+      for (const semanticId of ['org.speechorg:cat.integration','org.speechorg:cat.pending']) {
+        const registered = await web.request('/api/speech/catalog', registration(semanticId, 'NEEDS_REVIEW'));
+        await expectStatus(registered, 200);
+      }
+      const opAccess = await web.request('/api/speech/access');
+      assert.equal(opAccess.status, 200);
+      assert((await opAccess.json()).scopes.some(scope => scope.scope === 'org.speechorg'));
+      const opCatalog = await web.request('/api/speech/catalog?scope=org.speechorg');
+      assert.equal(opCatalog.status, 200);
+      const opEntries = (await opCatalog.json()).entries;
+      const candidate = opEntries.find(item => item.semanticId === 'org.speechorg:cat.integration');
+      const pending = opEntries.find(item => item.semanticId === 'org.speechorg:cat.pending');
+      assert(candidate && pending);
+      approvedKey = candidate.keyId;
+      pendingKey = pending.keyId;
+      assert.equal(candidate.status, 'NEEDS_REVIEW');
+      assert(candidate.generation);
+      const approved = await web.request(`/api/speech/catalog/${approvedKey}?scope=org.speechorg`, {
+        method:'PATCH', headers:requestHeaders,
+        body:JSON.stringify({status:'APPROVED', expectedGeneration:candidate.generation, reason:'integration'})
+      });
+      await expectStatus(approved, 200);
+    } finally {
+      await h.command('deop PlayerOne');
+    }
+
+    const me = await web.request('/api/me');
+    assert.equal(me.status, 200);
+    assert.equal((await me.json()).isOp, false);
+    const editorAccess = await web.request('/api/speech/access');
+    assert.equal(editorAccess.status, 200);
+    const editorScopes = (await editorAccess.json()).scopes;
+    const editorScope = editorScopes.find(scope => scope.scope === 'org.speechorg');
+    assert(editorScope);
+    assert.equal(editorScope.canEditPronunciations, true);
+    assert.equal(editorScope.canReviewCatalog, false);
+    const editorCatalog = await web.request('/api/speech/catalog?scope=org.speechorg');
+    assert.equal(editorCatalog.status, 200);
+    const editorCatalogBody = await editorCatalog.json();
+    assert.equal('revision' in editorCatalogBody, false);
+    assert.equal('updatedAt' in editorCatalogBody, false);
+    const approved = editorCatalogBody.entries.find(item => item.semanticId === 'org.speechorg:cat.integration');
+    assert.equal(approved?.status, 'APPROVED');
+    assert.equal(approved.canPreview, true);
+    assert.equal(approved.canReview, false);
+    assert.equal('generation' in approved, false);
+    assert.equal(editorCatalogBody.entries.some(item => item.semanticId === 'org.speechorg:cat.pending'), false);
+    const preview = await web.request(`/api/speech/catalog/${approved.keyId}/preview?scope=org.speechorg`);
+    assert.equal(preview.status, 200);
+    assert.equal(preview.headers.get('content-type'), 'audio/ogg');
+    assert.deepEqual(Buffer.from(await preview.arrayBuffer()), ogg);
+    const hiddenPreview = await web.request(`/api/speech/catalog/${pendingKey}/preview?scope=org.speechorg`);
+    assert.equal(hiddenPreview.status, 404);
+
+    const pronunciation = {semanticId:'org.speechorg:pron.integration', locale:'ja-JP', scope:'org.speechorg'};
+    const created = await web.request('/api/speech/pronunciations?scope=org.speechorg', {
+      method:'POST', headers:requestHeaders,
+      body:JSON.stringify({...pronunciation, displayText:'統合', reading:'とうごう',
+        strategy:'PHRASE_DICTIONARY', providerNotation:'tg', providerOverrides:{accent:1}, revision:1})
+    });
+    await expectStatus(created, 200);
+    let createdEntry = (await created.json()).entries.find(item => item.semanticId === pronunciation.semanticId);
+    assert.equal(createdEntry.reviewStatus, 'UNREVIEWED');
+    assert.equal(createdEntry.canEdit, true);
+    assert.equal(createdEntry.canSubmit, true);
+    const edited = await web.request('/api/speech/pronunciations?scope=org.speechorg', {
+      method:'PATCH', headers:requestHeaders,
+      body:JSON.stringify({...pronunciation, displayText:'統合改', reading:'とうごうかい', expectedRevision:1})
+    });
+    await expectStatus(edited, 200);
+    createdEntry = (await edited.json()).entries.find(item => item.semanticId === pronunciation.semanticId);
+    assert.equal(createdEntry.revision, 2);
+    assert.equal(createdEntry.reviewStatus, 'UNREVIEWED');
+    const submitted = await web.request('/api/speech/pronunciations/submit?scope=org.speechorg', {
+      method:'POST', headers:requestHeaders,
+      body:JSON.stringify({...pronunciation, expectedRevision:2})
+    });
+    await expectStatus(submitted, 200);
+    assert.equal((await submitted.json()).entries
+      .find(item => item.semanticId === pronunciation.semanticId).reviewStatus, 'NEEDS_REVIEW');
+    const editorReview = await web.request('/api/speech/pronunciations/review?scope=org.speechorg', {
+      method:'POST', headers:requestHeaders,
+      body:JSON.stringify({...pronunciation, action:'APPROVE', expectedRevision:2})
+    });
+    assert.equal(editorReview.status, 403);
+    try {
+      await h.command('op PlayerOne');
+      const reviewed = await web.request('/api/speech/pronunciations/review?scope=org.speechorg', {
+        method:'POST', headers:requestHeaders,
+        body:JSON.stringify({...pronunciation, action:'APPROVE', expectedRevision:2, reason:'integration'})
+      });
+      await expectStatus(reviewed, 200);
+      const approvedPronunciation = (await reviewed.json()).entries
+        .find(item => item.semanticId === pronunciation.semanticId);
+      assert.equal(approvedPronunciation.reviewStatus, 'APPROVED');
+    } finally {
+      await h.command('deop PlayerOne');
+    }
+    h.record({speechAdmin:{approvedKey, pendingKey, previewBytes:ogg.length,
+      pronunciationRevision:2, contentHash:entry.contentHash}});
   });
   await h.check('tts-delivery-playback-and-subtitles', async () => {
     await h.command('tp PlayerOne 1.5 -60 2.5');
