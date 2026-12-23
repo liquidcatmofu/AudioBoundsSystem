@@ -8,8 +8,14 @@ import java.util.UUID;
 
 public final class OrganizationArchiveConfirmations {
     public static final Duration DEFAULT_LIFETIME = Duration.ofSeconds(60);
+    private static final OrganizationArchiveConfirmations SHARED = new OrganizationArchiveConfirmations();
 
     private final Map<UUID, PendingArchive> pending = new HashMap<>();
+
+    /** Process-local shared confirmations used by both commands and the authenticated WebUI. */
+    public static OrganizationArchiveConfirmations shared() {
+        return SHARED;
+    }
 
     public synchronized PendingArchive request(
             SpeechActorRef actor, OrganizationId organizationId,

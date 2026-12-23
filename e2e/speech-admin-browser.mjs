@@ -341,7 +341,7 @@ async function main() {
     const login = async player => {
       await go(`${base}/__fixture/login?player=${encodeURIComponent(player)}`);
       await waitFor(
-        `document.querySelector('#player-name') && !document.querySelector('#player-name').textContent.includes('読み込み中') && document.querySelector('#btn-speech-admin') && !document.querySelector('#btn-speech-admin').hidden`,
+        `document.querySelector('#player-name') && !document.querySelector('#player-name').textContent.includes('読み込み中') && document.querySelector('#btn-speech-admin') && !document.querySelector('#btn-speech-admin').hidden && document.querySelector('#btn-org-admin') && !document.querySelector('#btn-org-admin').hidden`,
         `login ${player}`
       );
     };
@@ -1042,6 +1042,229 @@ async function main() {
       await click('#btn-speech-admin-refresh');
       await waitFor(`document.body.textContent.includes('セッションが切れています')`, 'session expired message');
       assert.equal(await exists('#speech-admin-overlay'), false, 'admin content is cleared on 401');
+    });
+
+    // ── Organization / member admin ─────────────────────
+    const ORG_READY = `(() => {
+      const overlay = document.getElementById('org-admin-overlay');
+      if (!overlay || overlay.hidden) return false;
+      const list = document.getElementById('org-list');
+      const roles = document.getElementById('org-roles-list');
+      if (!list || !roles) return false;
+      if (list.textContent.includes('読み込み中...')) return false;
+      if (roles.children.length === 0) return false;
+      const listReady = list.querySelectorAll('.org-row').length > 0
+        || !document.getElementById('org-list-empty').hidden;
+      return listReady;
+    })()`;
+    const openOrgAdmin = async () => {
+      await click('#btn-org-admin');
+      await waitFor(ORG_READY, 'organization admin ready');
+    };
+    const closeOrgAdmin = async () => {
+      await click('#btn-org-admin-close');
+      await waitFor(`document.getElementById('org-admin-overlay').hidden === true`, 'organization admin closed');
+    };
+    const orgRow = id => `#org-list .org-row[data-org-id="${id}"]`;
+    const memberRow = uuid => `#org-members-list .org-member-row[data-player-uuid="${uuid}"]`;
+    const selectOrg = async id => {
+      await click(`${orgRow(id)} [data-org-action="select"]`);
+      await waitFor(`(() => { const el = document.getElementById('org-detail'); return el && el.textContent.includes(${JSON.stringify('組織 ID: ' + id)}); })()`, `detail ${id}`);
+    };
+    const setRoleChecks = async (selector, values) => {
+      await evaluate(`(() => {
+        const root = document.querySelector(${JSON.stringify(selector)});
+        if (!root) throw new Error('missing role checks: ' + ${JSON.stringify(selector)});
+        root.querySelectorAll('input[type=checkbox]').forEach(input => {
+          input.checked = ${JSON.stringify(values)}.includes(input.value);
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        return true;
+      })()`);
+    };
+    const orgErrorText = () => textOf('#org-admin-error');
+    const createOrg = async (id, name) => {
+      await fill('#org-create-id', id);
+      await fill('#org-create-name', name);
+      await click('#btn-org-create');
+      await waitFor(`document.querySelector(${JSON.stringify(orgRow(id))}) !== null`, `created org ${id}`);
+      await waitFor(`document.getElementById('org-detail').textContent.includes(${JSON.stringify('組織 ID: ' + id)})`, `selected created org ${id}`);
+    };
+    const addMember = async (uuid, roles) => {
+      await fill('#org-member-add-uuid', uuid);
+      await setRoleChecks('#org-member-add-roles', roles);
+      await click('#btn-org-member-add');
+      await waitFor(`document.querySelector(${JSON.stringify(memberRow(uuid))}) !== null`, `member ${uuid} added`);
+    };
+    const managerUuid = '00000000-0000-0000-0000-000000000505';
+    const editorUuid = '00000000-0000-0000-0000-000000000502';
+
+    await step('viewer sees only visible organization and has no server-granted member/admin actions', async () => {
+      await login('viewer');
+      await openOrgAdmin();
+      assert.ok(await exists(orgRow('company_a')));
+      assert.equal(await exists(orgRow('company_b')), false);
+      assert.equal(await exists(orgRow('company_arch')), false);
+      assert.equal(await evaluate(`document.getElementById('org-create-section').hidden`), true);
+      await selectOrg('company_a');
+      assert.ok((await textOf('#org-detail')).includes('自身の所属ロール: VIEWER'));
+      assert.equal(await evaluate(`document.getElementById('org-members-section').hidden`), true);
+      assert.equal(await evaluate(`document.getElementById('org-archive-request').hidden`), true);
+      const directMembers = await browserFetch('/api/organizations/company_a/members');
+      assert.equal(directMembers.status, 403, directMembers.text);
+      const directOther = await browserFetch('/api/organizations/company_b');
+      assert.equal(directOther.status, 404, directOther.text);
+      const directOtherMembers = await browserFetch('/api/organizations/company_b/members');
+      assert.equal(directOtherMembers.status, 404, directOtherMembers.text);
+      const rolesText = await textOf('#org-roles-list');
+      assert.ok(rolesText.includes('MANAGER') && rolesText.includes('MEMBERSHIP_MANAGE'));
+      await closeOrgAdmin();
+    });
+
+    await step('OP creates organizations, manages multi-role membership, and confirms archive in two steps', async () => {
+      await login('op');
+      await openOrgAdmin();
+      await createOrg('ui_org', 'UI Organization');
+      assert.equal(await evaluate(`document.getElementById('org-create-section').hidden`), false);
+      assert.ok((await textOf('#org-detail')).includes('ACTIVE'));
+      assert.ok((await textOf('#org-detail')).includes('自身の所属ロール: なし'));
+      await addMember(managerUuid, ['EDITOR', 'MANAGER']);
+      assert.ok((await textOf(memberRow(managerUuid))).includes('ロール集合: EDITOR, MANAGER'));
+      const addEditorRow = memberRow(editorUuid);
+      await addMember(editorUuid, ['EDITOR', 'REVIEWER']);
+      assert.ok((await textOf(addEditorRow)).includes('ロール集合: EDITOR, REVIEWER'));
+      // The row save replaces the whole role set; unchecking one role removes only that role.
+      await setRoleChecks(`${addEditorRow} .role-checks`, ['EDITOR']);
+      await click(`${addEditorRow} [data-member-action="save"]`);
+      await waitFor(`(() => { const row = document.querySelector(${JSON.stringify(addEditorRow)}); const meta = row?.querySelector('.audio-meta'); return meta && meta.textContent.includes('ロール集合: EDITOR') && !meta.textContent.includes('REVIEWER'); })()`, 'multi-role changed');
+
+      // Archived organization: request alone does not mutate; expiry is rejected; then confirm succeeds.
+      await createOrg('ui_archive', 'UI Archive');
+      await fill('#org-archive-reason', 'browser archive');
+      await click('#btn-org-archive-request');
+      await waitFor(`!document.getElementById('org-archive-pending').hidden`, 'archive pending');
+      assert.ok((await textOf('#org-archive-pending-info')).includes('browser archive'));
+      const stillActive = await browserFetch('/api/organizations/ui_archive');
+      assert.equal(stillActive.status, 200);
+      assert.equal(JSON.parse(stillActive.text).status, 'ACTIVE');
+      await fixtureAction('advanceOrgClock', { seconds: '61' });
+      await click('#btn-org-archive-confirm');
+      await waitFor(`!document.getElementById('org-admin-error').hidden && document.getElementById('org-admin-error').textContent.includes('有効期限')`, 'archive expired rejection');
+      assert.equal(await evaluate(`document.getElementById('org-archive-pending').hidden`), true);
+      assert.equal(JSON.parse((await browserFetch('/api/organizations/ui_archive')).text).status, 'ACTIVE');
+      await fill('#org-archive-reason', 'browser archive confirmed');
+      await click('#btn-org-archive-request');
+      await waitFor(`!document.getElementById('org-archive-pending').hidden`, 'new archive pending');
+      await click('#btn-org-archive-confirm');
+      await waitFor(`document.getElementById('org-detail').textContent.includes('ARCHIVED')`, 'organization archived');
+      assert.equal(JSON.parse((await browserFetch('/api/organizations/ui_archive')).text).status, 'ARCHIVED');
+      assert.equal(await evaluate(`document.getElementById('org-archive-request').hidden`), true);
+
+      // Token is bound to the actor; another OP cannot confirm it, and single use rejects replay.
+      await createOrg('ui_actor', 'UI Actor');
+      const requestToken = await browserFetch('/api/organizations/ui_actor/archive/request', 'POST',
+        { reason: 'actor binding' });
+      assert.equal(requestToken.status, 200, requestToken.text);
+      const actorToken = JSON.parse(requestToken.text).token;
+      await login('op2');
+      await openOrgAdmin();
+      const otherConfirm = await browserFetch('/api/organizations/ui_actor/archive/confirm', 'POST',
+        { token: actorToken });
+      assert.equal(otherConfirm.status, 403, otherConfirm.text);
+      await closeOrgAdmin();
+      await login('op');
+      await openOrgAdmin();
+      const ownConfirm = await browserFetch('/api/organizations/ui_actor/archive/confirm', 'POST',
+        { token: actorToken });
+      assert.equal(ownConfirm.status, 200, ownConfirm.text);
+      const replay = await browserFetch('/api/organizations/ui_actor/archive/confirm', 'POST',
+        { token: actorToken });
+      assert.equal(replay.status, 403, replay.text);
+      await closeOrgAdmin();
+
+      // Losing OP authority before confirmation rejects without mutation and refreshes server capabilities.
+      await login('op');
+      await openOrgAdmin();
+      await createOrg('ui_loss', 'UI Loss');
+      await fill('#org-archive-reason', 'will lose op');
+      await click('#btn-org-archive-request');
+      await waitFor(`!document.getElementById('org-archive-pending').hidden`, 'loss pending');
+      await fixtureAction('setOp', { player: 'op', value: 'false' });
+      await click('#btn-org-archive-confirm');
+      await waitFor(`!document.getElementById('org-admin-error').hidden && document.getElementById('org-admin-error').textContent.includes('再確認')`, 'op loss refresh');
+      await waitFor(`document.getElementById('org-create-section').hidden === true`, 'server removed create action');
+      assert.equal(await evaluate(`document.getElementById('org-detail-section').hidden`), true);
+      await fixtureAction('setOp', { player: 'op', value: 'true' });
+      await click('#btn-org-admin-refresh');
+      await waitFor(ORG_READY, 'org admin ready after op restore');
+      await selectOrg('ui_loss');
+      assert.ok((await textOf('#org-detail')).includes('ACTIVE'));
+      await closeOrgAdmin();
+    });
+
+    await step('manager edits full role sets, stale row save is rejected with draft retained, and removal revokes speech scope', async () => {
+      await login('manager');
+      await openOrgAdmin();
+      await selectOrg('ui_org');
+      await waitFor(`document.querySelector(${JSON.stringify(memberRow(editorUuid))}) !== null`, 'editor member row');
+      const editorRow = memberRow(editorUuid);
+      await setRoleChecks(`${editorRow} .role-checks`, ['VIEWER', 'EDITOR']);
+      await fixtureAction('setMembership', { org: 'ui_org', player: 'editor', roles: 'VIEWER' });
+      await click(`${editorRow} [data-member-action="save"]`);
+      await waitFor(`!document.getElementById('org-admin-error').hidden && document.getElementById('org-admin-error').textContent.includes('変更されました')`, 'stale member conflict');
+      assert.equal(await evaluate(`(() => { const root = document.querySelector(${JSON.stringify(editorRow)} + ' .role-checks'); return root.querySelector('input[value="VIEWER"]').checked && root.querySelector('input[value="EDITOR"]').checked && !root.querySelector('input[value="REVIEWER"]').checked; })()`), true,
+        'stale save draft must remain on screen');
+      await click('#btn-org-admin-refresh');
+      await waitFor(ORG_READY, 'org list refreshed');
+      await selectOrg('ui_org');
+      await waitFor(`document.querySelector(${JSON.stringify(editorRow)}) !== null`, 'editor row after refresh');
+      assert.ok((await textOf(editorRow)).includes('現在のロール集合: VIEWER'));
+
+      // Verify Dynamic Speech sees the membership before removal.
+      await closeOrgAdmin();
+      await login('editor');
+      await openSpeechAdmin('public');
+      assert.ok((await scopeOptions()).includes('org.ui_org'), 'editor should see organization speech scope');
+      await closeSpeechAdmin();
+
+      // Manager removes the member using expected roles; speech access disappears for the removed player.
+      await login('manager');
+      await openOrgAdmin();
+      await selectOrg('ui_org');
+      await waitFor(`document.querySelector(${JSON.stringify(editorRow)}) !== null`, 'editor row for removal');
+      await fill(`${editorRow} .org-member-reason`, 'no longer needed');
+      await click(`${editorRow} [data-member-action="remove"]`);
+      await waitFor(`document.querySelector(${JSON.stringify(editorRow)}) === null`, 'member removed');
+      await closeOrgAdmin();
+      await login('editor');
+      await openSpeechAdmin('public');
+      assert.equal((await scopeOptions()).includes('org.ui_org'), false, 'removed member speech scope revoked');
+      assert.equal((await scopeOptions()).includes('org.company_a'), false, 'earlier removed scope remains hidden');
+      await closeSpeechAdmin();
+
+      // Permission revocation while the manager screen is open refreshes and removes stale action controls.
+      await login('manager');
+      await openOrgAdmin();
+      await selectOrg('ui_org');
+      await waitFor(`document.querySelector(${JSON.stringify(memberRow(managerUuid))}) !== null`, 'manager self row');
+      const managerRow = memberRow(managerUuid);
+      await setRoleChecks(`${managerRow} .role-checks`, ['VIEWER']);
+      await fixtureAction('revokeMembership', { org: 'ui_org', player: 'manager' });
+      await click(`${managerRow} [data-member-action="save"]`);
+      await waitFor(`!document.getElementById('org-admin-error').hidden && document.getElementById('org-admin-error').textContent.includes('権限')`, 'revoked member refresh');
+      assert.equal(await evaluate(`document.getElementById('org-detail-section').hidden`), true);
+      assert.equal(await exists(orgRow('ui_org')), false);
+      await closeOrgAdmin();
+    });
+
+    await step('organization admin session expiry clears state and returns to 401 handling', async () => {
+      await login('op');
+      await openOrgAdmin();
+      await fixtureAction('invalidateSession', { player: 'op' });
+      await click('#btn-org-admin-refresh');
+      await waitFor(`document.body.textContent.includes('セッションが切れています')`, 'organization session expired message');
+      assert.equal(await exists('#org-admin-overlay'), false);
+      assert.equal(await exists('#org-list .org-row'), false);
     });
 
     waitNoException();

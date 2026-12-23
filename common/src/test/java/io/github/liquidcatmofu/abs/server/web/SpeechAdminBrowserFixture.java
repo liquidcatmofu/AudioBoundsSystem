@@ -8,8 +8,11 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import io.github.liquidcatmofu.abs.authorization.AuthorizationGrant;
 import io.github.liquidcatmofu.abs.authorization.GlobalAuthorizationScope;
+import io.github.liquidcatmofu.abs.authorization.DefaultSpeechAuthorizationService;
 import io.github.liquidcatmofu.abs.authorization.ManagementState;
 import io.github.liquidcatmofu.abs.authorization.ManagementStateContent;
+import io.github.liquidcatmofu.abs.authorization.OrganizationArchiveConfirmations;
+import io.github.liquidcatmofu.abs.authorization.OrganizationManagementService;
 import io.github.liquidcatmofu.abs.authorization.Organization;
 import io.github.liquidcatmofu.abs.authorization.OrganizationId;
 import io.github.liquidcatmofu.abs.authorization.OrganizationMembership;
@@ -98,7 +101,14 @@ public final class SpeechAdminBrowserFixture {
     private final AtomicReference<Long> delayedHistoryMillis = new AtomicReference<>();
     private final AtomicBoolean shutdown = new AtomicBoolean();
     private final CountDownLatch stopped = new CountDownLatch(1);
+    private final AtomicReference<Instant> orgNow = new AtomicReference<>(NOW);
+    private final Clock orgClock = new Clock() {
+        @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+        @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+        @Override public Instant instant() { return orgNow.get(); }
+    };
     private final SpeechAdminApiHandler speechHandler;
+    private final OrganizationAdminApiHandler organizationHandler;
     private final HttpServer server;
     private final ExecutorService executor;
     private final byte[] audioA;
@@ -124,6 +134,7 @@ public final class SpeechAdminBrowserFixture {
         registerPlayer("reviewer_empty", "00000000-0000-0000-0000-000000000510", "ReviewerEmpty", false);
         registerPlayer("reviewer_arch", "00000000-0000-0000-0000-000000000511", "ReviewerArch", false);
         registerPlayer("public_editor", "00000000-0000-0000-0000-000000000512", "PublicEditor", false);
+        registerPlayer("op2", "00000000-0000-0000-0000-000000000513", "OperatorTwo", true);
 
         ManagementState.resetForTests(CLOCK);
         SpeechCatalog.init(world);
@@ -137,6 +148,13 @@ public final class SpeechAdminBrowserFixture {
         java.util.function.Function<UUID, Optional<Boolean>> operatorLookup = uuid ->
                 Optional.ofNullable(playersByUuid.get(uuid)).map(Player::op);
         speechHandler = new SpeechAdminApiHandler(operatorLookup, CLOCK);
+        organizationHandler = new OrganizationAdminApiHandler(
+                operatorLookup,
+                uuid -> playersByUuid.containsKey(uuid) ? Optional.of(uuid) : Optional.empty(),
+                orgClock,
+                new OrganizationManagementService(new DefaultSpeechAuthorizationService()),
+                ManagementState::snapshot,
+                new OrganizationArchiveConfirmations());
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         executor = Executors.newFixedThreadPool(8, runnable -> {
             Thread thread = new Thread(runnable, "abs-speech-browser-fixture");
@@ -281,6 +299,17 @@ public final class SpeechAdminBrowserFixture {
                 }
                 return;
             }
+            if (path.equals("/api/organizations") || path.startsWith("/api/organizations/")) {
+                String method = exchange.getRequestMethod();
+                int status = 500;
+                try {
+                    organizationHandler.handle(exchange);
+                    status = exchange.getResponseCode();
+                } finally {
+                    requests.add(new RequestRecord(method, path, "", status));
+                }
+                return;
+            }
             if (path.equals("/api/me")) {
                 handleMe(exchange);
                 return;
@@ -367,6 +396,29 @@ public final class SpeechAdminBrowserFixture {
                 delayedPreviewMillis.set(Long.parseLong(queryParameter(exchange, "ms")));
             } else if ("delayHistory".equals(name)) {
                 delayedHistoryMillis.set(Long.parseLong(queryParameter(exchange, "ms")));
+            } else if ("advanceOrgClock".equals(name)) {
+                orgNow.set(orgNow.get().plusSeconds(Long.parseLong(queryParameter(exchange, "seconds"))));
+            } else if ("setOp".equals(name)) {
+                String key = queryParameter(exchange, "player");
+                Player player = players.get(key);
+                if (player == null) throw new IllegalArgumentException("player is required");
+                boolean value = Boolean.parseBoolean(queryParameter(exchange, "value"));
+                Player updated = new Player(player.key(), player.uuid(), player.name(), value);
+                players.put(key, updated);
+                playersByUuid.put(updated.uuid(), updated);
+            } else if ("setMembership".equals(name)) {
+                String org = queryParameter(exchange, "org");
+                String playerKey = queryParameter(exchange, "player");
+                if (org == null || playerKey == null) throw new IllegalArgumentException("org and player required");
+                java.util.Set<OrganizationRole> roles = java.util.Arrays.stream(
+                                queryParameter(exchange, "roles").split(","))
+                        .filter(value -> !value.isBlank())
+                        .map(value -> OrganizationRole.valueOf(value.strip()))
+                        .collect(java.util.stream.Collectors.toCollection(
+                                () -> java.util.EnumSet.noneOf(OrganizationRole.class)));
+                new OrganizationManagementService(new DefaultSpeechAuthorizationService())
+                        .setMembership(SpeechActorRef.player(playerUuid("op")), true,
+                                new OrganizationId(org), playerUuid(playerKey), roles, orgNow.get());
             } else if ("shutdown".equals(name)) {
                 response.addProperty("stopping", true);
                 WebAuthHelper.sendJson(exchange, 200, GSON.toJson(response));

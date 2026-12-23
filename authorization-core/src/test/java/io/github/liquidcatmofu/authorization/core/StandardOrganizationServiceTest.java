@@ -63,4 +63,36 @@ class StandardOrganizationServiceTest {
         assertEquals(4, store.snapshot().revision());
         assertTrue(store.audit.isEmpty());
     }
+
+    @Test void staleRoleSetExpectationIsRejectedInsideTransactionWithoutAuditOrRevision() throws IOException {
+        Store store = new Store();
+        StandardOrganizationService service = service(store);
+        service.create(op, true, ORG, "Metro A");
+        UUID manager = UUID.randomUUID();
+        service.setMembership(op, true, ORG, manager, Set.of("manager", "editor"), NOW);
+        AuthorizationState before = store.snapshot();
+        int auditBefore = store.audit.size();
+
+        assertThrows(OrganizationManagementConflict.class, () ->
+                service.setMembership(op, true, ORG, manager, Set.of("viewer"),
+                        Set.of("manager"), NOW));
+        assertSame(before, store.snapshot());
+        assertEquals(auditBefore, store.audit.size());
+        assertEquals(Set.of("manager", "editor"), service.listMemberships(
+                op, true, ORG, NOW).stream().filter(m -> m.playerId().equals(manager))
+                .findFirst().orElseThrow().roles());
+
+        service.setMembership(op, true, ORG, manager, Set.of("viewer"),
+                Set.of("manager", "editor"), NOW);
+        AuthorizationState afterSet = store.snapshot();
+        int auditAfterSet = store.audit.size();
+        assertThrows(OrganizationManagementConflict.class, () ->
+                service.removeMembership(op, true, ORG, manager, NOW, "stale",
+                        Set.of("manager", "editor")));
+        assertSame(afterSet, store.snapshot());
+        assertEquals(auditAfterSet, store.audit.size());
+        assertEquals(Set.of("viewer"), service.listMemberships(
+                op, true, ORG, NOW).stream().filter(m -> m.playerId().equals(manager))
+                .findFirst().orElseThrow().roles());
+    }
 }

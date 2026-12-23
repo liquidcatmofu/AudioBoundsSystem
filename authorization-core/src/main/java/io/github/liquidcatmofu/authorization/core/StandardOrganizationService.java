@@ -65,7 +65,9 @@ public final class StandardOrganizationService implements OrganizationOperations
                 "organization.archived", id.value(), Map.of("reason", reason.strip()),
                 content -> {
                     Organization latest = find(content, id);
-                    if (!latest.equals(current)) throw new IllegalStateException("organization changed during archive");
+                    if (!latest.equals(current)) {
+                        throw new OrganizationManagementConflict("organization changed during archive");
+                    }
                     return replaceOrganization(content, archived);
                 });
         return archived;
@@ -79,6 +81,18 @@ public final class StandardOrganizationService implements OrganizationOperations
             Set<String> roles,
             Instant now
     ) throws IOException {
+        return setMembership(actor, operator, organizationId, playerId, roles, null, now);
+    }
+
+    public Membership setMembership(
+            SpeechActorRef actor,
+            boolean operator,
+            OrganizationId organizationId,
+            UUID playerId,
+            Set<String> roles,
+            Set<String> expectedRoles,
+            Instant now
+    ) throws IOException {
         Organization organization = find(organizationId);
         if (organization.status() != OrganizationStatus.ACTIVE) {
             throw new IllegalStateException("organization is not active");
@@ -86,15 +100,25 @@ public final class StandardOrganizationService implements OrganizationOperations
         requirePermission(actor, operator, organizationId, membershipPermission, now);
         Membership membership = new Membership(
                 organizationId, playerId, roles);
+        Set<String> expected = expectedRoles == null ? null : Set.copyOf(expectedRoles);
         transact(actor, organizationScope.apply(organizationId),
                 "organization.membership.set", playerId.toString(),
-                Map.of("roles", roles.stream().sorted()
+                Map.of("roles", membership.roles().stream().sorted()
                         .collect(java.util.stream.Collectors.joining(","))),
                 content -> {
                     if (find(content, organizationId).status() != OrganizationStatus.ACTIVE) {
                         throw new IllegalStateException("organization is not active");
                     }
                     requirePermission(content, actor, operator, organizationId, membershipPermission, now);
+                    if (expected != null) {
+                        Set<String> actual = content.memberships().stream()
+                                .filter(value -> value.organizationId().equals(organizationId)
+                                        && value.playerId().equals(playerId))
+                                .map(Membership::roles).findFirst().orElse(Set.of());
+                        if (!actual.equals(expected)) {
+                            throw new OrganizationManagementConflict("organization membership changed");
+                        }
+                    }
                     return replaceMembership(content, membership);
                 });
         return membership;
@@ -103,20 +127,36 @@ public final class StandardOrganizationService implements OrganizationOperations
     public void removeMembership(SpeechActorRef actor, boolean operator,
                                  OrganizationId organizationId, UUID playerId,
                                  Instant now, String reason) throws IOException {
+        removeMembership(actor, operator, organizationId, playerId, now, reason, null);
+    }
+
+    public void removeMembership(SpeechActorRef actor, boolean operator,
+                                 OrganizationId organizationId, UUID playerId,
+                                 Instant now, String reason, Set<String> expectedRoles) throws IOException {
         requirePermission(actor, operator, organizationId, membershipPermission, now);
         boolean exists = state.snapshot().memberships().stream()
                 .anyMatch(value -> value.organizationId().equals(organizationId)
                         && value.playerId().equals(playerId));
         if (!exists) throw new IllegalArgumentException("organization membership does not exist");
+        Set<String> expected = expectedRoles == null ? null : Set.copyOf(expectedRoles);
         Map<String, String> details = reason == null || reason.isBlank()
                 ? Map.of() : Map.of("reason", reason.strip());
         transact(actor, organizationScope.apply(organizationId),
                 "organization.membership.removed", playerId.toString(), details,
                 content -> {
                     requirePermission(content, actor, operator, organizationId, membershipPermission, now);
-                    if (content.memberships().stream().noneMatch(value -> value.organizationId().equals(organizationId)
-                            && value.playerId().equals(playerId))) {
+                    var latest = content.memberships().stream()
+                            .filter(value -> value.organizationId().equals(organizationId)
+                                    && value.playerId().equals(playerId))
+                            .findFirst().orElse(null);
+                    if (latest == null) {
+                        if (expected != null) {
+                            throw new OrganizationManagementConflict("organization membership changed");
+                        }
                         throw new IllegalArgumentException("organization membership does not exist");
+                    }
+                    if (expected != null && !latest.roles().equals(expected)) {
+                        throw new OrganizationManagementConflict("organization membership changed");
                     }
                     return removeMembership(content, organizationId, playerId);
                 });

@@ -11,6 +11,7 @@
     <div class="header-inner">
       <span class="logo">ABS</span>
       <button id="btn-speech-admin" class="btn btn-ghost btn-sm" hidden>🗣 音声管理</button>
+      <button id="btn-org-admin" class="btn btn-ghost btn-sm" hidden>🏢 組織管理</button>
       <button id="btn-speakers" class="btn btn-ghost btn-sm" hidden>🔊 スピーカー管理</button>
       <span id="player-name" class="player-name">読み込み中...</span>
     </div>
@@ -285,6 +286,71 @@
       <div class="dialog-actions">
         <button id="btn-speech-admin-close" class="btn btn-ghost">閉じる</button>
       </div>
+    </div>
+  </div>
+
+  <!-- 組織・メンバー管理（操作可否はサーバーが返す値のみ使用） -->
+  <div id="org-admin-overlay" class="overlay" hidden>
+    <div class="dialog dialog-admin">
+      <div class="section-header admin-title">
+        <h3>組織・メンバー管理</h3>
+        <div class="header-actions speech-header-actions">
+          <button id="btn-org-admin-refresh" class="btn btn-ghost btn-sm">↻ 更新</button>
+          <button id="btn-org-admin-close" class="btn btn-ghost btn-sm">閉じる</button>
+        </div>
+      </div>
+      <p id="org-admin-error" class="error-msg" role="alert" hidden></p>
+      <section id="org-create-section" hidden>
+        <h3>組織を作成（OP）</h3>
+        <p class="hint">ID は [a-z][a-z0-9_-]{1,31} です。表示名とは別に保存され、作成者が自動的に Manager になることはありません。</p>
+        <div class="org-form-row">
+          <input id="org-create-id" class="input" type="text" placeholder="organization-id">
+          <input id="org-create-name" class="input" type="text" placeholder="表示名">
+          <button id="btn-org-create" class="btn btn-primary btn-sm">作成</button>
+        </div>
+      </section>
+      <section>
+        <h3>組織一覧</h3>
+        <div id="org-list" class="admin-list"></div>
+        <p id="org-list-empty" class="empty-msg compact" hidden>表示できる組織がありません。</p>
+      </section>
+      <section id="org-detail-section" hidden>
+        <h3>組織詳細</h3>
+        <div id="org-detail" class="org-detail-card"></div>
+        <p id="org-archive-none" class="hint" hidden></p>
+        <div id="org-archive-request" class="org-form-column" hidden>
+          <label>アーカイブ理由（必須）
+            <input id="org-archive-reason" class="input" type="text" placeholder="監査記録に残す理由">
+          </label>
+          <button id="btn-org-archive-request" class="btn btn-danger btn-sm">アーカイブを要求</button>
+        </div>
+        <div id="org-archive-pending" class="org-pending" hidden>
+          <p class="hint">アーカイブはまだ確定していません。60秒以内に同じ OP が確定してください。</p>
+          <p id="org-archive-pending-info" class="audio-meta"></p>
+          <button id="btn-org-archive-confirm" class="btn btn-danger btn-sm">アーカイブを確定</button>
+        </div>
+        <div id="org-members-section" hidden>
+          <div class="section-header">
+            <h4>メンバー</h4>
+          </div>
+          <p class="hint">メンバーの識別はサーバーが確認した UUID です。追加・変更・除去はオンラインのプレイヤーに限られます。</p>
+          <div id="org-members-list" class="admin-list"></div>
+          <p id="org-members-empty" class="empty-msg compact" hidden>メンバーがいません。</p>
+          <div id="org-member-add" class="org-member-add" hidden>
+            <h4>メンバー追加</h4>
+            <p class="hint">選択したロール集合全体を設定します（既存ロールは自動保持されません）。</p>
+            <label>プレイヤー UUID
+              <input id="org-member-add-uuid" class="input" type="text" placeholder="00000000-0000-0000-0000-000000000000">
+            </label>
+            <div id="org-member-add-roles" class="role-checks"></div>
+            <button id="btn-org-member-add" class="btn btn-primary btn-sm">ロール集合を設定して追加</button>
+          </div>
+        </div>
+      </section>
+      <section id="org-roles-section">
+        <h3>ロールごとの権限</h3>
+        <div id="org-roles-list" class="admin-list"></div>
+      </section>
     </div>
   </div>
 
