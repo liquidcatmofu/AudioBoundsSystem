@@ -1140,6 +1140,7 @@ async function main() {
 
       // Archived organization: request alone does not mutate; expiry is rejected; then confirm succeeds.
       await createOrg('ui_archive', 'UI Archive');
+      await addMember(managerUuid, ['VIEWER']);
       await fill('#org-archive-reason', 'browser archive');
       await click('#btn-org-archive-request');
       await waitFor(`!document.getElementById('org-archive-pending').hidden`, 'archive pending');
@@ -1159,6 +1160,12 @@ async function main() {
       await waitFor(`document.getElementById('org-detail').textContent.includes('ARCHIVED')`, 'organization archived');
       assert.equal(JSON.parse((await browserFetch('/api/organizations/ui_archive')).text).status, 'ARCHIVED');
       assert.equal(await evaluate(`document.getElementById('org-archive-request').hidden`), true);
+      const archivedRemoval = await browserFetch(
+        `/api/organizations/ui_archive/members/${managerUuid}`, 'DELETE', { expectedRoles: ['VIEWER'] });
+      assert.equal(archivedRemoval.status, 409, archivedRemoval.text);
+      const archivedMembers = await browserFetch('/api/organizations/ui_archive/members');
+      assert.equal(archivedMembers.status, 200);
+      assert.ok(JSON.parse(archivedMembers.text).members.some(member => member.playerUuid === managerUuid));
 
       // Token is bound to the actor; another OP cannot confirm it, and single use rejects replay.
       await createOrg('ui_actor', 'UI Actor');
@@ -1218,6 +1225,14 @@ async function main() {
       await waitFor(ORG_READY, 'org list refreshed');
       await selectOrg('ui_org');
       await waitFor(`document.querySelector(${JSON.stringify(editorRow)}) !== null`, 'editor row after refresh');
+      assert.ok((await textOf(editorRow)).includes('現在のロール集合: VIEWER'));
+      const omittedExpected = await browserFetch(
+        `/api/organizations/ui_org/members/${editorUuid}`, 'POST', { roles: ['EDITOR'] });
+      assert.equal(omittedExpected.status, 400, omittedExpected.text);
+      const invalidExpected = await browserFetch(
+        `/api/organizations/ui_org/members/${editorUuid}`, 'POST',
+        { roles: ['EDITOR'], expectedRoles: 'VIEWER' });
+      assert.equal(invalidExpected.status, 400, invalidExpected.text);
       assert.ok((await textOf(editorRow)).includes('現在のロール集合: VIEWER'));
 
       // Verify Dynamic Speech sees the membership before removal.

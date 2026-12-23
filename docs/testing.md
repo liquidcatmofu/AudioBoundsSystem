@@ -1,5 +1,19 @@
 # Testing Record and Strategy
 
+## Dynamic Speech Milestone 2.5 J follow-up hardening — 2026-12-23
+
+| Field | Result |
+|---|---|
+| Scope | PR #8 follow-up: mandatory `expectedRoles`, transactional archived-state removal revalidation for the J Web API, and single-snapshot authorization/list for members. |
+| Environment | Windows 11 amd64; Temurin 17.0.21.1 (Gradle 8.8); Temurin 21 for E2E tool preparation; Node.js 26.14.0 browser fixture; Node.js 24.11.1 real-client E2E; Google Chrome 159.0.8154.113 |
+| Commands | `./gradlew test --no-daemon`; `./gradlew build --no-daemon`; `./gradlew :forge:runGameTestServer --no-daemon`; `node e2e/speech-admin-browser.mjs`; `node e2e/verify.mjs e2eTest --loader forge --suite integration`; `node e2e/verify.mjs e2eTest --loader fabric --suite integration` |
+| Java tests | 395 passed, 0 failed/errors/skipped (common 344, authorization-api 3, authorization-core 11, tts-addon 37). New tests verify omission and invalid `expectedRoles` (non-array, null, non-string, unknown role) return 400 without state/audit/revision changes; stale PUT/DELETE after another admin removed or changed the member return 409 without overwriting; archived organizations reject Web API member removal with 409 and a deterministic archive-inside-transaction race rejects removal without committing removal/audit; member list authorization and returned memberships are evaluated from one immutable `AuthorizationState` snapshot, so a state change after that snapshot cannot leak newer unauthorized members; denied/rejected operations leave state, audit and revision unchanged. |
+| Forge GameTest | All 8 required tests passed. |
+| Builds | Forge and Fabric main modules and both TTS addon modules built successfully. |
+| Browser interaction | 19/19 steps passed with no uncaught page exceptions. Added assertions exercise missing/invalid `expectedRoles` rejection through the real authenticated WebUI handler, archived member removal rejection, and retained existing multi-role, stale-edit, permission-loss, archive two-step and 401 flows. |
+| Real Minecraft Web RPC | Forge passed (verification `mxzsemxb`, 108.8 s) and Fabric passed (verification `mxzsh1zk`, 91.2 s). Both ran the updated `organization-member-admin-over-web-rpc` group including missing/invalid `expectedRoles` 400 responses, stale expected-role 409 with unchanged persisted roles, archived member removal 409 with membership retained, and archive request/confirm/replay checks. |
+| Constraints | Existing RBAC, `ManagementState` v2, Web RPC method/authentication rules and shared `OrganizationArchiveConfirmations` were retained. The existing command overload without `expectedRoles` still preserves its prior OP recovery behavior; J Web API paths require `expectedRoles` and reject archived removal transactionally. No dependency, persistence format or resident process was added. |
+
 ## Dynamic Speech Milestone 2.5 J WebUI verification — 2026-12-23
 
 | Field | Result |

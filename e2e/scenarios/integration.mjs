@@ -234,6 +234,20 @@ export async function integrationScenario(context) {
       body:JSON.stringify({roles:['MANAGER','REVIEWER'], expectedRoles:['EDITOR','MANAGER','VIEWER']})
     });
     await expectStatus(change, 200);
+    const omittedExpected = await web.request(`/api/organizations/webteam/members/${memberId}`, {
+      method:'POST', headers:requestHeaders,
+      body:JSON.stringify({roles:['VIEWER']})
+    });
+    await expectStatus(omittedExpected, 400);
+    const invalidExpected = await web.request(`/api/organizations/webteam/members/${memberId}`, {
+      method:'DELETE', headers:requestHeaders,
+      body:JSON.stringify({expectedRoles:'MANAGER'})
+    });
+    await expectStatus(invalidExpected, 400);
+    persisted = await h.state();
+    membership = persisted.memberships.find(item =>
+      item.organizationId === 'webteam' && item.playerId === memberId);
+    assert.deepEqual([...membership.roles].sort(), ['MANAGER','REVIEWER']);
     const stale = await web.request(`/api/organizations/webteam/members/${memberId}`, {
       method:'POST', headers:requestHeaders,
       body:JSON.stringify({roles:['OPERATOR'], expectedRoles:['EDITOR','MANAGER','VIEWER']})
@@ -256,6 +270,7 @@ export async function integrationScenario(context) {
       method:'POST', headers:requestHeaders, body:JSON.stringify({reason:'manager cannot'})
     });
     await expectStatus(deniedArchive, 403);
+    await h.command('abs organization member set webteam PlayerOne VIEWER');
     try {
       await h.command('op PlayerOne');
       const request = await web.request('/api/organizations/webteam/archive/request', {
@@ -278,9 +293,18 @@ export async function integrationScenario(context) {
         method:'POST', headers:requestHeaders, body:JSON.stringify({token:pending.token})
       });
       await expectStatus(replay, 403);
+      const archivedRemoval = await web.request(`/api/organizations/webteam/members/${memberId}`, {
+        method:'DELETE', headers:requestHeaders,
+        body:JSON.stringify({expectedRoles:['VIEWER'], reason:'archived removal'})
+      });
+      await expectStatus(archivedRemoval, 409);
+      const archivedState = await h.state();
+      const archivedMembership = archivedState.memberships.find(item =>
+        item.organizationId === 'webteam' && item.playerId === memberId);
+      assert.deepEqual([...archivedMembership.roles], ['VIEWER']);
       const archivedMutation = await web.request(`/api/organizations/webteam/members/${memberId}`, {
         method:'POST', headers:requestHeaders,
-        body:JSON.stringify({roles:['VIEWER'], expectedRoles:[]})
+        body:JSON.stringify({roles:['REVIEWER'], expectedRoles:['VIEWER']})
       });
       await expectStatus(archivedMutation, 409);
     } finally {

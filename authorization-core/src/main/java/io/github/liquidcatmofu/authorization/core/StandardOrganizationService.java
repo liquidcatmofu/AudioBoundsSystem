@@ -134,16 +134,24 @@ public final class StandardOrganizationService implements OrganizationOperations
                                  OrganizationId organizationId, UUID playerId,
                                  Instant now, String reason, Set<String> expectedRoles) throws IOException {
         requirePermission(actor, operator, organizationId, membershipPermission, now);
-        boolean exists = state.snapshot().memberships().stream()
-                .anyMatch(value -> value.organizationId().equals(organizationId)
-                        && value.playerId().equals(playerId));
-        if (!exists) throw new IllegalArgumentException("organization membership does not exist");
         Set<String> expected = expectedRoles == null ? null : Set.copyOf(expectedRoles);
+        if (expected == null) {
+            boolean exists = state.snapshot().memberships().stream()
+                    .anyMatch(value -> value.organizationId().equals(organizationId)
+                            && value.playerId().equals(playerId));
+            if (!exists) throw new IllegalArgumentException("organization membership does not exist");
+        }
         Map<String, String> details = reason == null || reason.isBlank()
                 ? Map.of() : Map.of("reason", reason.strip());
         transact(actor, organizationScope.apply(organizationId),
                 "organization.membership.removed", playerId.toString(), details,
                 content -> {
+                    if (expected != null) {
+                        Organization organization = find(content, organizationId);
+                        if (organization.status() != OrganizationStatus.ACTIVE) {
+                            throw new OrganizationManagementConflict("organization is not active");
+                        }
+                    }
                     requirePermission(content, actor, operator, organizationId, membershipPermission, now);
                     var latest = content.memberships().stream()
                             .filter(value -> value.organizationId().equals(organizationId)
@@ -165,10 +173,14 @@ public final class StandardOrganizationService implements OrganizationOperations
     public List<Membership> listMemberships(
             SpeechActorRef actor, boolean operator,
             OrganizationId organizationId, Instant now) {
-        Organization organization = find(organizationId);
-        requirePermission(actor, operator, organizationId,
-                membershipPermission, now);
-        return state.snapshot().memberships().stream()
+        AuthorizationState snapshot = state.snapshot();
+        Organization organization = find(snapshot.content(), organizationId);
+        SpeechAuthorizationDecision decision = authorization.evaluate(snapshot, actor, operator,
+                organizationScope.apply(organizationId), membershipPermission, now);
+        if (!decision.allowed()) {
+            throw new SecurityException(decision.code() + ": " + decision.message());
+        }
+        return snapshot.content().memberships().stream()
                 .filter(value -> value.organizationId().equals(organization.id()))
                 .sorted(java.util.Comparator.comparing(value -> value.playerId().toString()))
                 .toList();

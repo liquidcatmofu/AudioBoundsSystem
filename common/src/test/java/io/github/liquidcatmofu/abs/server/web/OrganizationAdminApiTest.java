@@ -298,6 +298,75 @@ class OrganizationAdminApiTest {
     }
 
     @Test
+    void memberMutationsRequireExpectedRolesAndRejectInvalidShapes() throws Exception {
+        long revisionBefore = ManagementState.snapshot().revision();
+        int auditBefore = ManagementState.snapshot().auditEvents().size();
+        String path = "/api/organizations/company_a/members/" + TARGET;
+        assertEquals(400, execute(MANAGER_A, "PUT", path,
+                "{\"roles\":[\"VIEWER\"]}", true).getResponseCode());
+        assertEquals(400, execute(MANAGER_A, "PUT", path,
+                "{\"roles\":[\"VIEWER\"],\"expectedRoles\":\"VIEWER\"}", true).getResponseCode());
+        assertEquals(400, execute(MANAGER_A, "PUT", path,
+                "{\"roles\":[\"VIEWER\"],\"expectedRoles\":[\"UNKNOWN\"]}", true).getResponseCode());
+        assertEquals(400, execute(MANAGER_A, "PUT", path,
+                "{\"roles\":[\"VIEWER\"],\"expectedRoles\":[1]}", true).getResponseCode());
+        assertEquals(400, execute(MANAGER_A, "PUT", path,
+                "{\"roles\":[\"VIEWER\"],\"expectedRoles\":null}", true).getResponseCode());
+        assertEquals(400, execute(MANAGER_A, "DELETE", path,
+                "{\"reason\":\"missing expectedRoles\"}", true).getResponseCode());
+        assertEquals(400, execute(MANAGER_A, "DELETE", path,
+                "{\"expectedRoles\":\"VIEWER\"}", true).getResponseCode());
+        assertEquals(400, execute(MANAGER_A, "DELETE", path,
+                "{\"expectedRoles\":[\"UNKNOWN\"]}", true).getResponseCode());
+        assertEquals(400, execute(MANAGER_A, "DELETE", path, "", true).getResponseCode());
+        assertEquals(Set.of(), rolesOf(ORG_A, TARGET));
+        assertEquals(revisionBefore, ManagementState.snapshot().revision());
+        assertEquals(auditBefore, ManagementState.snapshot().auditEvents().size());
+    }
+
+    @Test
+    void staleRequestsAfterAnotherAdminRemovedMemberReturnConflictWithoutStateChange() throws Exception {
+        String path = "/api/organizations/company_a/members/" + TARGET;
+        assertEquals(200, execute(OP, "PUT", path,
+                "{\"roles\":[\"VIEWER\"],\"expectedRoles\":[]}", true).getResponseCode());
+        assertEquals(200, execute(OP, "DELETE", path,
+                "{\"expectedRoles\":[\"VIEWER\"],\"reason\":\"removed by another admin\"}", true).getResponseCode());
+        assertTrue(rolesOf(ORG_A, TARGET).isEmpty());
+        long revisionBefore = ManagementState.snapshot().revision();
+        int auditBefore = ManagementState.snapshot().auditEvents().size();
+        assertEquals(409, execute(MANAGER_A, "PUT", path,
+                "{\"roles\":[\"EDITOR\"],\"expectedRoles\":[\"VIEWER\"]}", true).getResponseCode());
+        assertEquals(409, execute(MANAGER_A, "DELETE", path,
+                "{\"expectedRoles\":[\"VIEWER\"],\"reason\":\"stale removal\"}", true).getResponseCode());
+        assertTrue(rolesOf(ORG_A, TARGET).isEmpty());
+        assertEquals(revisionBefore, ManagementState.snapshot().revision());
+        assertEquals(auditBefore, ManagementState.snapshot().auditEvents().size());
+    }
+
+    @Test
+    void archivedOrganizationRejectsMemberRemovalThroughWebApiWithoutMutation() throws Exception {
+        assertEquals(201, execute(OP, "POST", "/api/organizations",
+                "{\"id\":\"archmembers\",\"displayName\":\"Archived Members\"}", true).getResponseCode());
+        String path = "/api/organizations/archmembers/members/" + TARGET;
+        assertEquals(200, execute(OP, "PUT", path,
+                "{\"roles\":[\"VIEWER\"],\"expectedRoles\":[]}", true).getResponseCode());
+        JsonObject pending = json(execute(OP, "POST",
+                "/api/organizations/archmembers/archive/request",
+                "{\"reason\":\"close before removal\"}", true));
+        assertEquals(200, execute(OP, "POST",
+                "/api/organizations/archmembers/archive/confirm",
+                "{\"token\":\"" + pending.get("token").getAsString() + "\"}", true).getResponseCode());
+        assertEquals(OrganizationStatus.ARCHIVED, statusOf(new OrganizationId("archmembers")));
+        long revisionBefore = ManagementState.snapshot().revision();
+        int auditBefore = ManagementState.snapshot().auditEvents().size();
+        assertEquals(409, execute(OP, "DELETE", path,
+                "{\"expectedRoles\":[\"VIEWER\"],\"reason\":\"archived removal\"}", true).getResponseCode());
+        assertEquals(Set.of(OrganizationRole.VIEWER), rolesOf(new OrganizationId("archmembers"), TARGET));
+        assertEquals(revisionBefore, ManagementState.snapshot().revision());
+        assertEquals(auditBefore, ManagementState.snapshot().auditEvents().size());
+    }
+
+    @Test
     void crossOrganizationDirectAccessIsDeniedWithoutLeakingOrChangingState() throws Exception {
         long revisionBefore = ManagementState.snapshot().revision();
         int auditBefore = ManagementState.snapshot().auditEvents().size();

@@ -307,8 +307,7 @@ public final class OrganizationAdminApiHandler implements HttpHandler {
             throw new IllegalStateException("organization is not active");
         }
         Set<OrganizationRole> roles = parseRoles(body, "roles", true);
-        Set<OrganizationRole> expectedRoles = body.has("expectedRoles")
-                ? parseRoles(body, "expectedRoles", false) : null;
+        Set<OrganizationRole> expectedRoles = parseRoles(body, "expectedRoles", false);
         UUID confirmedTarget = requireOnlineTarget(targetPlayer);
         OrganizationMembership membership = management.setMembership(
                 admin.actor, admin.operator, id, confirmedTarget, roles, expectedRoles, admin.now);
@@ -329,8 +328,7 @@ public final class OrganizationAdminApiHandler implements HttpHandler {
             throw new IllegalStateException("organization is not active");
         }
         String reason = body.has("reason") ? optionalString(body, "reason") : "";
-        Set<OrganizationRole> expectedRoles = body.has("expectedRoles")
-                ? parseRoles(body, "expectedRoles", false) : null;
+        Set<OrganizationRole> expectedRoles = parseRoles(body, "expectedRoles", false);
         UUID confirmedTarget = requireOnlineTarget(targetPlayer);
         management.removeMembership(admin.actor, admin.operator, id, confirmedTarget,
                 admin.now, reason, expectedRoles);
