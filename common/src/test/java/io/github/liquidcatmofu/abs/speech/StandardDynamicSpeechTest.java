@@ -32,6 +32,7 @@ class StandardDynamicSpeechTest {
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
     private static final UUID OWNER = UUID.fromString("00000000-0000-0000-0000-000000000701");
     private static final UUID OTHER = UUID.fromString("00000000-0000-0000-0000-000000000702");
+    private static final UUID OPERATOR = UUID.fromString("00000000-0000-0000-0000-000000000703");
 
     @TempDir
     Path world;
@@ -74,6 +75,18 @@ class StandardDynamicSpeechTest {
                         pronunciationRevision, 1),
                 "abs-speech:sha256:" + hash, hash, SpeechGranularity.PHRASE, status,
                 SpeechAssetOrigin.MANUAL_IMPORT, Optional.empty(), NOW, Map.of());
+    }
+
+    private static SpeechCatalogEntry withMetadata(SpeechCatalogEntry entry, Map<String, String> metadata) {
+        return new SpeechCatalogEntry(entry.key(), entry.absAudioAssetId(), entry.contentHash(),
+                entry.granularity(), entry.status(), entry.origin(), entry.manualProductionStatus(),
+                entry.createdAt(), metadata, entry.reviewProvenance());
+    }
+
+    private static PronunciationEntry pronunciationFor(String semanticId, String reading, int revision,
+                                                       ReviewStatus status) {
+        return new PronunciationEntry(semanticId, Locale.JAPAN, "display-" + revision, reading,
+                PronunciationStrategy.PHRASE_DICTIONARY, "", Map.of("accent", revision), revision, status);
     }
 
     @Test
@@ -134,6 +147,95 @@ class StandardDynamicSpeechTest {
                 Optional.empty(), NOW);
         assertEquals(ReviewStatus.REJECTED, PronunciationDictionary.snapshot()
                 .find("public:station.central", Locale.JAPAN).orElseThrow().reviewStatus());
+    }
+
+    @Test
+    void operatorEditsOtherAndOwnerlessAssetsWhenAllowEditOthersIsDisabled() throws Exception {
+        allowEditOthers(false);
+        SpeechActorRef owner = SpeechActorRef.player(OWNER);
+        SpeechActorRef operator = SpeechActorRef.player(OPERATOR);
+
+        SpeechCatalogEntry ownerlessCatalog = catalogEntry(
+                "public:station.op.catalog.ownerless", 10, SpeechAssetStatus.NEEDS_REVIEW);
+        SpeechCatalog.commit(List.of(ownerlessCatalog));
+        SpeechCatalog.register(withMetadata(ownerlessCatalog, Map.of("editedBy", "operator")),
+                operator, true, Optional.empty(), Optional.empty(), Optional.empty(), NOW);
+        assertEquals(Map.of("editedBy", "operator"), SpeechCatalog.snapshot()
+                .find(ownerlessCatalog.key()).orElseThrow().metadata());
+
+        SpeechCatalogEntry ownedCatalog = catalogEntry(
+                "public:station.op.catalog.owned", 11, SpeechAssetStatus.NEEDS_REVIEW);
+        SpeechCatalog.register(ownedCatalog, owner, false, Optional.empty(),
+                Optional.empty(), Optional.empty(), NOW);
+        SpeechCatalog.register(withMetadata(ownedCatalog, Map.of("editedBy", "operator")),
+                operator, true, Optional.empty(), Optional.empty(), Optional.empty(), NOW);
+        assertEquals(Map.of("editedBy", "operator"), SpeechCatalog.snapshot()
+                .find(ownedCatalog.key()).orElseThrow().metadata());
+
+        PronunciationDictionary.upsert(pronunciationFor(
+                "public:station.op.pronunciation.ownerless", "ownerless", 1, ReviewStatus.APPROVED));
+        PronunciationDictionary.edit(pronunciationFor(
+                        "public:station.op.pronunciation.ownerless", "operator", 2, ReviewStatus.UNREVIEWED),
+                operator, true, Optional.empty(), Optional.empty(), Optional.empty(), NOW);
+        assertEquals("operator", PronunciationDictionary.snapshot()
+                .find("public:station.op.pronunciation.ownerless", Locale.JAPAN).orElseThrow().reading());
+
+        PronunciationDictionary.edit(pronunciationFor(
+                        "public:station.op.pronunciation.owned", "owned", 1, ReviewStatus.UNREVIEWED),
+                owner, false, Optional.empty(), Optional.empty(), Optional.empty(), NOW);
+        PronunciationDictionary.edit(pronunciationFor(
+                        "public:station.op.pronunciation.owned", "operator", 2, ReviewStatus.UNREVIEWED),
+                operator, true, Optional.empty(), Optional.empty(), Optional.empty(), NOW);
+        assertEquals("operator", PronunciationDictionary.snapshot()
+                .find("public:station.op.pronunciation.owned", Locale.JAPAN).orElseThrow().reading());
+    }
+
+    @Test
+    void collaborativeEditsToOwnerlessAssetsDoNotBecomeRegistrationOwnership() throws Exception {
+        allowEditOthers(true);
+        SpeechActorRef collaborator = SpeechActorRef.player(OTHER);
+        SpeechActorRef otherPlayer = SpeechActorRef.player(OWNER);
+
+        SpeechCatalogEntry ownerlessCatalog = catalogEntry(
+                "public:station.ownerless.catalog", 12, SpeechAssetStatus.NEEDS_REVIEW);
+        SpeechCatalog.commit(List.of(ownerlessCatalog));
+        SpeechCatalog.register(withMetadata(ownerlessCatalog, Map.of("edit", "first")),
+                collaborator, false, Optional.empty(), Optional.empty(), Optional.empty(), NOW);
+
+        String ownerlessPronunciation = "public:station.ownerless.pronunciation";
+        PronunciationDictionary.upsert(pronunciationFor(
+                ownerlessPronunciation, "first", 1, ReviewStatus.APPROVED));
+        PronunciationDictionary.edit(pronunciationFor(
+                        ownerlessPronunciation, "first-edit", 2, ReviewStatus.UNREVIEWED),
+                collaborator, false, Optional.empty(), Optional.empty(), Optional.empty(), NOW);
+
+        allowEditOthers(false);
+        assertThrows(SecurityException.class, () -> SpeechCatalog.register(
+                withMetadata(ownerlessCatalog, Map.of("edit", "second")), collaborator, false,
+                Optional.empty(), Optional.empty(), Optional.empty(), NOW));
+        assertThrows(SecurityException.class, () -> PronunciationDictionary.edit(
+                pronunciationFor(ownerlessPronunciation, "second-edit", 3, ReviewStatus.UNREVIEWED),
+                collaborator, false, Optional.empty(), Optional.empty(), Optional.empty(), NOW));
+
+        SpeechCatalogEntry freshCatalog = catalogEntry(
+                "public:station.fresh.catalog", 13, SpeechAssetStatus.NEEDS_REVIEW);
+        SpeechCatalog.register(freshCatalog, collaborator, false, Optional.empty(),
+                Optional.empty(), Optional.empty(), NOW);
+        String freshPronunciation = "public:station.fresh.pronunciation";
+        PronunciationDictionary.edit(pronunciationFor(
+                        freshPronunciation, "fresh", 1, ReviewStatus.UNREVIEWED),
+                collaborator, false, Optional.empty(), Optional.empty(), Optional.empty(), NOW);
+        assertThrows(SecurityException.class, () -> SpeechCatalog.register(
+                withMetadata(freshCatalog, Map.of("edit", "other")), otherPlayer, false,
+                Optional.empty(), Optional.empty(), Optional.empty(), NOW));
+        assertThrows(SecurityException.class, () -> PronunciationDictionary.edit(
+                pronunciationFor(freshPronunciation, "other-edit", 2, ReviewStatus.UNREVIEWED),
+                otherPlayer, false, Optional.empty(), Optional.empty(), Optional.empty(), NOW));
+        SpeechCatalog.register(withMetadata(freshCatalog, Map.of("edit", "collaborator")),
+                collaborator, false, Optional.empty(), Optional.empty(), Optional.empty(), NOW);
+        PronunciationDictionary.edit(pronunciationFor(
+                        freshPronunciation, "collaborator-edit", 2, ReviewStatus.UNREVIEWED),
+                collaborator, false, Optional.empty(), Optional.empty(), Optional.empty(), NOW);
     }
 
     @Test

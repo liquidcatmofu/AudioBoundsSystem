@@ -3,7 +3,6 @@ package io.github.liquidcatmofu.abs.authorization;
 import io.github.liquidcatmofu.abs.config.WorldOwnershipConfig;
 import io.github.liquidcatmofu.authorization.api.ScopeKey;
 
-import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -71,9 +70,10 @@ final class StandardEditingPolicy {
                     "Public world object operations require an operator on this server");
         }
         if (actor.type() != SpeechActorType.PLAYER) {
-            return storedGrantAllows(snapshot, actor, scope, permission, request.now())
-                    ? SpeechAuthorizationDecision.allow()
-                    : deny("PERMISSION_DENIED", "Actor does not have permission for this scope");
+            // Detailed grants are preserved but disabled in standard mode; they are only
+            // evaluated by the Permissions addon. Anonymous Public speech view/resolve was
+            // already allowed above.
+            return deny("PERMISSION_DENIED", "Actor does not have permission for this scope");
         }
         return playerDecision(snapshot, request, key);
     }
@@ -180,16 +180,6 @@ final class StandardEditingPolicy {
             return SpeechResourceDescriptor.newResource("organization_scope", org.organizationId().value());
         }
         return SpeechResourceDescriptor.scopeOnly("global");
-    }
-
-    private static boolean storedGrantAllows(ManagementStateSnapshot snapshot, SpeechActorRef actor,
-                                             AuthorizationScope scope, SpeechPermission permission,
-                                             Instant now) {
-        return snapshot.content().grants().stream()
-                .anyMatch(grant -> grant.actor().equals(actor)
-                        && grant.scope().equals(scope)
-                        && grant.permissions().contains(permission)
-                        && grant.isActiveAt(now));
     }
 
     private static boolean worldObjectRequiresOperator(WorldObjectAuthorizationScope object) {

@@ -16,10 +16,14 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 public final class LibraryTts {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Set<String> ENTRY_FIELDS = Set.of("id", "displayName", "engineId",
+            "speakerId", "speakerName", "text", "params", "cacheFile", "contentHash",
+            "durationTicks", "playbackVerification", "createdBy", "createdAt");
 
     private LibraryTts() {}
 
@@ -109,7 +113,7 @@ public final class LibraryTts {
                         throw new LibraryAccess.Conflict();
                     }
                     Path target = ttsDir(folder).resolve(id + ".json");
-                    media.publish(target, LibraryJson.preserve(target, GSON.toJson(entry)));
+                    media.publish(target, LibraryJson.preserve(target, GSON.toJson(entry), ENTRY_FIELDS));
                     return new Synthesis(entry, false);
                 });
             }

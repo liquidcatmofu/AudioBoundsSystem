@@ -15,6 +15,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -42,9 +44,13 @@ class StandardEditingAuthorizationTest {
     }
 
     private ManagementStateSnapshot snapshot() {
+        return snapshot(List.of());
+    }
+
+    private ManagementStateSnapshot snapshot(List<AuthorizationGrant> grants) {
         Organization organization = new Organization(ORG, "Company A", OrganizationStatus.ACTIVE);
         return new ManagementStateSnapshot(ManagementStateSnapshot.CURRENT_SCHEMA_VERSION, 1, NOW,
-                new ManagementStateContent(List.of(organization), List.of(), List.of(), List.of(),
+                new ManagementStateContent(List.of(organization), List.of(), grants, List.of(),
                         SpeechCatalogSnapshot.empty(), PronunciationDictionarySnapshot.empty()),
                 List.of());
     }
@@ -147,6 +153,41 @@ class StandardEditingAuthorizationTest {
         assertFalse(check(service, other, new OrganizationAuthorizationScope(ORG),
                 SpeechPermission.WORLD_OBJECT_PLACE).allowed());
         assertFalse(check(service, other, publicSpeech, SpeechPermission.CATALOG_REVIEW).allowed());
+    }
+
+    @Test
+    void nonPlayerStoredGrantsRemainDisabledWhilePublicSpeechAndOperatorWork() throws Exception {
+        configureAllowEditOthers(false);
+        SpeechActorRef integration = new SpeechActorRef(SpeechActorType.INTEGRATION,
+                "announcer", "external-subject");
+        AuthorizationScope organizationSpeech = new SpeechAuthorizationScope(
+                SpeechScope.organization(ORG));
+        AuthorizationScope publicSpeech = new SpeechAuthorizationScope(SpeechScope.publicScope());
+        List<AuthorizationGrant> grants = List.of(
+                new AuthorizationGrant(UUID.randomUUID(), integration, organizationSpeech,
+                        Set.of(SpeechPermission.SPEECH_VIEW, SpeechPermission.SPEECH_SYNTHESIZE,
+                                SpeechPermission.PRONUNCIATION_EDIT),
+                        NOW.minusSeconds(10), Optional.of(NOW.plusSeconds(60))),
+                new AuthorizationGrant(UUID.randomUUID(), integration, publicSpeech,
+                        Set.of(SpeechPermission.SPEECH_SYNTHESIZE),
+                        NOW.minusSeconds(10), Optional.of(NOW.plusSeconds(60))));
+        DefaultSpeechAuthorizationService service = service(snapshot(grants));
+
+        // Persisted detailed grants are preserved in state but ignored by the standard policy.
+        for (SpeechPermission permission : List.of(SpeechPermission.SPEECH_VIEW,
+                SpeechPermission.SPEECH_SYNTHESIZE, SpeechPermission.PRONUNCIATION_EDIT)) {
+            SpeechAuthorizationDecision denied = check(service, integration, organizationSpeech, permission);
+            assertFalse(denied.allowed(), permission.name());
+            assertEquals("PERMISSION_DENIED", denied.code());
+        }
+        assertFalse(check(service, integration, publicSpeech,
+                SpeechPermission.SPEECH_SYNTHESIZE).allowed());
+        assertTrue(check(service, integration, publicSpeech, SpeechPermission.SPEECH_VIEW).allowed());
+        assertTrue(check(service, integration, publicSpeech,
+                SpeechPermission.SPEECH_RESOLVE_APPROVED).allowed());
+
+        SpeechAccessHandle operator = service.issueOperatorHandle(integration, organizationSpeech, NOW);
+        assertTrue(service.check(operator, SpeechPermission.PRONUNCIATION_EDIT, NOW).allowed());
     }
 
     @Test

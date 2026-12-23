@@ -370,7 +370,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
         if (stored.legacy) return admin.operator();
         if (!stored.known() || !stored.visibleForApprovedRead()) return false;
         SpeechScope scope = stored.scope.get();
-        if (entry.status() == SpeechAssetStatus.APPROVED) {
+        if (entry.status().isUsable()) {
             return admin.permitted(scope, SpeechPermission.SPEECH_VIEW);
         }
         if (stored.organizationStatus == OrganizationStatus.ARCHIVED
@@ -408,7 +408,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
     }
 
     private static boolean canPreviewCatalogEntry(Admin admin, SpeechCatalogEntry entry) {
-        if (entry.status() == SpeechAssetStatus.APPROVED) return canViewCatalogEntry(admin, entry);
+        if (entry.status().isUsable()) return canViewCatalogEntry(admin, entry);
         if (!SpeechAuthorizationServiceRegistry.capabilities().reviewWorkflow()) return false;
         StoredScope stored = storedScope(admin.content(), entry.key().semanticId());
         if (stored.legacy) return admin.operator();

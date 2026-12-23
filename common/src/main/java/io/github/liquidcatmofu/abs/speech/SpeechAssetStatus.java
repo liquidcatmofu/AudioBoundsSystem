@@ -6,5 +6,10 @@ public enum SpeechAssetStatus {
     APPROVED,
     STALE,
     INVALID,
-    REJECTED
+    REJECTED;
+
+    /** True for statuses that are already usable without a pending review decision. */
+    public boolean isUsable() {
+        return this == AVAILABLE || this == APPROVED;
+    }
 }

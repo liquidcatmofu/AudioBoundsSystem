@@ -149,6 +149,7 @@ public final class PronunciationDictionary {
                         }
                         PronunciationDictionarySnapshot latest = content.pronunciationDictionary();
                         PronunciationEntry previous = latest.find(semanticId, locale).orElse(null);
+                        if (previous == null) SpeechResourceOwners.markRegistration(auditDetails);
                         requireEditPermission(content, context, latestScope, semanticId, locale, previous,
                                 detailed, SpeechPermission.PRONUNCIATION_EDIT);
                         compareObserved(checkObserved, expectedObserved, previous);
@@ -225,6 +226,7 @@ public final class PronunciationDictionary {
                         }
                         PronunciationDictionarySnapshot latest = content.pronunciationDictionary();
                         PronunciationEntry previous = latest.find(semanticId, locale).orElse(null);
+                        if (previous == null) SpeechResourceOwners.markRegistration(auditDetails);
                         requireEditPermission(content, context, latestScope, semanticId, locale, previous,
                                 detailed, SpeechPermission.PRONUNCIATION_EDIT);
                         compareObserved(checkObserved, expectedObserved, previous);
@@ -370,8 +372,8 @@ public final class PronunciationDictionary {
                 ? SpeechResourceDescriptor.newResource("pronunciation", semanticId)
                 : SpeechResourceDescriptor.existing("pronunciation", semanticId,
                         SpeechResourceOwners.pronunciationRegistrant(snapshot, semanticId, locale));
-        SpeechResourceAuthorization.requirePermission(snapshot, context.actor(), false, scope,
-                permission, resource, context.now());
+        SpeechResourceAuthorization.requirePermission(snapshot, context.actor(), context.operator(),
+                scope, permission, resource, context.now());
     }
 
     private static PronunciationEntry storedEntry(PronunciationEntry proposed,

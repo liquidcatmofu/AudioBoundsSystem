@@ -250,17 +250,20 @@ public final class SpeechCatalog {
                                                 entry.persistenceId()));
                             }
                             SpeechResourceAuthorization.requirePermission(currentSnapshot,
-                                    context.actor(), false, latestScope,
+                                    context.actor(), context.operator(), latestScope,
                                     SpeechPermission.PRONUNCIATION_EDIT, descriptor, context.now());
-                            if (existing != null) {
+                            if (existing == null) {
+                                stored = copyEntry(entry, entry.key(), SpeechAssetStatus.AVAILABLE,
+                                        Optional.empty());
+                                SpeechResourceOwners.markRegistration(details);
+                            } else {
                                 stored = new SpeechCatalogEntry(entry.key(), entry.absAudioAssetId(),
                                         entry.contentHash(), entry.granularity(), existing.status(),
                                         entry.origin(), entry.manualProductionStatus(), entry.createdAt(),
                                         entry.metadata(), existing.reviewProvenance());
-                            } else {
-                                stored = copyEntry(entry, entry.key(), SpeechAssetStatus.AVAILABLE,
-                                        Optional.empty());
                             }
+                        } else if (existing == null) {
+                            SpeechResourceOwners.markRegistration(details);
                         }
                         if (existing != null && existing.equals(stored)) throw new NoCatalogChange();
                         Map<String, SpeechCatalogEntry> merged = entriesById(latest);

@@ -85,7 +85,9 @@ final class LibraryFolderMetadata {
         com.google.gson.JsonObject template = com.google.gson.JsonParser.parseString(
                 Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
         for (var entry : template.entrySet()) {
-            if (!target.has(entry.getKey())) target.add(entry.getKey(), entry.getValue().deepCopy());
+            if (!FIELDS.contains(entry.getKey()) && !target.has(entry.getKey())) {
+                target.add(entry.getKey(), entry.getValue().deepCopy());
+            }
         }
         return JSON.toJson(target);
     }
