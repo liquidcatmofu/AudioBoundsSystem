@@ -170,3 +170,7 @@ RPCは127.0.0.1限定だが上流には認証・Origin検証がない。信頼�
 workflow_dispatch以外のトリガー、定期実行、必須status checkは設定しない。Ubuntu runnerのメモリ/ディスクを事前確認し、Xvfb/Mesaを準備する。冷たい依存準備とcache hitを区別し、失敗時にも診断artifactを保存する。cache hitでhash/出自検証を省略しない。GitHubの制限やキャンセルでartifact収集自体が中断した場合も、未実行の検証を成功扱いしない。
 
 配布smokeと統一入口の記録は `.e2e/smoke/` / `.e2e/verification/` に保持し、自動削除しない。長期のローカル利用では、必要な証跡を保存後、両lockがなく、対象resultの全rootがclosed・remaining空であることを確認して、対象IDの生成ディレクトリだけを整理する。完了不明の記録やユーザーの通常worldを削除対象にしない。runtime cacheの旧recipeも自動修復・自動削除せず、manifestの出自と非使用を確認して整理する。CIでは生成物をjobとともに破棄し、cacheは条件ごとのkeyとGitHubの容量制限内で管理する。
+
+## 2026-12-23 — Permissions addon fixture and artifacts
+
+The detailed Speech admin browser fixture now lives in `permissions-addon` test sources and is started with `./gradlew :permissions-addon:speechBrowserFixture`; `e2e/speech-admin-browser.mjs` uses that task. Distribution artifact export/evidence collection includes `permissions-addon-fabric` and `permissions-addon-forge`. The standard ABS browser fixture for solo mode is not separately automated yet; use the common `/api/me` capability fields and standard-policy unit tests as the current automated coverage. Real-client runs are required before claiming distribution compatibility.

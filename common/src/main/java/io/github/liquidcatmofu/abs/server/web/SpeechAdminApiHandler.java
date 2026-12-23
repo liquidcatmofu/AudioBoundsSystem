@@ -24,6 +24,12 @@ import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationScope;
 import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationService;
 import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.authorization.SpeechResourceAuthorization;
+import io.github.liquidcatmofu.abs.AudioBoundsSystem;
+import io.github.liquidcatmofu.abs.authorization.AuthorizationFeatureUnavailableException;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationRequest;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry;
+import io.github.liquidcatmofu.abs.authorization.SpeechResourceDescriptor;
+import io.github.liquidcatmofu.abs.authorization.SpeechResourceOwners;
 import io.github.liquidcatmofu.abs.authorization.SpeechScope;
 import io.github.liquidcatmofu.abs.server.SpeechAudioAssetStore;
 import io.github.liquidcatmofu.abs.speech.ManualProductionStatus;
@@ -83,21 +89,22 @@ public final class SpeechAdminApiHandler implements HttpHandler {
             var player = server.getPlayerList().getPlayer(playerUuid);
             if (player == null) return Optional.empty();
             return Optional.of(server.getPlayerList().isOp(player.getGameProfile()));
-        }, new DefaultSpeechAuthorizationService(), Clock.systemUTC());
+        }, SpeechAuthorizationServiceRegistry.get().orElseGet(DefaultSpeechAuthorizationService::new),
+                Clock.systemUTC());
     }
 
     SpeechAdminApiHandler(Predicate<UUID> isOperator) {
         this(playerId -> Optional.of(isOperator.test(playerId)),
-                new DefaultSpeechAuthorizationService(), Clock.systemUTC());
+                SpeechAuthorizationServiceRegistry.currentOrStandard(), Clock.systemUTC());
     }
 
     SpeechAdminApiHandler(Predicate<UUID> isOperator, Clock clock) {
         this(playerId -> Optional.of(isOperator.test(playerId)),
-                new DefaultSpeechAuthorizationService(), clock);
+                SpeechAuthorizationServiceRegistry.currentOrStandard(), clock);
     }
 
     SpeechAdminApiHandler(Function<UUID, Optional<Boolean>> operatorLookup, Clock clock) {
-        this(operatorLookup, new DefaultSpeechAuthorizationService(), clock);
+        this(operatorLookup, SpeechAuthorizationServiceRegistry.currentOrStandard(), clock);
     }
 
     SpeechAdminApiHandler(Function<UUID, Optional<Boolean>> operatorLookup,
@@ -208,6 +215,8 @@ public final class SpeechAdminApiHandler implements HttpHandler {
             WebAuthHelper.sendError(exchange, 413, "Request body too large");
         } catch (SpeechResourceNotFoundException e) {
             WebAuthHelper.sendError(exchange, 404, "Not Found");
+        } catch (AuthorizationFeatureUnavailableException e) {
+            WebAuthHelper.sendFeatureError(exchange, e);
         } catch (SpeechManagementConflict e) {
             WebAuthHelper.sendError(exchange, 409, "Resource changed or transition invalid");
         } catch (SecurityException e) {
@@ -259,10 +268,23 @@ public final class SpeechAdminApiHandler implements HttpHandler {
         Instant now() { return now; }
 
         boolean permitted(SpeechScope scope, SpeechPermission permission) {
+            return permitted(scope, permission, SpeechResourceDescriptor.newResource("speech_scope", ""));
+        }
+
+        boolean permitted(SpeechScope scope, SpeechPermission permission,
+                          SpeechResourceDescriptor resource) {
             if (scope == null) return false;
             Optional<SpeechAccessHandle> access = accessByScope.computeIfAbsent(scope, this::issueAccess);
             if (access.isEmpty()) return false;
-            return SpeechResourceAuthorization.decision(content(), actor, operator, scope, permission, now).allowed();
+            try {
+                return authorization.evaluate(snapshot, new SpeechAuthorizationRequest(
+                        actor, operator, SpeechResourceAuthorization.speechScope(scope),
+                        permission, now, resource)).allowed();
+            } catch (RuntimeException failure) {
+                AudioBoundsSystem.LOGGER.error(
+                        "ABS: speech admin authorization evaluation failed; denying operation", failure);
+                return false;
+            }
         }
 
         private Optional<SpeechAccessHandle> issueAccess(SpeechScope scope) {
@@ -387,6 +409,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
 
     private static boolean canPreviewCatalogEntry(Admin admin, SpeechCatalogEntry entry) {
         if (entry.status() == SpeechAssetStatus.APPROVED) return canViewCatalogEntry(admin, entry);
+        if (!SpeechAuthorizationServiceRegistry.capabilities().reviewWorkflow()) return false;
         StoredScope stored = storedScope(admin.content(), entry.key().semanticId());
         if (stored.legacy) return admin.operator();
         if (!stored.known() || !stored.active()) return false;
@@ -394,6 +417,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
     }
 
     private static boolean canReviewCatalogEntry(Admin admin, SpeechCatalogEntry entry) {
+        if (!SpeechAuthorizationServiceRegistry.capabilities().reviewWorkflow()) return false;
         if (entry == null || entry.status() != SpeechAssetStatus.NEEDS_REVIEW) return false;
         StoredScope stored = storedScope(admin.content(), entry.key().semanticId());
         if (stored.legacy || !stored.known() || !stored.active()) return false;
@@ -403,11 +427,14 @@ public final class SpeechAdminApiHandler implements HttpHandler {
     private static boolean canEditPronunciationEntry(Admin admin, PronunciationEntry entry) {
         StoredScope stored = storedScope(admin.content(), entry.semanticId());
         if (stored.legacy || !stored.known() || !stored.active()) return false;
-        return admin.operator()
-                || admin.permitted(stored.scope.get(), SpeechPermission.PRONUNCIATION_EDIT);
+        SpeechResourceDescriptor descriptor = SpeechResourceDescriptor.existing("pronunciation",
+                entry.semanticId(), SpeechResourceOwners.pronunciationRegistrant(
+                        admin.snapshot, entry.semanticId(), entry.locale()));
+        return admin.permitted(stored.scope.get(), SpeechPermission.PRONUNCIATION_EDIT, descriptor);
     }
 
     private static boolean canReviewPronunciationEntry(Admin admin, PronunciationEntry entry) {
+        if (!SpeechAuthorizationServiceRegistry.capabilities().reviewWorkflow()) return false;
         if (entry == null || entry.reviewStatus() != ReviewStatus.NEEDS_REVIEW) return false;
         StoredScope stored = storedScope(admin.content(), entry.semanticId());
         if (stored.legacy || !stored.known() || !stored.active()) return false;
@@ -416,6 +443,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
     }
 
     private static boolean canReadHistory(Admin admin, StoredScope stored, SpeechPermission review) {
+        if (!SpeechAuthorizationServiceRegistry.capabilities().reviewWorkflow()) return false;
         if (stored.legacy) return admin.operator();
         if (!stored.known()) return admin.operator();
         SpeechScope scope = stored.scope.get();
@@ -716,7 +744,12 @@ public final class SpeechAdminApiHandler implements HttpHandler {
         SpeechResourceAuthorization.requireScoped(requiredString(body, "semanticId"));
         SpeechCatalogEntry entry = catalogEntryFromBody(body, initial.now());
         Admin admission = admit(initial);
-        if (!admission.operator()) throw new SecurityException("CATALOG_REGISTER_OP_ONLY");
+        if (SpeechAuthorizationServiceRegistry.capabilities().failed()) {
+            throw new SecurityException("AUTHORIZATION_PROVIDER_FAILED: authorization provider is unavailable");
+        }
+        if (SpeechAuthorizationServiceRegistry.detailedAuthorization() && !admission.operator()) {
+            throw new SecurityException("CATALOG_REGISTER_OP_ONLY");
+        }
         SpeechCatalogEntry observed = admission.catalog().findByPersistenceId(entry.persistenceId()).orElse(null);
         SpeechCatalog.register(entry, admission.actor(), guard(admission), suppliedScope(body),
                 optionalLong(body, "expectedRevision"), true, Optional.ofNullable(observed),
@@ -751,13 +784,15 @@ public final class SpeechAdminApiHandler implements HttpHandler {
         }
         return new SpeechCatalogEntry(key, absAudioAssetId, contentHash,
                 SpeechGranularity.valueOf(requiredString(body, "granularity")),
-                SpeechAssetStatus.valueOf(requiredString(body, "status")),
+                body.has("status") ? SpeechAssetStatus.valueOf(requiredString(body, "status"))
+                        : SpeechAssetStatus.AVAILABLE,
                 SpeechAssetOrigin.valueOf(requiredString(body, "origin")), manual, createdAt, metadata);
     }
 
     private void reviewCatalog(HttpExchange exchange, Admin initial, String keyId, JsonObject body,
                                boolean actionPath) throws IOException {
         rejectUntrustedBody(body);
+        SpeechAuthorizationServiceRegistry.requireFeature("review");
         if (body.has("legacyRecovery") && Boolean.TRUE.equals(body.get("legacyRecovery").getAsBoolean())) {
             recoverLegacyCatalog(exchange, initial, keyId, body);
             return;
@@ -864,6 +899,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
 
     private void submitPronunciation(HttpExchange exchange, Admin initial, JsonObject body) throws IOException {
         rejectUntrustedBody(body);
+        SpeechAuthorizationServiceRegistry.requireFeature("review");
         String semanticId = requiredString(body, "semanticId");
         Locale locale = Locale.forLanguageTag(requiredString(body, "locale"));
         Admin admission = admit(initial);
@@ -877,6 +913,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
 
     private void reviewPronunciation(HttpExchange exchange, Admin initial, JsonObject body) throws IOException {
         rejectUntrustedBody(body);
+        SpeechAuthorizationServiceRegistry.requireFeature("review");
         String semanticId = requiredString(body, "semanticId");
         Locale locale = Locale.forLanguageTag(requiredString(body, "locale"));
         String action = body.has("action") ? requiredString(body, "action") : requiredString(body, "status");
@@ -900,6 +937,7 @@ public final class SpeechAdminApiHandler implements HttpHandler {
     private void recoverLegacyPronunciation(HttpExchange exchange, Admin initial, JsonObject body)
             throws IOException {
         rejectUntrustedBody(body);
+        SpeechAuthorizationServiceRegistry.requireFeature("review");
         PronunciationEntry entry = pronunciationFromBody(body);
         if (!SpeechResourceAuthorization.isLegacyUnscoped(entry.semanticId())) {
             throw new IllegalArgumentException("entry is not unscoped legacy data");
@@ -977,7 +1015,8 @@ public final class SpeechAdminApiHandler implements HttpHandler {
         JsonObject json = new JsonObject();
         boolean canEdit = canEditPronunciationEntry(admin, entry);
         json.addProperty("canEdit", canEdit);
-        json.addProperty("canSubmit", canEdit && entry.reviewStatus() == ReviewStatus.UNREVIEWED);
+        json.addProperty("canSubmit", canEdit && entry.reviewStatus() == ReviewStatus.UNREVIEWED
+                && SpeechAuthorizationServiceRegistry.capabilities().reviewWorkflow());
         json.addProperty("canReview", canReviewPronunciationEntry(admin, entry));
         json.addProperty("canViewHistory", canReadHistory(admin,
                 storedScope(admin.content(), entry.semanticId()), SpeechPermission.PRONUNCIATION_REVIEW));

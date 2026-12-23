@@ -493,16 +493,22 @@ public final class ABSCommands {
     }
 
     private static int executeRoleList(CommandContext<CommandSourceStack> ctx) {
-        ctx.getSource().sendSuccess(() -> Component.literal(
-                "[ABS] ROLE: " + Arrays.stream(OrganizationRole.values())
-                        .map(Enum::name).collect(Collectors.joining(", "))), false);
-        ctx.getSource().sendSuccess(() -> Component.literal(
-                "[ABS] 詳細: /abs organization role describe <ROLE>"), false);
-        return Command.SINGLE_SUCCESS;
+        try {
+            SpeechAuthorizationServiceRegistry.requireFeature("organization");
+            ctx.getSource().sendSuccess(() -> Component.literal(
+                    "[ABS] ROLE: " + Arrays.stream(OrganizationRole.values())
+                            .map(Enum::name).collect(Collectors.joining(", "))), false);
+            ctx.getSource().sendSuccess(() -> Component.literal(
+                    "[ABS] 詳細: /abs organization role describe <ROLE>"), false);
+            return Command.SINGLE_SUCCESS;
+        } catch (Exception exception) {
+            return fail(ctx, exception);
+        }
     }
 
     private static int executeRoleDescribe(CommandContext<CommandSourceStack> ctx) {
         try {
+            SpeechAuthorizationServiceRegistry.requireFeature("organization");
             OrganizationRole role = parseRole(ctx);
             String permissions = role.permissions().stream().map(Enum::name).sorted()
                     .collect(Collectors.joining(", "));

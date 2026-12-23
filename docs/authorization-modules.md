@@ -1,69 +1,76 @@
-# Authorization modules
+# Authorization modules and the optional Permissions addon
 
-Status: Implemented on Java 17. Verification evidence and remaining manual checks are recorded in docs/authorization-extraction-verification.md.
+Status: Implemented on Java 17 (2026-12-23). See [the addon specification](authorization-addon.md), [the organization design](organization-and-authorization.md), and [the verification record](authorization-addon-verification.md). Earlier extraction evidence remains recorded in [authorization-extraction-verification.md](authorization-extraction-verification.md) as history.
 
-## Dependencies
+## Dependency direction and artifacts
 
 ```text
+permissions-addon -> common (compileOnly) + authorization-api (through common)
+                  -> authorization-core (bundled only by the addon)
+permissions-addon-fabric / permissions-addon-forge -> permissions-addon
 tts-addon -> common -> authorization-api
-                   -> authorization-core -> authorization-api
-fabric / forge -> common (assembles API/core outputs once)
+fabric / forge -> common (bundles authorization-api only)
 ```
 
-authorization-api and authorization-core use java-library, without Loom, Architectury or Minecraft dependencies. Their main classpaths contain no external libraries. Tests reuse the project's existing JUnit version. Each module's check task runs verifyIsolation to reject reverse or external runtime/compile dependencies and loader plugins. No background workers, external permission queries, new libraries or independent persistence stores were added.
+- `authorization-api` remains the pure Java shared API module. Its output is bundled in the ABS common artifact, which is the single runtime owner of `io.github.liquidcatmofu.authorization.api` and the six compatibility names in `io.github.liquidcatmofu.abs.authorization`.
+- `authorization-core` remains a pure Java module, but it is no longer a dependency of `common` and is not included in the ABS JAR. It is bundled only in `permissions-addon` and its platform artifacts.
+- `permissions-addon` contains the detailed policy, login/role/grant evaluation, organization/member management, Public grant management, ownership-transfer service and review/approval workflow. Its classes live under `io.github.liquidcatmofu.abs.permissions`; the addon does not bundle a second copy of API classes.
+- `permissions-addon-forge` and `permissions-addon-fabric` assemble the platform JARs and register the optional provider. No loader metadata, new dependency or resident worker was added to ABS common or to the TTS addon.
 
-common assembles the API/core main outputs before the development/production loader transforms, avoiding split legacy-package ownership in Forge. The existing Fabric and Forge ABS JARs contain the API and core classes. The TTS addon JARs do not bundle another copy. These modules are not independently distributed Minecraft mods, and add no loader metadata or optional integrations.
+## Single connection point
 
-## Public API and compatibility
+`SpeechAuthorizationServiceRegistry` is the single connection point. At most one `SpeechAuthorizationProvider` is registered; conflicting providers are rejected rather than composed. ABS server startup creates one fresh session per world from the registered provider, or the standard session when no provider is installed. Session close and server stop discard the service, management services, Library policy and handles. A new issuer identity on the next start invalidates old handles.
 
-The provider-neutral package is io.github.liquidcatmofu.authorization.api. It defines namespaced PermissionId, exact ScopeKey identities, immutable AuthorizationContent and revisioned AuthorizationState, Membership, expiring Grant, AccessHandle, AuthorizationService, pure AuthorizationPolicy, organization operations/reference contracts and the audited AuthorizationStateStore port.
+`SpeechAuthorizationService.evaluate(ManagementStateSnapshot, SpeechAuthorizationRequest)` is the common pure policy entry for both initial checks and commit-time rechecks. `SpeechResourceAuthorization` and the management mutations use this entry; no management operation calls `AuthorizationComposition` directly. `LibraryPolicy` is selected from the same session for evaluation and playback execution.
 
-Six generic public types retain their original fully qualified names under io.github.liquidcatmofu.abs.authorization: SpeechActorRef, SpeechActorType, SpeechAuthorizationDecision, OrganizationId, OrganizationStatus and Organization. Their implementation now belongs to authorization-api. These compatibility names are not dependencies on the ABS common module or its audio domain.
+## Standard ABS mode (no Permissions addon)
 
-ABS retains SpeechPermission, OrganizationRole, the sealed AuthorizationScope hierarchy, SpeechAccessHandle, SpeechAuthorizationService and its Registry. Enum names, constructor signatures, command spelling and existing RuntimeTtsService signatures remain compatible. The handle implements only an additional read-only API contract; its constructor is not made public. Generic handles have a private core implementation and are validated by issuer object identity before any caller-provided handle methods are trusted. Issuer changes on service recreation. Expiry and current roles/grants/organization state are checked again on use. Handles remain transient and non-serializable.
+`DefaultSpeechAuthorizationService` implements the standard editing policy without `authorization-core`.
 
-The concrete standard core implementation is created by AuthorizationComposition and the DefaultSpeechAuthorizationService connection facade. Ordinary ABS commands, networking, placement selection and ownership restoration use management/reference interfaces registered with the existing SpeechAuthorizationServiceRegistry. Registry identity-sensitive registration and clearing apply to both authorization and its stateless management connections. There is no second global state registry.
+- `serverconfig/abs-authorization.toml`:
 
-OrganizationManagementService delegates organization operations to core. Its existing injected SpeechAuthorizationService still performs the initial host authorization check. Standard commit-time authorization evaluates the actual transaction content with the configured ABS policy and does not call that service or any external provider inside the transaction. Third-party implementations that need a different state-bound management policy require an explicit integration design; this change does not implement arbitrary external permission composition.
+  ```toml
+  [editing]
+  allow_edit_others = true
+  ```
 
-## Policy ownership
+- Authenticated players can view, listen to and use existing static audio/TTS/sequences/Dynamic Speech in either setting. New registration and placement are allowed; new normal placements are owned by the placing player.
+- With `allow_edit_others = true`, authenticated players may edit/delete each other's static audio/TTS/sequences, Speaker/Controller/Bounds and related settings, including Organization/Public-owned objects and resources lacking a proven player owner. Ownership is not changed by editing. Folder ACLs, memberships and grants are preserved but are not additional normal-operation conditions.
+- With `allow_edit_others = false`, only the recorded owner (or OP) may edit/delete their resources; all authenticated players keep view/use/playback access. Existing folder ownership (represented by `LibraryFolder.ownerUuid`) is the baseline. Existing ACL bits and organization links are retained unchanged. Unknown-owner resources and Organization/Public-owned objects are OP-managed.
+- Owner/registrant values come from the trusted server execution context and persisted history, never from a client body, display name, last editor, or a fabricated value. Existing Dynamic Speech registrants are recovered from append-only `pronunciation.edit` / catalog `catalog.register` audit events; data without a reliable event remains owner-unknown. New player registrations create the audit event atomically with the asset. Existing unapproved/rejected/invalid/STALE states are never auto-approved or swept.
+- `WorldObjectAccessPolicy` keeps object IDs, owners, ownership revisions and NBT intact. OP remains unrestricted. Existing `public_requires_op` policy remains authoritative for Public world objects. Ownership transfer and Library ACL/change management are optional-addon features and return a feature-unavailable diagnostic without the addon.
+- Dynamic Speech new registration is persisted only after validation and becomes usable in standard mode (Catalog `AVAILABLE`, pronunciation `APPROVED`). Existing Catalog/pronunciation review states are preserved; `submit`, `review`, recovery and other detailed management operations return `REVIEW_WORKFLOW_UNAVAILABLE` without the addon. Review implementation lives in `permissions-addon` (`PermissionsReviewOperations`).
 
-core owns organization/membership mutation, role union, exact-scope grants, grant validity, capability issuance/validation and common decision ordering. Host storage owns committing mutation and audit together. StandardOrganizationService and GrantMutations perform generic updates without knowledge of speech, world objects or JSON.
+## Permissions addon mode
 
-ABS owns the role-to-permission table, Public grant allowlist, resource scope conversion, configured Public ownership restriction, personal ownership checks, archived speech permission subset, and preparation-job cancellation policy. MANAGER is the explicit existing set of 16 ABS organization permissions; registering another permission does not expand it. Membership roles are unioned within the target organization and never inherited from another organization.
+When `abs_permissions` is installed, its session replaces the standard policy for ordinary and management operations. Detailed editing permissions, role/grant evaluation, Organization lifecycle rules, static Library ACL evaluation (`OP -> Owner -> Organization -> Others`), Public grants, ownership transfers and the review/approval workflow run through the existing unified `ManagementState` transaction and audit log. `allow_edit_others` is not consulted by the addon and cannot override an addon denial. Detailed tests formerly in `common` are retained in `permissions-addon`.
 
-Permission IDs have explicit mappings such as SPEECH_SYNTHESIZE to abs:speech.synthesize. Persistence and commands still use SPEECH_SYNTHESIZE. Core rejects unregistered permissions and unsupported scopes, including for an operator. The ABS compatibility hierarchy remains sealed. Scope conversion checks exact canonical field equality; world-object identities include owner and object UUID, so a grant for the old owner does not match the new ownership scope. There is no implicit prefix or parent-scope grant matching.
+## Failure and diagnostics
 
-Provider and subject strings remain descriptors authenticated by the host adapter, not proof of identity. The existing Anonymous Public view/approved-resolution policy and player UUID role lookup are unchanged. The framework does not sandbox a malicious Java mod in the same JVM. Authenticated OP issuance remains a trusted host operation; the generic AuthorizationService contract has no operator-issuance method.
+- Provider initialization failure logs the failure and installs a failing-closed session. All guarded decisions, handles, management features and Library evaluation deny/serve a diagnostic; standard allow is not used as a fallback.
+- Provider decision exceptions during `issue`, `check`, `evaluate`, `checkUnowned` or Library evaluation are logged and safely denied. Capabilities expose `authorizationMode`, `authorizationFailureCode`/`authorizationFailureMessage` and feature flags through `GET /api/me`.
+- Unsupported optional features return HTTP 501 with a JSON `code` (or 503 for provider failure), distinct from a 403 permission denial and from 404 not-found. The standard WebUI uses the server capability flags to hide Organization management, Library ACL/change controls and review-only actions while retaining basic Library, Catalog, pronunciation, Sequence, Speaker and Bounds UI.
 
-## Storage and concurrency
+## State and compatibility
 
-ManagementStateAuthorizationAdapter is the single ABS storage connection. It projects only organizations, memberships and grants into the API types. The transaction callback receives unrevisioned AuthorizationContent from the latest unified content; AuthorizationState carries only the host's committed revision. The adapter converts the returned authorization fields back into that same latest content and retains its transfer history, Catalog and dictionary. Projections are short-lived values, not another cache or authoritative copy.
+No management-state schema version, JSON DTO field, enum spelling, file name, Scoped Semantic ID, asset hash or NBT format was migrated. Absolute organization identities/scopes are retained in standard mode and are not merged into Public or renamed. In `permissions-addon`, the unified v1/v2 store, atomic snapshot replacement, previous-generation retention, existing `ManagementStateStore` loading and identity continuity checks remain the storage boundary. `ManagementStateAuthorizationAdapter` is addon-owned; common retains the DTOs, codecs, transaction host and read-only compatibility directory/transfer history needed for loading and recovery.
 
-ManagementStateStore, Content and Snapshot remain ABS-owned. schemaVersion 1, JSON DTO fields and enum values, abs_speech/management-state.json and management-state.previous.json are unchanged. The previous generation is retained by the existing writer. Dictionary mutation and Catalog invalidation still share a transaction. Transfer completion is still committed before applying its ownership revision to NBT, with the existing restore reconciler repairing a missed NBT application.
+Unknown JSON fields in the management snapshot and static Library metadata entries are preserved when ABS rewrites known fields. Folder metadata now accepts unknown fields while rejecting missing/duplicate/invalid known fields; unknown fields are carried forward on save/change completion. Library entry updates preserve unknown fields. This does not change known-field validation.
 
-Initial authorization can become stale before the transaction. Organization mutation now reevaluates applicable permissions and lifecycle/identity conditions against the callback's actual content. Transfer request/accept/reject/cancel reevaluate applicable authority and compare the current request; expiry and completion also reject stale request transitions. Completion detects an intervening invalidation of an involved organization's lifecycle, but unrelated organization changes do not invalidate a valid completion. A committed acceptance remains the trusted receipt used for the existing completion/recovery path; completion does not invent a new System grant requirement.
+## Compatibility facades and remaining coupling
 
-A rejection throws before success-audit construction, revision increment and writing. Intervening committed state, audit and revision remain intact. No new lock is acquired and no store/registry read or external I/O occurs during pure reauthorization. An I/O failure during persistence does not publish proposed in-memory state. The existing main-file and previous-file writes are not a single filesystem transaction; this refactor does not claim a new two-file crash-atomic guarantee.
+`OrganizationManagementService`, `OwnershipTransferService`, `PublicGrantManagementService` and `FolderAccess` retain their historical fully-qualified names in `common` as compatibility facades/value helpers. The first three forward management operations to the registered session or feature diagnostic; ownership-transfer limits remain constants. `FolderAccess.evaluate/execution` remains a public pure compatibility helper and is used by the addon's `DetailedLibraryPolicy`. `LibraryChanges`/`LibraryOwnershipPolicy` remain common-owned transition/codec helpers because completed and pending Library changes share the management snapshot and startup reconciliation, but their API endpoints and ACL configuration are gated by the server capability contract when the addon is absent. No second authorization state store, role database or global policy registry exists.
 
-Permission expiry is evaluated at the operation's supplied Instant, preserving the existing API's clock semantics. Player authentication/OP status is captured by the trusted execution adapter; commit-time evaluation does not reread the live player list. External identity revocation and external-provider outage policy are outside the implemented boundary.
-
-## Remaining coupling and deferred work
-
-- ABS compatibility facades, concrete speech/world-object scopes and role definitions intentionally remain in common.
-- The physical state store still contains multiple ABS domains. Its schema and files were not split.
-- The ABS store cannot encode arbitrary other-mod permissions or scopes; such writes fail before commit. Extending persistent data needs a separately approved schema design.
-- Pure API types retain six legacy package names to preserve compatibility. Independent distribution and broad naming changes were not performed.
-- LuckPerms, FTB Teams, external organization ID mapping, permission precedence and outage behavior remain unimplemented and unspecified.
-- Loader-specific interactive GUI, multiple-player permission isolation, and client playback/restart acceptance remain manual checks. Automated builds and Forge GameTest are distinct from those checks.
+Not implemented/out of scope here: LuckPerms/FTB Teams adapters, CC:Tweaked integration, MTR/CRN, Milestone 3, further Minecraft versions, and conversion or physical split of existing unified state.
 
 ## Verification entry points
 
-```text
-./gradlew :authorization-api:compileJava :authorization-api:test :authorization-api:verifyIsolation :authorization-core:compileJava :authorization-core:test :authorization-core:verifyIsolation
+```sh
+./gradlew :authorization-api:compileJava :authorization-api:test :authorization-api:verifyIsolation
+./gradlew :authorization-core:compileJava :authorization-core:test :authorization-core:verifyIsolation
 ./gradlew clean test build
 ./gradlew :forge:runGameTestServer
 git diff --check
 ```
 
-The first command compiles and tests only the pure Java modules and starts no Minecraft process. The repository's root settings still configure the existing Mod projects/plugins; independent offline plugin bootstrap or independent publishing is not claimed. The frozen legacy evaluator exists only under test sources and is excluded from production JARs. Exact legacy/new decision comparison excludes only the separately approved check/commit race correction, which has dedicated safe-behavior regressions.
+The current run results are recorded in [authorization-addon-verification.md](authorization-addon-verification.md).

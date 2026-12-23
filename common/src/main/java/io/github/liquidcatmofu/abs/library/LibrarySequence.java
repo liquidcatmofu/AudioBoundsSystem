@@ -87,7 +87,8 @@ public final class LibrarySequence {
         if (steps != null) entry.steps = steps;
         entry.updatedAt = System.currentTimeMillis();
 
-        AtomicFiles.writeString(seqDir(folderId).resolve(id + ".json"), GSON.toJson(entry), StandardCharsets.UTF_8);
+        Path target = seqDir(folderId).resolve(id + ".json");
+        AtomicFiles.writeString(target, LibraryJson.preserve(target, GSON.toJson(entry)), StandardCharsets.UTF_8);
         return entry;
     }
 

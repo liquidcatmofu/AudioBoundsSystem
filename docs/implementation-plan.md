@@ -162,3 +162,12 @@ Historical comparison only. Runtime Speech, canonical keys, immutable registrati
 ## Verification and records
 
 At every Milestone, run the relevant unit/component/integration tests followed by the project `test` and `build` tasks. Run Forge GameTest whenever Core playback, registration, lifecycle or networking can be affected. Record the environment, exact commands, failures, skips, manual checks, limitations and CI evidence in `testing.md`; detailed logs may live under `docs/test-results/` only when linked from that canonical record.
+
+## Authorization addon separation and standard editing mode (2026-12-23)
+
+Status: Implemented in the working tree, build-tested (405 Java tests, 8/8 Forge GameTests; details in [authorization-addon-verification.md](authorization-addon-verification.md)).
+
+- ABS common now runs a standard editing policy (`DefaultSpeechAuthorizationService`) with `serverconfig/abs-authorization.toml` `[editing] allow_edit_others = true|false` (default true). Authenticated players keep view/use/playback; collaboration is configurable; owner/registrant is recorded from trusted server context/audit history; existing states/data are preserved.
+- `permissions-addon` (`abs_permissions`) optionally supplies the detailed policy, organization/member/grant/transfer management, static Library ACL policy and Catalog/pronunciation review workflow, using the existing unified `ManagementState` snapshot and `authorization-core`.
+- `SpeechAuthorizationServiceRegistry` is the single provider connection; failures fail closed with diagnostics/feature errors. No schema, NBT, semantic ID or store split migration was performed.
+- Existing detailed tests moved to `permissions-addon`; standard-mode tests were added to `common`. Existing docs were updated; old milestone records are retained.

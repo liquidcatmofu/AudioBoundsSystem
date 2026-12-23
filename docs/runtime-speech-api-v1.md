@@ -88,3 +88,7 @@ The unreleased Runtime Speech signatures were intentionally revised to require `
 ## Authorization module location — 2026-12-07
 
 The public RuntimeTtsService, SpeechAccessHandle, SpeechAuthorizationService and Registry usage above remains compatible. Generic authorization contracts and standard evaluation now reside in authorization-api and authorization-core; ABS's resource policy and compatibility facade remain in common. Production ABS loader JARs contain these classes once. The addon compiles against common and does not bundle a second API/core copy. Commit-time management reauthorization and module boundaries are documented in docs/authorization-modules.md.
+
+## 2026-12-23 authorization connection
+
+Runtime Speech continues to use opaque server-issued handles through `SpeechAuthorizationServiceRegistry` and `SpeechAuthorizationService`. Standard ABS mode issues handles through `DefaultSpeechAuthorizationService` with the standard editing policy; `permissions-addon` replaces it with its detailed provider. Provider decision exceptions and initialization failures are fail-closed with diagnostics; handles from a previous provider session/server start are foreign and rejected. The request/prepared-asset APIs and wire signatures are unchanged. See [authorization-addon.md](authorization-addon.md).

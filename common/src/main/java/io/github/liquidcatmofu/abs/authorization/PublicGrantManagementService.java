@@ -1,19 +1,17 @@
 package io.github.liquidcatmofu.abs.authorization;
 
 import java.io.IOException;
-import io.github.liquidcatmofu.authorization.api.*;
-import java.time.Instant;
-import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Supplier;
-import java.util.function.UnaryOperator;
 
-/** OP-controlled, audited grants for actors operating in the Public speech scope. */
+/**
+ * Compatibility facade for the old Public grant service name. The detailed implementation now
+ * lives in the optional ABS Permissions addon; calls are forwarded to the registered management
+ * session and fail with a clear feature diagnostic when the addon is not installed.
+ */
 public final class PublicGrantManagementService implements PublicGrantManagement {
     private static final Set<SpeechPermission> PUBLIC_GRANTABLE = Set.of(
             SpeechPermission.SPEECH_VIEW,
@@ -25,85 +23,34 @@ public final class PublicGrantManagementService implements PublicGrantManagement
             SpeechPermission.PREPARATION_JOB_MANAGE,
             SpeechPermission.PRODUCTION_PACK_MANAGE);
 
-    private final AuthorizationStateStore state;
+    public PublicGrantManagementService() {}
 
-    public PublicGrantManagementService() {
-        this(ManagementState::snapshot, ManagementState::transact);
+    private static PublicGrantManagement delegate() {
+        SpeechAuthorizationServiceRegistry.requireFeature("grants");
+        return SpeechAuthorizationServiceRegistry.management().grants();
     }
 
-    PublicGrantManagementService(Supplier<ManagementStateSnapshot> stateSupplier,
-                                 Transaction transaction) {
-        if (stateSupplier == null || transaction == null) {
-            throw new IllegalArgumentException("public grant management dependencies are required");
-        }
-        this.state = new ManagementStateAuthorizationAdapter(stateSupplier, transaction::transact);
-    }
-
-    public AuthorizationGrant grant(SpeechActorRef operator,
-                                    boolean operatorAuthority,
-                                    SpeechActorRef subject,
-                                    Set<SpeechPermission> permissions,
-                                    Instant now,
-                                    Optional<Instant> expiresAt,
+    public AuthorizationGrant grant(SpeechActorRef operator, boolean operatorAuthority,
+                                    SpeechActorRef subject, Set<SpeechPermission> permissions,
+                                    java.time.Instant now, Optional<java.time.Instant> expiresAt,
                                     Optional<String> reason) throws IOException {
-        requireOperator(operatorAuthority);
-        if (operator == null || subject == null) throw new IllegalArgumentException("actors are required");
-        if (subject.type() == SpeechActorType.ANONYMOUS || subject.type() == SpeechActorType.SYSTEM) {
-            throw new IllegalArgumentException("anonymous and system actors cannot receive Public grants");
-        }
-        if (now == null) throw new IllegalArgumentException("grant creation time is required");
-        Set<SpeechPermission> accepted = validatePermissions(permissions);
-        Optional<Instant> expiry = expiresAt == null ? Optional.empty() : expiresAt;
-        AuthorizationGrant grant = new AuthorizationGrant(UUID.randomUUID(), subject,
-                publicScope(), accepted, now, expiry);
-        Map<String, String> details = new java.util.LinkedHashMap<>();
-        details.put("actorType", subject.type().name());
-        details.put("provider", subject.provider());
-        details.put("subjectId", subject.subjectId());
-        details.put("permissions", accepted.stream().map(Enum::name).sorted()
-                .collect(java.util.stream.Collectors.joining(",")));
-        reason.filter(value -> !value.isBlank()).ifPresent(value -> details.put("reason", value.strip()));
-        state.transact(new AuditContext(operator, AuthorizationMappings.scope(GlobalAuthorizationScope.INSTANCE),
-                "public.grant.created", grant.grantId().toString(), details),
-                content -> AuthorizationComposition.addGrant(content, AuthorizationMappings.grant(grant)));
-        return grant;
+        return delegate().grant(operator, operatorAuthority, subject, permissions, now, expiresAt, reason);
     }
 
-    public AuthorizationGrant revoke(SpeechActorRef operator,
-                                     boolean operatorAuthority,
-                                     UUID grantId,
-                                     Optional<String> reason) throws IOException {
-        requireOperator(operatorAuthority);
-        if (operator == null || grantId == null) throw new IllegalArgumentException("operator and grant id are required");
-        AuthorizationGrant existing = state.snapshot().grants().stream().map(AuthorizationMappings::grant)
-                .filter(value -> value.grantId().equals(grantId) && value.scope().equals(publicScope()))
-                .findFirst().orElseThrow(() -> new IllegalArgumentException("Public grant does not exist"));
-        Map<String, String> details = new java.util.LinkedHashMap<>();
-        details.put("actorType", existing.actor().type().name());
-        details.put("provider", existing.actor().provider());
-        details.put("subjectId", existing.actor().subjectId());
-        reason.filter(value -> !value.isBlank()).ifPresent(value -> details.put("reason", value.strip()));
-        state.transact(new AuditContext(operator, AuthorizationMappings.scope(GlobalAuthorizationScope.INSTANCE),
-                "public.grant.revoked", grantId.toString(), details),
-                content -> AuthorizationComposition.removeGrant(content, grantId, AuthorizationMappings.scope(publicScope())));
-        return existing;
+    public AuthorizationGrant revoke(SpeechActorRef operator, boolean operatorAuthority,
+                                     UUID grantId, Optional<String> reason) throws IOException {
+        return delegate().revoke(operator, operatorAuthority, grantId, reason);
     }
 
     public List<AuthorizationGrant> list(SpeechActorRef operator, boolean operatorAuthority) {
-        requireOperator(operatorAuthority);
-        if (operator == null) throw new IllegalArgumentException("operator is required");
-        return state.snapshot().grants().stream().map(AuthorizationMappings::grant)
-                .filter(value -> value.scope().equals(publicScope()))
-                .sorted(java.util.Comparator.comparing(AuthorizationGrant::createdAt)
-                        .thenComparing(value -> value.grantId().toString()))
-                .toList();
+        return delegate().list(operator, operatorAuthority);
     }
 
     public static Set<SpeechPermission> publicGrantablePermissions() {
         return PUBLIC_GRANTABLE;
     }
 
-    private static Set<SpeechPermission> validatePermissions(Set<SpeechPermission> permissions) {
+    static Set<SpeechPermission> validateGrantable(Set<SpeechPermission> permissions) {
         if (permissions == null || permissions.isEmpty()) {
             throw new IllegalArgumentException("at least one Public permission is required");
         }
@@ -114,25 +61,5 @@ public final class PublicGrantManagementService implements PublicGrantManagement
             throw new IllegalArgumentException("permission is not grantable in Public scope: " + forbidden);
         }
         return Set.copyOf(accepted);
-    }
-
-    private static SpeechAuthorizationScope publicScope() {
-        return new SpeechAuthorizationScope(SpeechScope.publicScope());
-    }
-
-    private static void requireOperator(boolean operatorAuthority) {
-        if (!operatorAuthority) throw new SecurityException("operator authority is required");
-    }
-
-    @FunctionalInterface
-    interface Transaction {
-        ManagementStateSnapshot transact(
-                SpeechActorRef actor,
-                AuthorizationScope scope,
-                String action,
-                String targetId,
-                Map<String, String> details,
-                UnaryOperator<ManagementStateContent> mutation
-        ) throws IOException;
     }
 }

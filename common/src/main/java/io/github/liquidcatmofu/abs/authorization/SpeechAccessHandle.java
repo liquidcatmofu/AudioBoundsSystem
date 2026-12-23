@@ -39,7 +39,21 @@ public final class SpeechAccessHandle implements io.github.liquidcatmofu.authori
         this.grantRevision = delegate.grantRevision();
     }
 
+    /**
+     * Wraps a provider-issued generic capability for ABS callers. The capability is only accepted
+     * by the service that issued the underlying delegate object.
+     */
+    public static SpeechAccessHandle issued(io.github.liquidcatmofu.authorization.api.AccessHandle delegate,
+                                            AuthorizationScope scope, boolean operator) {
+        if (delegate == null || scope == null) {
+            throw new IllegalArgumentException("access delegate and scope are required");
+        }
+        return new SpeechAccessHandle(delegate, scope, operator);
+    }
+
     io.github.liquidcatmofu.authorization.api.AccessHandle delegate() { return delegate; }
+
+    public io.github.liquidcatmofu.authorization.api.AccessHandle apiDelegate() { return delegate; }
 
     UUID issuerId() {
         return issuerId;

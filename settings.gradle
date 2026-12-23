@@ -16,5 +16,9 @@ include 'tts-addon'
 include 'tts-addon-fabric'
 include 'tts-addon-forge'
 
+include 'permissions-addon'
+include 'permissions-addon-fabric'
+include 'permissions-addon-forge'
+
 include 'authorization-api'
 include 'authorization-core'

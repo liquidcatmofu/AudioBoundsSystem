@@ -298,3 +298,18 @@ Phase 5 and 6 evidence below refers to the linked verification records above. Re
 ## TODO/FIXME and hidden stubs
 
 No literal `TODO`, `FIXME`, `UnsupportedOperationException`, or `NotImplemented` markers were found. TOML load helpers remain available for a possible future explicit import command, but BlockEntity NBT is intentionally the only automatic restore source.
+
+## 2026-12-23 — Standard editing mode and optional Permissions addon
+
+| Item | Status | Evidence / notes |
+|---|---|---|
+| `[editing] allow_edit_others` | Implemented | `WorldOwnershipConfig` server-authoritative load/default true/persistence; config tests |
+| Standard policy for Library/World objects/Dynamic Speech | Implemented and unit-tested | `DefaultSpeechAuthorizationService`, `StandardLibraryPolicy`, `StandardEditingAuthorizationTest`, `StandardDynamicSpeechTest`, GameTests; provider failure tests |
+| Dynamic Speech solo registration immediate usability | Implemented and unit-tested | New Catalog `AVAILABLE` / pronunciation `APPROVED`; existing unapproved/rejected/STALE not auto-approved |
+| Optional `permissions-addon` | Implemented, built for Forge/Fabric | Detailed engine/management/review/tests moved; `PermissionsProvider`; no API class duplicate; no NightConfig in addon artifacts |
+| Data preservation | Implemented | Same `ManagementState` schema/files; org/membership/grant/ACL/owner/review history retained; unknown JSON fields preserved; no state conversion |
+| UI capability contract | Implemented | `GET /api/me` capability flags; standard UI hides org/ACL/review controls; feature errors HTTP 501/503; basic UI retained |
+| Provider failure handling | Implemented and unit-tested | Failing/guarded services and Library policy; never falls back to standard allow |
+| Real dedicated-server/client matrix | Unverified | Builds and unit/GameTest only in this session; e2e scripts/fixture moved and artifact lists extended |
+
+See [authorization-addon.md](authorization-addon.md), [authorization-modules.md](authorization-modules.md), and [authorization-addon-verification.md](authorization-addon-verification.md).

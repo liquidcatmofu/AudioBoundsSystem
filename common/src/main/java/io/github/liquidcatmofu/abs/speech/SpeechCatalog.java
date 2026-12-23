@@ -4,10 +4,14 @@ import io.github.liquidcatmofu.abs.authorization.AuthorizationScope;
 import io.github.liquidcatmofu.abs.authorization.GlobalAuthorizationScope;
 import io.github.liquidcatmofu.abs.authorization.ManagementState;
 import io.github.liquidcatmofu.abs.authorization.ManagementStateContent;
+import io.github.liquidcatmofu.abs.authorization.ManagementStateSnapshot;
 import io.github.liquidcatmofu.abs.authorization.SpeechActorRef;
 import io.github.liquidcatmofu.abs.authorization.SpeechActorType;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry;
 import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.authorization.SpeechResourceAuthorization;
+import io.github.liquidcatmofu.abs.authorization.SpeechResourceDescriptor;
+import io.github.liquidcatmofu.abs.authorization.SpeechResourceOwners;
 import io.github.liquidcatmofu.abs.authorization.SpeechScope;
 
 import io.github.liquidcatmofu.abs.audio.AudioContent;
@@ -191,7 +195,9 @@ public final class SpeechCatalog {
         if (SpeechResourceAuthorization.isLegacyUnscoped(entry.key().semanticId())) {
             throw new IllegalArgumentException("unscoped legacy semantic id is OP recovery only");
         }
-        if (entry.status() != SpeechAssetStatus.NEEDS_REVIEW && entry.status() != SpeechAssetStatus.AVAILABLE) {
+        boolean detailed = SpeechAuthorizationServiceRegistry.detailedAuthorization();
+        if (detailed && entry.status() != SpeechAssetStatus.NEEDS_REVIEW
+                && entry.status() != SpeechAssetStatus.AVAILABLE) {
             throw new IllegalArgumentException("manual registration cannot set review or system status");
         }
         if (entry.reviewProvenance().isPresent()) {
@@ -209,8 +215,12 @@ public final class SpeechCatalog {
                     "catalog.register", entry.persistenceId(), details,
                     content -> {
                         SpeechMutationContext context = recheck(actor, guard);
-                        if (!context.operator()) {
-                            throw new SecurityException("CATALOG_REGISTER_OP_ONLY: manual catalog registration requires current OP");
+                        if (detailed) {
+                            if (!context.operator()) {
+                                throw new SecurityException("CATALOG_REGISTER_OP_ONLY: manual catalog registration requires current OP");
+                            }
+                        } else if (context.actor().type() != SpeechActorType.PLAYER) {
+                            throw new SecurityException("PLAYER_REQUIRED: catalog registration requires an authenticated player");
                         }
                         SpeechScope latestScope = SpeechResourceAuthorization.requireKnownScope(
                                 content, entry.key().semanticId());
@@ -226,9 +236,35 @@ public final class SpeechCatalog {
                             throw new SpeechManagementConflict("catalog entry changed");
                         }
                         requireCurrentPronunciation(content, entry.key());
-                        if (existing != null && existing.equals(entry)) throw new NoCatalogChange();
+                        SpeechCatalogEntry stored = entry;
+                        if (!detailed) {
+                            ManagementStateSnapshot currentSnapshot = ManagementState.snapshot();
+                            SpeechResourceDescriptor descriptor;
+                            if (existing == null) {
+                                descriptor = SpeechResourceDescriptor.newResource(
+                                        "speech_catalog", entry.persistenceId());
+                            } else {
+                                descriptor = SpeechResourceDescriptor.existing(
+                                        "speech_catalog", entry.persistenceId(),
+                                        SpeechResourceOwners.catalogRegistrant(currentSnapshot,
+                                                entry.persistenceId()));
+                            }
+                            SpeechResourceAuthorization.requirePermission(currentSnapshot,
+                                    context.actor(), false, latestScope,
+                                    SpeechPermission.PRONUNCIATION_EDIT, descriptor, context.now());
+                            if (existing != null) {
+                                stored = new SpeechCatalogEntry(entry.key(), entry.absAudioAssetId(),
+                                        entry.contentHash(), entry.granularity(), existing.status(),
+                                        entry.origin(), entry.manualProductionStatus(), entry.createdAt(),
+                                        entry.metadata(), existing.reviewProvenance());
+                            } else {
+                                stored = copyEntry(entry, entry.key(), SpeechAssetStatus.AVAILABLE,
+                                        Optional.empty());
+                            }
+                        }
+                        if (existing != null && existing.equals(stored)) throw new NoCatalogChange();
                         Map<String, SpeechCatalogEntry> merged = entriesById(latest);
-                        merged.put(entry.persistenceId(), entry);
+                        merged.put(stored.persistenceId(), stored);
                         SpeechCatalogSnapshot proposed = new SpeechCatalogSnapshot(
                                 SpeechCatalogSnapshot.CURRENT_SCHEMA_VERSION,
                                 SpeechAssetKeyCanonicalizer.KEY_FORMAT_VERSION,
@@ -279,80 +315,11 @@ public final class SpeechCatalog {
             Optional<Long> expectedCatalogRevision, boolean checkObserved,
             Optional<SpeechCatalogEntry> expectedObserved, Optional<String> reason)
             throws IOException {
-        if (persistenceId == null || !persistenceId.matches("[0-9a-f]{64}")
-                || decision == null || actor == null || guard == null) {
-            throw new IllegalArgumentException("review fields are required");
-        }
-        if (decision != SpeechAssetStatus.APPROVED && decision != SpeechAssetStatus.REJECTED) {
-            throw new IllegalArgumentException("review decision must be APPROVED or REJECTED");
-        }
-        SpeechCatalogEntry admission = checkObserved
-                ? expectedObserved.orElseThrow(SpeechResourceNotFoundException::new)
-                : snapshot().findByPersistenceId(persistenceId).orElseThrow(SpeechResourceNotFoundException::new);
-        String semanticId = admission.key().semanticId();
-        if (SpeechResourceAuthorization.isLegacyUnscoped(semanticId)) {
-            throw new IllegalArgumentException("unscoped legacy semantic id is OP recovery only");
-        }
-        SpeechScope scope = SpeechResourceAuthorization.requireScoped(semanticId).scope();
-        Map<String, String> details = new LinkedHashMap<>();
-        details.put("semanticId", semanticId);
-        details.put("previousStatus", admission.status().name());
-        details.put("status", decision.name());
-        reason.filter(value -> !value.isBlank()).ifPresent(value -> details.put("reason", value.strip()));
-        try {
-            ManagementState.transact(actor, SpeechResourceAuthorization.speechScope(scope),
-                    decision == SpeechAssetStatus.APPROVED
-                            ? "catalog.review.approved" : "catalog.review.rejected",
-                    persistenceId, details,
-                    content -> {
-                        SpeechMutationContext context = recheck(actor, guard);
-                        SpeechScope latestScope = SpeechResourceAuthorization.requireKnownScope(content, semanticId);
-                        SpeechResourceAuthorization.requireMutableLifecycle(content, latestScope);
-                        SpeechResourceAuthorization.requirePermission(content, context.actor(), context.operator(),
-                                latestScope, SpeechPermission.CATALOG_REVIEW, context.now());
-                        SpeechResourceAuthorization.requireSuppliedScope(suppliedScope, latestScope);
-                        SpeechCatalogSnapshot latest = content.catalog();
-                        if (expectedCatalogRevision.isPresent()
-                                && latest.revision() != expectedCatalogRevision.get()) {
-                            throw new SpeechManagementConflict("catalog revision changed");
-                        }
-                        SpeechCatalogEntry current = latest.findByPersistenceId(persistenceId).orElse(null);
-                        if (current == null) throw new SpeechManagementConflict("catalog entry not found");
-                        if (checkObserved && !Objects.equals(Optional.ofNullable(current), expectedObserved)) {
-                            throw new SpeechManagementConflict("catalog entry changed");
-                        }
-                        requireCurrentPronunciation(content, current.key());
-                        if (expectedGeneration == null || !expectedGeneration.equals(
-                                reviewGeneration(current, ManagementState.snapshot().auditEvents()))) {
-                            throw new SpeechManagementConflict("review requires the viewed Catalog generation");
-                        }
-                        if (current.status() != SpeechAssetStatus.NEEDS_REVIEW) {
-                            throw new SpeechManagementConflict(
-                                    "catalog entry is not awaiting review: " + current.status());
-                        }
-                        SpeechReviewProvenance provenance = new SpeechReviewProvenance(
-                                context.actor(), SpeechResourceAuthorization.speechScope(latestScope),
-                                context.now(), reason);
-                        SpeechCatalogEntry updated = copyEntry(current, current.key(), decision,
-                                Optional.of(provenance));
-                        List<SpeechCatalogEntry> entries = new ArrayList<>();
-                        for (SpeechCatalogEntry entry : latest.entries()) {
-                            entries.add(entry.persistenceId().equals(persistenceId) ? updated : entry);
-                        }
-                        SpeechCatalogSnapshot proposed = new SpeechCatalogSnapshot(
-                                SpeechCatalogSnapshot.CURRENT_SCHEMA_VERSION,
-                                SpeechAssetKeyCanonicalizer.KEY_FORMAT_VERSION,
-                                latest.revision() + 1,
-                                context.now(),
-                                entries);
-                        return content.withCatalog(proposed);
-                    });
-        } catch (SpeechResourceNotFoundException gone) {
-            throw new SpeechManagementConflict("catalog entry not found");
-        }
-        return snapshot();
+        SpeechAuthorizationServiceRegistry.requireFeature("review");
+        return SpeechAuthorizationServiceRegistry.management().reviews().reviewCatalog(
+                persistenceId, expectedGeneration, decision, actor, guard, suppliedScope,
+                expectedCatalogRevision, checkObserved, expectedObserved, reason);
     }
-
     /** Direct service overload using a fixed trusted context (tests/trusted callers). */
     public static SpeechCatalogSnapshot recoverLegacyStatus(
             String persistenceId, SpeechAssetStatus status, SpeechActorRef actor, boolean operator,
@@ -370,58 +337,11 @@ public final class SpeechCatalog {
             SpeechMutationGuard guard, Optional<Long> expectedCatalogRevision,
             boolean checkObserved, Optional<SpeechCatalogEntry> expectedObserved,
             Optional<String> reason) throws IOException {
-        if (persistenceId == null || !persistenceId.matches("[0-9a-f]{64}")
-                || status == null || actor == null || guard == null) {
-            throw new IllegalArgumentException("legacy recovery fields are required");
-        }
-        Map<String, String> details = new LinkedHashMap<>();
-        details.put("status", status.name());
-        details.put("legacyUnscoped", "true");
-        details.put("operatorOverride", "true");
-        reason.filter(value -> !value.isBlank()).ifPresent(value -> details.put("reason", value.strip()));
-        try {
-            ManagementState.transact(actor, GlobalAuthorizationScope.INSTANCE,
-                    "catalog.legacy.recovery", persistenceId, details,
-                    content -> {
-                        SpeechMutationContext context = recheck(actor, guard);
-                        if (!context.operator()) {
-                            throw new SecurityException("OPERATOR_REQUIRED: legacy recovery requires current OP");
-                        }
-                        SpeechCatalogSnapshot latest = content.catalog();
-                        if (expectedCatalogRevision.isPresent()
-                                && latest.revision() != expectedCatalogRevision.get()) {
-                            throw new SpeechManagementConflict("catalog revision changed");
-                        }
-                        SpeechCatalogEntry current = latest.findByPersistenceId(persistenceId).orElse(null);
-                        if (current == null) throw new SpeechManagementConflict("catalog entry not found");
-                        if (checkObserved && !Objects.equals(Optional.ofNullable(current), expectedObserved)) {
-                            throw new SpeechManagementConflict("catalog entry changed");
-                        }
-                        if (!SpeechResourceAuthorization.isLegacyUnscoped(current.key().semanticId())) {
-                            throw new IllegalArgumentException("entry is not unscoped legacy data");
-                        }
-                        SpeechReviewProvenance provenance = new SpeechReviewProvenance(
-                                context.actor(), GlobalAuthorizationScope.INSTANCE, context.now(), reason);
-                        SpeechCatalogEntry updated = copyEntry(current, current.key(), status,
-                                Optional.of(provenance));
-                        List<SpeechCatalogEntry> entries = new ArrayList<>();
-                        for (SpeechCatalogEntry entry : latest.entries()) {
-                            entries.add(entry.persistenceId().equals(persistenceId) ? updated : entry);
-                        }
-                        SpeechCatalogSnapshot proposed = new SpeechCatalogSnapshot(
-                                SpeechCatalogSnapshot.CURRENT_SCHEMA_VERSION,
-                                SpeechAssetKeyCanonicalizer.KEY_FORMAT_VERSION,
-                                latest.revision() + 1,
-                                context.now(),
-                                entries);
-                        return content.withCatalog(proposed);
-                    });
-        } catch (SpeechResourceNotFoundException gone) {
-            throw new SpeechManagementConflict("catalog entry not found");
-        }
-        return snapshot();
+        SpeechAuthorizationServiceRegistry.requireFeature("review");
+        return SpeechAuthorizationServiceRegistry.management().reviews().recoverLegacyCatalogStatus(
+                persistenceId, status, actor, guard, expectedCatalogRevision,
+                checkObserved, expectedObserved, reason);
     }
-
     static synchronized void resetForTests(Clock testClock) {
         clock = testClock;
         ManagementState.resetForTests(testClock);

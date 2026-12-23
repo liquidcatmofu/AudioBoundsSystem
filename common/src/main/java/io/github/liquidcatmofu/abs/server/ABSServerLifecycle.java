@@ -88,8 +88,7 @@ public class ABSServerLifecycle {
                 SpeechAudioAssetStore.init(worldRoot);
                 SpeechCatalog.init(worldRoot);
                 PronunciationDictionary.init(worldRoot);
-                authorizationService = new DefaultSpeechAuthorizationService();
-                SpeechAuthorizationServiceRegistry.set(authorizationService);
+                authorizationService = SpeechAuthorizationServiceRegistry.startServer();
                 WorldObjectPlacementSelections.start(authorizationService);
             } catch (java.io.IOException e) {
                 throw new IllegalStateException("Failed to initialize ABS audio stores", e);

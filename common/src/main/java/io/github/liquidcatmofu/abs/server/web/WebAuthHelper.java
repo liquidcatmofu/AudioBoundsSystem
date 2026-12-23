@@ -1,6 +1,7 @@
 package io.github.liquidcatmofu.abs.server.web;
 
 import com.sun.net.httpserver.HttpExchange;
+import io.github.liquidcatmofu.abs.authorization.AuthorizationFeatureUnavailableException;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -64,6 +65,15 @@ public final class WebAuthHelper {
     /** エラー JSON を送信する */
     public static void sendError(HttpExchange exchange, int status, String message) throws IOException {
         sendJson(exchange, status, "{\"error\":\"" + escape(message) + "\"}");
+    }
+
+    /** Distinguishes an optional addon/provider feature that is absent from an ordinary denial. */
+    public static void sendFeatureError(HttpExchange exchange,
+                                        AuthorizationFeatureUnavailableException failure) throws IOException {
+        int status = failure.code().contains("PROVIDER") ? 503 : 501;
+        String code = escape(failure.code());
+        String message = escape(failure.getMessage() == null ? failure.code() : failure.getMessage());
+        sendJson(exchange, status, "{\"error\":\"" + message + "\",\"code\":\"" + code + "\"}");
     }
 
     private static String escape(String s) {

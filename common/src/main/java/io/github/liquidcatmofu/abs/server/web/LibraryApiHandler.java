@@ -109,6 +109,8 @@ public final class LibraryApiHandler implements HttpHandler {
                 }
                 default -> sendError(exchange, 405, "Method Not Allowed");
             }
+        } catch (io.github.liquidcatmofu.abs.authorization.AuthorizationFeatureUnavailableException unavailable) {
+            WebAuthHelper.sendFeatureError(exchange, unavailable);
         } catch (ManagementState.ReconciliationRequired uncertain) {
             AudioBoundsSystem.LOGGER.error("ABS: management snapshot needs reconciliation", uncertain);
             respond(exchange, 503, Map.of("request", uncertain.request(), "status", "UNKNOWN"));
@@ -143,6 +145,8 @@ public final class LibraryApiHandler implements HttpHandler {
 
     private void changes(HttpExchange exchange, LibraryAccess actor, String folder, String[] parts,
                          String method) throws IOException {
+        io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry
+                .requireFeature("library_acl");
         var service = new LibraryChanges(actor, id -> lookup(id).operator(), id -> lookup(id).name());
         LibraryChanges.Result result;
         if (method.equals("GET") && parts.length == 3) {
@@ -264,6 +268,8 @@ public final class LibraryApiHandler implements HttpHandler {
     }
 
     private void configure(HttpExchange exchange, LibraryAccess actor, String id) throws IOException {
+        io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry
+                .requireFeature("library_acl");
         JsonObject body = body(exchange);
         if (!Set.of("revision", "organization", "others", "confirmOthersConfigure", "confirmSelfLoss")
                 .containsAll(body.keySet())) throw new IllegalArgumentException();

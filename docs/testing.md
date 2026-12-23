@@ -1,5 +1,20 @@
 # Testing Record and Strategy
 
+## Authorization addon separation verification — 2026-12-23
+
+| Field | Result |
+|---|---|
+| Scope | Standard ABS editing policy and optional `permissions-addon` (`abs_permissions`) extraction, review workflow move, data preservation/diagnostics |
+| Environment | Windows 11 amd64; Temurin 17.0.21 (Gradle 8.8); default JAVA_HOME Java 8 cannot configure the project |
+| Commands | `./gradlew :authorization-api:compileJava :authorization-api:test :authorization-api:verifyIsolation :authorization-core:compileJava :authorization-core:test :authorization-core:verifyIsolation`; `./gradlew clean test build`; `./gradlew test build`; `./gradlew :forge:runGameTestServer`; `git diff --check` |
+| Java tests | 405 passed, 0 failed/errors/skipped (authorization-api 3, authorization-core 11, common 197, permissions-addon 157, tts-addon 37). Detailed organization/role/grant/ACL/transfer/review tests were moved to `permissions-addon`; standard policy, config, Dynamic Speech and unknown-field preservation tests were added to `common`. |
+| Forge GameTest | All 8 required tests passed. Two previously detailed-Library ACL GameTests were adapted to standard-mode behavior; detailed ACL regressions remain in the addon JUnit suite. |
+| Builds | All main/addon Forge and Fabric modules and `tts-addon` built successfully. Common JAR contains `authorization-api` only (no `authorization-core`, no addon classes); addon Forge/Fabric JARs contain `authorization-core` and no duplicate API classes or NightConfig bundle. |
+| Browser/E2E | Fixture moved to `:permissions-addon:speechBrowserFixture` and e2e/distribution lists updated, but browser and real-client runs were not executed in this session. |
+| Limits | No dedicated-server/client distribution smoke; no audible or real two-player UI session. |
+
+Full evidence: [authorization-addon-verification.md](authorization-addon-verification.md).
+
 ## Dynamic Speech Milestone 2.5 J follow-up hardening — 2026-12-23
 
 | Field | Result |

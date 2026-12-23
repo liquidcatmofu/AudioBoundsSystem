@@ -43,7 +43,7 @@ function findBrowser() {
 
 function startFixture(env) {
   return new Promise((resolve, reject) => {
-    const gradleArgs = [':common:speechBrowserFixture', '--no-daemon', '-q'];
+    const gradleArgs = [':permissions-addon:speechBrowserFixture', '--no-daemon', '-q'];
     const child = process.platform === 'win32'
       ? spawn(process.env.ComSpec || 'cmd.exe',
         ['/d', '/s', '/c', `gradlew.bat ${gradleArgs.join(' ')}`],

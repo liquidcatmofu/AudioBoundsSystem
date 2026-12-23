@@ -108,7 +108,8 @@ public final class LibraryTts {
                     if (!create && !expected.equals(GSON.toJson(load(folder, id).orElse(null)))) {
                         throw new LibraryAccess.Conflict();
                     }
-                    media.publish(ttsDir(folder).resolve(id + ".json"), GSON.toJson(entry));
+                    Path target = ttsDir(folder).resolve(id + ".json");
+                    media.publish(target, LibraryJson.preserve(target, GSON.toJson(entry)));
                     return new Synthesis(entry, false);
                 });
             }

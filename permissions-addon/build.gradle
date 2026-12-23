@@ -1,0 +1,37 @@
+architectury {
+    common rootProject.enabled_platforms.split(',')
+}
+
+dependencies {
+    // ABS common ships the shared authorization-api types and host contracts.
+    compileOnly project(path: ':common', configuration: 'namedElements')
+    implementation project(':authorization-core')
+
+    testImplementation project(path: ':common', configuration: 'namedElements')
+    testImplementation project(':authorization-core')
+    testImplementation "com.electronwill.night-config:toml:3.6.7"
+    testImplementation platform("org.junit:junit-bom:5.10.3")
+    testImplementation "org.junit.jupiter:junit-jupiter"
+}
+
+// The detailed authorization engine is owned only by this addon artifact. ABS common does not
+// bundle authorization-core. The API classes stay in common and are never duplicated here.
+jar {
+    from project(':authorization-core').sourceSets.main.output
+}
+sourcesJar {
+    from project(':authorization-core').sourceSets.main.allSource
+}
+
+test {
+    useJUnitPlatform()
+}
+
+// Test-only detailed-session fixture for e2e/speech-admin-browser.mjs. Not packaged into mod artifacts.
+tasks.register('speechBrowserFixture', JavaExec) {
+    group = 'verification'
+    description = 'Runs the detailed Permissions-addon Speech admin WebUI fixture for browser verification.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.liquidcatmofu.abs.server.web.SpeechAdminBrowserFixture'
+    workingDir = rootProject.projectDir
+}

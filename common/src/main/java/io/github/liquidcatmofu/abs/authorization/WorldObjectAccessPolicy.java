@@ -17,9 +17,7 @@ public final class WorldObjectAccessPolicy {
             throw new IllegalArgumentException("world object authorization context is required");
         }
         if (identity == null) {
-            return operator ? SpeechAuthorizationDecision.allow()
-                    : SpeechAuthorizationDecision.deny(
-                            "WORLD_OBJECT_UNOWNED", "World object has no initialized owner");
+            return authorization.checkUnowned(actor, operator, permission, now);
         }
         WorldObjectAuthorizationScope scope = new WorldObjectAuthorizationScope(
                 identity.owner(), identity.objectId());
@@ -37,6 +35,12 @@ public final class WorldObjectAccessPolicy {
     public static boolean linkOwnersCompatible(WorldObjectOwner controller,
                                                WorldObjectOwner speaker) {
         if (controller == null || speaker == null) return false;
+        // ABS standard mode intentionally has no organization/ownership boundary between
+        // collaborators. Detailed scope compatibility belongs to the Permissions addon.
+        if (!SpeechAuthorizationServiceRegistry.capabilities().failed()
+                && !SpeechAuthorizationServiceRegistry.detailedAuthorization()) {
+            return true;
+        }
         return controller.equals(speaker) || speaker.kind() == WorldObjectOwner.Kind.PUBLIC;
     }
 }

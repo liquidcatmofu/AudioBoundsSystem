@@ -113,7 +113,8 @@ public final class LibraryAudio {
     public static AudioEntry rename(String folderId, String id, String name) throws IOException {
         AudioEntry entry = load(folderId, id).orElseThrow(LibraryAccess.Denied::new);
         entry.displayName = name;
-        AtomicFiles.writeString(audioDir(folderId).resolve(id + ".json"), GSON.toJson(entry), StandardCharsets.UTF_8);
+        Path meta = audioDir(folderId).resolve(id + ".json");
+        AtomicFiles.writeString(meta, LibraryJson.preserve(meta, GSON.toJson(entry)), StandardCharsets.UTF_8);
         return entry;
     }
 

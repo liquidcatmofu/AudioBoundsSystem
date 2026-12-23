@@ -4,10 +4,14 @@ import io.github.liquidcatmofu.abs.authorization.AuthorizationScope;
 import io.github.liquidcatmofu.abs.authorization.GlobalAuthorizationScope;
 import io.github.liquidcatmofu.abs.authorization.ManagementState;
 import io.github.liquidcatmofu.abs.authorization.ManagementStateContent;
+import io.github.liquidcatmofu.abs.authorization.ManagementStateSnapshot;
 import io.github.liquidcatmofu.abs.authorization.SpeechActorRef;
 import io.github.liquidcatmofu.abs.authorization.SpeechActorType;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry;
 import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.authorization.SpeechResourceAuthorization;
+import io.github.liquidcatmofu.abs.authorization.SpeechResourceDescriptor;
+import io.github.liquidcatmofu.abs.authorization.SpeechResourceOwners;
 import io.github.liquidcatmofu.abs.authorization.SpeechScope;
 
 import java.io.IOException;
@@ -132,6 +136,7 @@ public final class PronunciationDictionary {
         auditDetails.put("requestedStatus", proposed.reviewStatus().name());
         reason.filter(value -> !value.isBlank()).ifPresent(value -> auditDetails.put("reason", value.strip()));
         try {
+            boolean detailed = SpeechAuthorizationServiceRegistry.detailedAuthorization();
             ManagementState.transact(actor, SpeechResourceAuthorization.speechScope(scope),
                     "pronunciation.edit", semanticId, auditDetails,
                     content -> {
@@ -139,13 +144,16 @@ public final class PronunciationDictionary {
                         SpeechScope latestScope = SpeechResourceAuthorization.requireKnownScope(content, semanticId);
                         SpeechResourceAuthorization.requireSuppliedScope(suppliedScope, latestScope);
                         SpeechResourceAuthorization.requireMutableLifecycle(content, latestScope);
-                        SpeechResourceAuthorization.requirePermission(content, context.actor(), context.operator(),
-                                latestScope, SpeechPermission.PRONUNCIATION_EDIT, context.now());
+                        if (!detailed && context.actor().type() != SpeechActorType.PLAYER) {
+                            throw new SecurityException("PLAYER_REQUIRED: pronunciation editing requires an authenticated player");
+                        }
                         PronunciationDictionarySnapshot latest = content.pronunciationDictionary();
                         PronunciationEntry previous = latest.find(semanticId, locale).orElse(null);
+                        requireEditPermission(content, context, latestScope, semanticId, locale, previous,
+                                detailed, SpeechPermission.PRONUNCIATION_EDIT);
                         compareObserved(checkObserved, expectedObserved, previous);
                         checkExpectedEntryRevision(previous, expectedEntryRevision);
-                        if (proposed.reviewStatus() != ReviewStatus.UNREVIEWED) {
+                        if (detailed && proposed.reviewStatus() != ReviewStatus.UNREVIEWED) {
                             if (proposed.reviewStatus() == ReviewStatus.APPROVED
                                     || proposed.reviewStatus() == ReviewStatus.REJECTED) {
                                 SpeechResourceAuthorization.requirePermission(content, context.actor(),
@@ -159,19 +167,15 @@ public final class PronunciationDictionary {
                                 || previous.revision() != proposed.revision()
                                 || !contentEquivalent(previous, proposed);
                         if (!contentChanged) {
-                            if (proposed.reviewStatus() != previous.reviewStatus()) {
+                            if (detailed && proposed.reviewStatus() != previous.reviewStatus()) {
                                 throw new SpeechManagementConflict("use separate submit and review actions");
                             }
                             throw new NoChange();
                         }
                         validateRevision(previous, proposed);
-                        PronunciationEntry stored = new PronunciationEntry(proposed.semanticId(),
-                                proposed.locale(), proposed.displayText(), proposed.reading(),
-                                proposed.strategy(), proposed.providerNotation(),
-                                proposed.providerOverrides(), proposed.revision(),
-                                ReviewStatus.UNREVIEWED, Optional.empty());
+                        PronunciationEntry stored = storedEntry(proposed, previous, detailed);
                         auditDetails.put("contentChanged", "true");
-                        auditDetails.put("status", ReviewStatus.UNREVIEWED.name());
+                        auditDetails.put("status", stored.reviewStatus().name());
                         if (previous != null) auditDetails.put("previousStatus", previous.reviewStatus().name());
                         PronunciationDictionarySnapshot proposedDictionary = dictionaryWith(latest, stored,
                                 context.now());
@@ -208,6 +212,7 @@ public final class PronunciationDictionary {
         auditDetails.put("locale", locale.toLanguageTag());
         reason.filter(value -> !value.isBlank()).ifPresent(value -> auditDetails.put("reason", value.strip()));
         try {
+            boolean detailed = SpeechAuthorizationServiceRegistry.detailedAuthorization();
             ManagementState.transact(actor, SpeechResourceAuthorization.speechScope(scope),
                     "pronunciation.edit", semanticId, auditDetails,
                     content -> {
@@ -215,13 +220,16 @@ public final class PronunciationDictionary {
                         SpeechScope latestScope = SpeechResourceAuthorization.requireKnownScope(content, semanticId);
                         SpeechResourceAuthorization.requireSuppliedScope(suppliedScope, latestScope);
                         SpeechResourceAuthorization.requireMutableLifecycle(content, latestScope);
-                        SpeechResourceAuthorization.requirePermission(content, context.actor(), context.operator(),
-                                latestScope, SpeechPermission.PRONUNCIATION_EDIT, context.now());
+                        if (!detailed && context.actor().type() != SpeechActorType.PLAYER) {
+                            throw new SecurityException("PLAYER_REQUIRED: pronunciation editing requires an authenticated player");
+                        }
                         PronunciationDictionarySnapshot latest = content.pronunciationDictionary();
                         PronunciationEntry previous = latest.find(semanticId, locale).orElse(null);
+                        requireEditPermission(content, context, latestScope, semanticId, locale, previous,
+                                detailed, SpeechPermission.PRONUNCIATION_EDIT);
                         compareObserved(checkObserved, expectedObserved, previous);
                         checkExpectedEntryRevision(previous, expectedEntryRevision);
-                        if (requestedStatus.isPresent()
+                        if (detailed && requestedStatus.isPresent()
                                 && requestedStatus.get() != ReviewStatus.UNREVIEWED) {
                             if (requestedStatus.get() == ReviewStatus.APPROVED
                                     || requestedStatus.get() == ReviewStatus.REJECTED) {
@@ -262,14 +270,10 @@ public final class PronunciationDictionary {
                                     "changed pronunciation content requires a new revision");
                         }
                         validateRevision(previous, proposed);
-                        PronunciationEntry stored = new PronunciationEntry(proposed.semanticId(),
-                                proposed.locale(), proposed.displayText(), proposed.reading(),
-                                proposed.strategy(), proposed.providerNotation(),
-                                proposed.providerOverrides(), proposed.revision(),
-                                ReviewStatus.UNREVIEWED, Optional.empty());
+                        PronunciationEntry stored = storedEntry(proposed, previous, detailed);
                         auditDetails.put("revision", Integer.toString(stored.revision()));
                         auditDetails.put("contentChanged", "true");
-                        auditDetails.put("status", ReviewStatus.UNREVIEWED.name());
+                        auditDetails.put("status", stored.reviewStatus().name());
                         if (previous != null) auditDetails.put("previousStatus", previous.reviewStatus().name());
                         PronunciationDictionarySnapshot proposedDictionary = dictionaryWith(latest, stored,
                                 context.now());
@@ -300,46 +304,11 @@ public final class PronunciationDictionary {
             Optional<SpeechScope> suppliedScope, Optional<Long> expectedEntryRevision,
             boolean checkObserved, Optional<PronunciationEntry> expectedObserved,
             Optional<String> reason) throws IOException {
-        if (semanticId == null || locale == null || actor == null || guard == null) {
-            throw new IllegalArgumentException("submission fields are required");
-        }
-        if (SpeechResourceAuthorization.isLegacyUnscoped(semanticId)) {
-            throw new IllegalArgumentException("unscoped legacy semantic id is OP recovery only");
-        }
-        SpeechScope scope = SpeechResourceAuthorization.requireScoped(semanticId).scope();
-        Map<String, String> details = new LinkedHashMap<>();
-        details.put("locale", locale.toLanguageTag());
-        details.put("status", ReviewStatus.NEEDS_REVIEW.name());
-        reason.filter(value -> !value.isBlank()).ifPresent(value -> details.put("reason", value.strip()));
-        try {
-            ManagementState.transact(actor, SpeechResourceAuthorization.speechScope(scope),
-                    "pronunciation.submit", semanticId, details,
-                    content -> {
-                        SpeechMutationContext context = recheck(actor, guard);
-                        SpeechScope latestScope = SpeechResourceAuthorization.requireKnownScope(content, semanticId);
-                        SpeechResourceAuthorization.requireSuppliedScope(suppliedScope, latestScope);
-                        SpeechResourceAuthorization.requireMutableLifecycle(content, latestScope);
-                        SpeechResourceAuthorization.requirePermission(content, context.actor(), context.operator(),
-                                latestScope, SpeechPermission.PRONUNCIATION_EDIT, context.now());
-                        PronunciationDictionarySnapshot latest = content.pronunciationDictionary();
-                        PronunciationEntry previous = latest.find(semanticId, locale).orElse(null);
-                        compareObserved(checkObserved, expectedObserved, previous);
-                        if (previous == null) throw new SpeechManagementConflict("pronunciation entry not found");
-                        checkExpectedEntryRevision(previous, expectedEntryRevision);
-                        if (previous.reviewStatus() != ReviewStatus.UNREVIEWED) {
-                            throw new SpeechManagementConflict("only UNREVIEWED entries can be submitted for review");
-                        }
-                        PronunciationEntry stored = copyWithReview(previous, ReviewStatus.NEEDS_REVIEW,
-                                Optional.empty());
-                        PronunciationDictionarySnapshot proposed = dictionaryWith(latest, stored, context.now());
-                        return content.withPronunciationDictionary(proposed);
-                    });
-        } catch (SpeechResourceNotFoundException gone) {
-            throw new SpeechManagementConflict("pronunciation entry not found");
-        }
-        return snapshot();
+        SpeechAuthorizationServiceRegistry.requireFeature("review");
+        return SpeechAuthorizationServiceRegistry.management().reviews().submitPronunciation(
+                semanticId, locale, actor, guard, suppliedScope, expectedEntryRevision,
+                checkObserved, expectedObserved, reason);
     }
-
     /** Direct service overload using a fixed trusted context (tests/trusted callers). */
     public static PronunciationDictionarySnapshot review(
             String semanticId, Locale locale, ReviewStatus decision, SpeechActorRef actor,
@@ -357,56 +326,11 @@ public final class PronunciationDictionary {
             Optional<Long> expectedEntryRevision, boolean checkObserved,
             Optional<PronunciationEntry> expectedObserved, Optional<String> reason)
             throws IOException {
-        if (semanticId == null || locale == null || decision == null || actor == null || guard == null) {
-            throw new IllegalArgumentException("review fields are required");
-        }
-        if (decision != ReviewStatus.APPROVED && decision != ReviewStatus.REJECTED) {
-            throw new IllegalArgumentException("review decision must be APPROVED or REJECTED");
-        }
-        if (SpeechResourceAuthorization.isLegacyUnscoped(semanticId)) {
-            throw new IllegalArgumentException("unscoped legacy semantic id is OP recovery only");
-        }
-        SpeechScope scope = SpeechResourceAuthorization.requireScoped(semanticId).scope();
-        Map<String, String> details = new LinkedHashMap<>();
-        details.put("locale", locale.toLanguageTag());
-        details.put("status", decision.name());
-        reason.filter(value -> !value.isBlank()).ifPresent(value -> details.put("reason", value.strip()));
-        try {
-            ManagementState.transact(actor, SpeechResourceAuthorization.speechScope(scope),
-                    decision == ReviewStatus.APPROVED
-                            ? "pronunciation.review.approved" : "pronunciation.review.rejected",
-                    semanticId, details,
-                    content -> {
-                        SpeechMutationContext context = recheck(actor, guard);
-                        SpeechScope latestScope = SpeechResourceAuthorization.requireKnownScope(content, semanticId);
-                        SpeechResourceAuthorization.requireSuppliedScope(suppliedScope, latestScope);
-                        SpeechResourceAuthorization.requireMutableLifecycle(content, latestScope);
-                        SpeechResourceAuthorization.requirePermission(content, context.actor(), context.operator(),
-                                latestScope, SpeechPermission.PRONUNCIATION_REVIEW, context.now());
-                        PronunciationDictionarySnapshot latest = content.pronunciationDictionary();
-                        PronunciationEntry previous = latest.find(semanticId, locale).orElse(null);
-                        compareObserved(checkObserved, expectedObserved, previous);
-                        if (previous == null) throw new SpeechManagementConflict("pronunciation entry not found");
-                        if (expectedEntryRevision.isEmpty()) {
-                            throw new SpeechManagementConflict("review requires the viewed pronunciation revision");
-                        }
-                        checkExpectedEntryRevision(previous, expectedEntryRevision);
-                        if (previous.reviewStatus() != ReviewStatus.NEEDS_REVIEW) {
-                            throw new SpeechManagementConflict("only NEEDS_REVIEW entries can be reviewed");
-                        }
-                        PronunciationEntry stored = copyWithReview(previous, decision,
-                                Optional.of(new SpeechReviewProvenance(context.actor(),
-                                        SpeechResourceAuthorization.speechScope(latestScope),
-                                        context.now(), reason)));
-                        PronunciationDictionarySnapshot proposed = dictionaryWith(latest, stored, context.now());
-                        return content.withPronunciationDictionary(proposed);
-                    });
-        } catch (SpeechResourceNotFoundException gone) {
-            throw new SpeechManagementConflict("pronunciation entry not found");
-        }
-        return snapshot();
+        SpeechAuthorizationServiceRegistry.requireFeature("review");
+        return SpeechAuthorizationServiceRegistry.management().reviews().reviewPronunciation(
+                semanticId, locale, decision, actor, guard, suppliedScope,
+                expectedEntryRevision, checkObserved, expectedObserved, reason);
     }
-
     /** Direct service overload using a fixed trusted context (tests/trusted callers). */
     public static PronunciationDictionarySnapshot recoverLegacy(
             PronunciationEntry replacement, SpeechActorRef actor, boolean operator,
@@ -421,60 +345,54 @@ public final class PronunciationDictionary {
             PronunciationEntry replacement, SpeechActorRef actor, SpeechMutationGuard guard,
             Optional<Long> expectedEntryRevision, boolean checkObserved,
             Optional<PronunciationEntry> expectedObserved, Optional<String> reason) throws IOException {
-        if (replacement == null || actor == null || guard == null) {
-            throw new IllegalArgumentException("legacy recovery fields are required");
-        }
-        String semanticId = replacement.semanticId();
-        if (!SpeechResourceAuthorization.isLegacyUnscoped(semanticId)) {
-            throw new IllegalArgumentException("entry is not unscoped legacy data");
-        }
-        Locale locale = replacement.locale();
-        Map<String, String> details = new LinkedHashMap<>();
-        details.put("locale", locale.toLanguageTag());
-        details.put("revision", Integer.toString(replacement.revision()));
-        details.put("status", replacement.reviewStatus().name());
-        details.put("legacyUnscoped", "true");
-        details.put("operatorOverride", "true");
-        reason.filter(value -> !value.isBlank()).ifPresent(value -> details.put("reason", value.strip()));
-        try {
-            ManagementState.transact(actor, GlobalAuthorizationScope.INSTANCE,
-                    "pronunciation.legacy.recovery", semanticId, details,
-                    content -> {
-                        SpeechMutationContext context = recheck(actor, guard);
-                        if (!context.operator()) {
-                            throw new SecurityException("OPERATOR_REQUIRED: legacy recovery requires current OP");
-                        }
-                        PronunciationDictionarySnapshot latest = content.pronunciationDictionary();
-                        PronunciationEntry previous = latest.find(semanticId, locale).orElse(null);
-                        compareObserved(checkObserved, expectedObserved, previous);
-                        if (previous == null) throw new SpeechManagementConflict("pronunciation entry not found");
-                        checkExpectedEntryRevision(previous, expectedEntryRevision);
-                        validateRevision(previous, replacement);
-                        if (previous.equals(replacement)) throw new NoChange();
-                        Optional<SpeechReviewProvenance> provenance = replacement.reviewStatus()
-                                == ReviewStatus.APPROVED || replacement.reviewStatus() == ReviewStatus.REJECTED
-                                ? Optional.of(new SpeechReviewProvenance(context.actor(),
-                                        GlobalAuthorizationScope.INSTANCE, context.now(), reason))
-                                : Optional.empty();
-                        PronunciationEntry stored = new PronunciationEntry(replacement.semanticId(),
-                                replacement.locale(), replacement.displayText(), replacement.reading(),
-                                replacement.strategy(), replacement.providerNotation(),
-                                replacement.providerOverrides(), replacement.revision(),
-                                replacement.reviewStatus(), provenance);
-                        PronunciationDictionarySnapshot proposed = dictionaryWith(latest, stored, context.now());
-                        return content.withPronunciationDictionary(proposed);
-                    });
-        } catch (SpeechResourceNotFoundException gone) {
-            throw new SpeechManagementConflict("pronunciation entry not found");
-        } catch (NoChange ignored) {
-            return snapshot();
-        }
-        return snapshot();
+        SpeechAuthorizationServiceRegistry.requireFeature("review");
+        return SpeechAuthorizationServiceRegistry.management().reviews().recoverLegacyPronunciation(
+                replacement, actor, guard, expectedEntryRevision, checkObserved,
+                expectedObserved, reason);
     }
-
     static synchronized void resetForTests(Clock testClock) {
         clock = testClock;
         ManagementState.resetForTests(testClock);
+    }
+
+    private static void requireEditPermission(ManagementStateContent content,
+                                              SpeechMutationContext context, SpeechScope scope,
+                                              String semanticId, Locale locale,
+                                              PronunciationEntry previous, boolean detailed,
+                                              SpeechPermission permission) {
+        if (detailed) {
+            SpeechResourceAuthorization.requirePermission(content, context.actor(), context.operator(),
+                    scope, permission, context.now());
+            return;
+        }
+        ManagementStateSnapshot snapshot = ManagementState.snapshot();
+        SpeechResourceDescriptor resource = previous == null
+                ? SpeechResourceDescriptor.newResource("pronunciation", semanticId)
+                : SpeechResourceDescriptor.existing("pronunciation", semanticId,
+                        SpeechResourceOwners.pronunciationRegistrant(snapshot, semanticId, locale));
+        SpeechResourceAuthorization.requirePermission(snapshot, context.actor(), false, scope,
+                permission, resource, context.now());
+    }
+
+    private static PronunciationEntry storedEntry(PronunciationEntry proposed,
+                                                  PronunciationEntry previous,
+                                                  boolean detailed) {
+        if (detailed) {
+            return new PronunciationEntry(proposed.semanticId(), proposed.locale(),
+                    proposed.displayText(), proposed.reading(), proposed.strategy(),
+                    proposed.providerNotation(), proposed.providerOverrides(), proposed.revision(),
+                    ReviewStatus.UNREVIEWED, Optional.empty());
+        }
+        if (previous == null) {
+            return new PronunciationEntry(proposed.semanticId(), proposed.locale(),
+                    proposed.displayText(), proposed.reading(), proposed.strategy(),
+                    proposed.providerNotation(), proposed.providerOverrides(), proposed.revision(),
+                    ReviewStatus.APPROVED, Optional.empty());
+        }
+        return new PronunciationEntry(proposed.semanticId(), proposed.locale(),
+                proposed.displayText(), proposed.reading(), proposed.strategy(),
+                proposed.providerNotation(), proposed.providerOverrides(), proposed.revision(),
+                previous.reviewStatus(), previous.reviewProvenance());
     }
 
     private static SpeechMutationContext recheck(SpeechActorRef actor, SpeechMutationGuard guard) {
