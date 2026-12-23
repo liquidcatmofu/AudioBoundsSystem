@@ -8,8 +8,10 @@ public enum SpeechAssetStatus {
     INVALID,
     REJECTED;
 
-    /** True for statuses that are already usable without a pending review decision. */
-    public boolean isUsable() {
-        return this == AVAILABLE || this == APPROVED;
+    /** True for statuses usable for reads/preview under the active authorization mode. */
+    public boolean isUsable(boolean detailedAuthorization) {
+        // New standard-mode registrations become AVAILABLE without a review workflow.
+        // Detailed mode keeps its existing approved-only visibility contract.
+        return this == APPROVED || (!detailedAuthorization && this == AVAILABLE);
     }
 }

@@ -41,7 +41,7 @@ World objects retain immutable `WorldObjectId`, `WorldObjectOwner`, ownership re
 ## Dynamic Speech in standard mode
 
 - Valid new Catalog registrations become `SpeechAssetStatus.AVAILABLE`; valid new pronunciation entries become `ReviewStatus.APPROVED` after validation and atomic save. Client-supplied review status is not trusted.
-- `AVAILABLE` and `APPROVED` Catalog entries are usable for authenticated listing/detail/preview in standard mode (and for anonymous Public speech view/resolve). Existing `NEEDS_REVIEW`, `REJECTED`, `STALE` and `INVALID` entries remain unseen and unpreviewable to general players.
+- `AVAILABLE` and `APPROVED` Catalog entries are usable for authenticated listing/detail/preview in standard mode (and for anonymous Public speech view/resolve). Existing `NEEDS_REVIEW`, `REJECTED`, `STALE` and `INVALID` entries remain unseen and unpreviewable to general players. When the Permissions addon is active, detailed mode retains its existing approved-only visibility/preview contract, so `AVAILABLE` remains hidden from general readers until approved.
 - Existing Catalog/pronunciation states, `STALE`, `REJECTED`, `NEEDS_REVIEW`, `UNREVIEWED`, `INVALID` etc. are preserved and never silently approved or made playable merely because the addon is absent.
 - Editing an existing owned asset preserves its existing review status; an unapproved existing entry is not auto-approved by absence of the addon.
 - Submission and review transitions, legacy recovery and review provenance management are provided only by `abs_permissions` (`PermissionsReviewOperations`). Without it they fail with `REVIEW_WORKFLOW_UNAVAILABLE`.

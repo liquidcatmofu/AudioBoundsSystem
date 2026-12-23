@@ -19,11 +19,11 @@ Date: 2026-12-23. Working tree based on `1ac23593b918a1bf7be90961de26887ed2cfa39
 | `authorization-api` | 3 | 0 | 0 | 0 |
 | `authorization-core` | 11 | 0 | 0 | 0 |
 | `common` | 204 | 0 | 0 | 0 |
-| `permissions-addon` | 157 | 0 | 0 | 0 |
+| `permissions-addon` | 158 | 0 | 0 | 0 |
 | `tts-addon` | 37 | 0 | 0 | 0 |
-| **Total** | **412** | **0** | **0** | **0** |
+| **Total** | **413** | **0** | **0** | **0** |
 
-`permissions-addon` retains the detailed authorization, organization/member, grant, ownership-transfer, static Library ACL/publication/change, Speech/Catalog/pronunciation workflow, and browser-fixture tests moved from `common` (not deleted). New common tests cover standard editing true/false, standard Library policy, new Dynamic Speech immediate usability and preserved existing states, standard Catalog visibility/preview for usable statuses, OP editing with `allow_edit_others=false`, registration-only Dynamic Speech ownership, standard-mode non-player grant disabling, schema-aware unknown-field preservation (without restoring removed known fields), provider initialization/decision failure fail-closed behavior, and `[editing] allow_edit_others` config loading/persistence.
+`permissions-addon` retains the detailed authorization, organization/member, grant, ownership-transfer, static Library ACL/publication/change, Speech/Catalog/pronunciation workflow, and browser-fixture tests moved from `common` (not deleted), including a regression test that detailed mode keeps `AVAILABLE` Catalog entries hidden/unpreviewable for general readers until approved. New common tests cover standard editing true/false, standard Library policy, new Dynamic Speech immediate usability and preserved existing states, standard Catalog visibility/preview for usable statuses, OP editing with `allow_edit_others=false`, registration-only Dynamic Speech ownership, standard-mode non-player grant disabling, schema-aware unknown-field preservation (without restoring removed known fields), provider initialization/decision failure fail-closed behavior, and `[editing] allow_edit_others` config loading/persistence.
 
 ## Artifact inspection
 

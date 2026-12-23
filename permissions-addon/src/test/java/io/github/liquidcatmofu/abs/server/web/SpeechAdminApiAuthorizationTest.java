@@ -118,6 +118,29 @@ class SpeechAdminApiAuthorizationTest {
     }
 
     @Test
+    void detailedModeKeepsAvailableCatalogEntriesUnapprovedForGeneralReaders() throws Exception {
+        SpeechCatalogEntry available = catalogEntry("org.company_a:cat.available", 1,
+                SpeechAssetStatus.AVAILABLE, "provA", Optional.empty());
+        SpeechCatalog.commit(List.of(available));
+        String availableId = available.persistenceId();
+
+        assertFalse(semanticIds(entries(call(VIEWER_A, "GET", "/catalog", "", 200)))
+                .contains("org.company_a:cat.available"));
+        assertFalse(semanticIds(entries(call(EDITOR_A, "GET", "/catalog", "", 200)))
+                .contains("org.company_a:cat.available"));
+        assertTrue(semanticIds(entries(call(REVIEWER_A, "GET", "/catalog", "", 200)))
+                .contains("org.company_a:cat.available"));
+        assertEquals(404, rawStatus(VIEWER_A, "GET", "/catalog/" + availableId, ""));
+        assertEquals(404, rawStatus(VIEWER_A, "GET", "/catalog/" + availableId + "/preview", ""));
+        assertEquals(404, rawStatus(EDITOR_A, "GET", "/catalog/" + availableId, ""));
+        assertEquals(404, rawStatus(EDITOR_A, "GET", "/catalog/" + availableId + "/preview", ""));
+        assertEquals(200, rawStatus(REVIEWER_A, "GET", "/catalog/" + availableId, ""));
+        assertEquals(200, rawStatus(REVIEWER_A, "GET", "/catalog/" + availableId + "/preview", ""));
+        assertEquals(200, rawStatus(VIEWER_A, "GET",
+                "/catalog/" + catalogId("org.company_a:cat.approved") + "/preview", ""));
+    }
+
+    @Test
     void authenticationCsrfAndAnonymousAccessAreEnforced() throws Exception {
         MemoryHttpExchange anonymous = request(null, "GET", "/catalog", "");
         handler.handle(anonymous);
