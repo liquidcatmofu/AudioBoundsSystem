@@ -12,11 +12,14 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 
 public final class LibrarySequence {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Set<String> ENTRY_FIELDS = Set.of("id", "displayName", "steps",
+            "createdBy", "createdAt", "updatedAt");
 
     private LibrarySequence() {}
 
@@ -87,7 +90,9 @@ public final class LibrarySequence {
         if (steps != null) entry.steps = steps;
         entry.updatedAt = System.currentTimeMillis();
 
-        AtomicFiles.writeString(seqDir(folderId).resolve(id + ".json"), GSON.toJson(entry), StandardCharsets.UTF_8);
+        Path target = seqDir(folderId).resolve(id + ".json");
+        AtomicFiles.writeString(target, LibraryJson.preserve(target, GSON.toJson(entry), ENTRY_FIELDS),
+                StandardCharsets.UTF_8);
         return entry;
     }
 

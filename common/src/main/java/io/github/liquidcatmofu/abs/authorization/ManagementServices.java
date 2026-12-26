@@ -6,4 +6,10 @@ public interface ManagementServices {
     PublicGrantManagement grants();
     OwnershipTransferOperations transfers();
     OrganizationDirectory directory();
+
+    /** Review/approval workflow; only the optional Permissions addon supplies an implementation. */
+    default ReviewOperations reviews() {
+        throw new AuthorizationFeatureUnavailableException("REVIEW_WORKFLOW_UNAVAILABLE",
+                "Review workflow is provided by the ABS Permissions addon");
+    }
 }

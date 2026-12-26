@@ -38,7 +38,7 @@ public record PronunciationDictionarySnapshot(
         return entries.stream().filter(entry -> identity(entry.semanticId(), entry.locale()).equals(id)).findFirst();
     }
 
-    static String identity(String semanticId, Locale locale) {
+    public static String identity(String semanticId, Locale locale) {
         if (semanticId == null || locale == null) throw new IllegalArgumentException("identity fields are required");
         return locale.toLanguageTag() + "\u0000"
                 + Normalizer.normalize(semanticId.strip(), Normalizer.Form.NFC);

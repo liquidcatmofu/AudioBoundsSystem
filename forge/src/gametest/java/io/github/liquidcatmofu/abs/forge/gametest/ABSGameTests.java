@@ -244,125 +244,136 @@ public final class ABSGameTests {
 
     @GameTest(template = "empty", timeoutTicks = 80)
     public static void deniedSaveAndRevokedSpeakerDoNotReplaceActiveInterval(GameTestHelper helper) throws Exception {
-        BlockPos pos = new BlockPos(1, 1, 1);
-        helper.setBlock(pos, ABSBlocks.SPEAKER.get());
-        var speaker = (SpeakerBlockEntity) helper.getBlockEntity(pos);
-        UUID owner = UUID.randomUUID();
-        UUID user = UUID.randomUUID();
-        speaker.initializePersonalOwnership(user);
-        var actor = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
-                new com.mojang.authlib.GameProfile(user, "ABSFixture"));
-        var file = createAudioFixture(owner, "speaker_revocation", 20);
-        var access = new LibraryAccess(owner, () -> false);
-        String folder = file.metadata().getParent().getParent().getFileName().toString();
-        access.configure(folder, 0, 8, false, false);
-        helper.assertTrue(BlockSettings.speaker(actor, speaker, file.ref(), name -> {
-            speaker.setAudioFile(file.ref());
-            speaker.setAudioDisplayName(name);
-        }), "Authorized configuration rejected");
-        helper.setBlock(pos.below(), net.minecraft.world.level.block.Blocks.REDSTONE_BLOCK);
-        speaker.syncRedstoneState(helper.getLevel(), true);
-        helper.assertTrue(speaker.getUpdateTag().getString("AudioDisplayName").isEmpty(),
-                "Private Library name was broadcast to observers");
-        long active = speaker.playbackId();
-        helper.assertTrue(active != 0, "Shared track did not start");
-        var original = new AtomicReference<SpeakerPlaybackSession>();
-        helper.assertTrue(speaker.deliver(active, original::set), "Initial synchronization rejected");
-        var admitted = new java.util.concurrent.atomic.AtomicInteger();
-        Runnable firstPacket = () -> {
-            helper.assertTrue(Thread.holdsLock(ABSLibrary.class)
-                    && Thread.holdsLock(io.github.liquidcatmofu.abs.authorization.ManagementState.class),
-                    "First packet was queued outside authorization");
-            admitted.incrementAndGet();
-        };
-        var hash = original.get().hash();
-        helper.assertTrue(speaker.beginTransfer(active, file.cache(), hash, firstPacket) && admitted.get() == 1,
-                "First packet must be admitted synchronously");
-        helper.assertTrue(!speaker.beginTransfer(active + 1, file.cache(), hash, firstPacket)
-                && !speaker.beginTransfer(active, file.cache(), "wrong", firstPacket)
-                && !speaker.beginTransfer(active, file.metadata(), hash, firstPacket), "Mismatched transfer accepted");
-        String initialMetadata = Files.readString(file.metadata());
-        try (var replacement = createAudioFixture(owner, "replacement", 60)) {
-            String next = Files.readString(replacement.metadata()).replace("\"id\":\"replacement\"", "\"id\":\"speaker_revocation\"");
-            Files.writeString(file.metadata(), next);
-            helper.assertTrue(speaker.deliver(active, session -> {
-                helper.assertTrue(session.equals(original.get()) && session.path().equals(file.cache())
-                        && session.durationTicks() == 20 && session.content().equals(file.ref()),
-                        "Resync changed pinned playback metadata");
-            }), "Replacement removed an otherwise authorized interval");
-            Files.writeString(file.metadata(), initialMetadata);
-            access.configure(folder, 1, 0, false, false);
-            helper.assertTrue(!speaker.beginTransfer(active, file.cache(), hash, firstPacket) && admitted.get() == 1,
-                    "Revoked queued transfer started");
+        Path worldRoot = helper.getLevel().getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
+        Path config = worldRoot.resolve("serverconfig").resolve(io.github.liquidcatmofu.abs.config.WorldOwnershipConfig.FILE_NAME);
+        byte[] previousConfig = Files.exists(config) ? Files.readAllBytes(config) : null;
+        Files.createDirectories(config.getParent());
+        Files.writeString(config, "[editing]\nallow_edit_others = false\n");
+        io.github.liquidcatmofu.abs.config.WorldOwnershipConfig.load(worldRoot);
+        try {
+            BlockPos pos = new BlockPos(1, 1, 1);
+            helper.setBlock(pos, ABSBlocks.SPEAKER.get());
+            var speaker = (SpeakerBlockEntity) helper.getBlockEntity(pos);
+            UUID owner = UUID.randomUUID();
+            UUID other = UUID.randomUUID();
+            speaker.initializePersonalOwnership(owner);
+            var ownerActor = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
+                    new com.mojang.authlib.GameProfile(owner, "ABSOwner"));
+            var otherActor = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
+                    new com.mojang.authlib.GameProfile(other, "ABSOther"));
+            var file = createAudioFixture(owner, "speaker_revocation", 20);
+            helper.assertTrue(BlockSettings.speaker(ownerActor, speaker, file.ref(), name -> {
+                speaker.setAudioFile(file.ref());
+                speaker.setAudioDisplayName(name);
+            }), "Owner configuration rejected");
+            helper.setBlock(pos.below(), net.minecraft.world.level.block.Blocks.REDSTONE_BLOCK);
+            speaker.syncRedstoneState(helper.getLevel(), true);
+            helper.assertTrue(speaker.isPlaying(), "Shared track did not start");
+            long active = speaker.playbackId();
+            var original = new AtomicReference<SpeakerPlaybackSession>();
+            helper.assertTrue(speaker.deliver(active, original::set), "Initial synchronization rejected");
+            String initialMetadata = Files.readString(file.metadata());
+            try (var replacement = createAudioFixture(owner, "replacement", 60)) {
+                String next = Files.readString(replacement.metadata())
+                        .replace("\"id\":\"replacement\"", "\"id\":\"speaker_revocation\"");
+                Files.writeString(file.metadata(), next);
+                helper.assertTrue(speaker.deliver(active, session -> {
+                    helper.assertTrue(session.equals(original.get()) && session.path().equals(file.cache())
+                            && session.durationTicks() == 20 && session.content().equals(file.ref()),
+                            "Resync changed pinned playback metadata");
+                }), "Replacement removed an otherwise authorized interval");
+                Files.writeString(file.metadata(), initialMetadata);
+            }
             var before = speaker.saveWithoutMetadata();
-            var toml = io.github.liquidcatmofu.abs.config.SpeakerTomlConfig.pathFor(helper.getLevel(), speaker.getBlockPos());
+            var toml = io.github.liquidcatmofu.abs.config.SpeakerTomlConfig.pathFor(helper.getLevel(),
+                    speaker.getBlockPos());
             io.github.liquidcatmofu.abs.config.SpeakerTomlConfig.save(helper.getLevel(), speaker);
-            byte[] previous = Files.readAllBytes(toml);
-            helper.assertTrue(!BlockSettings.speaker(actor, speaker, file.ref(), name -> {
+            byte[] previousToml = Files.readAllBytes(toml);
+            helper.assertTrue(!BlockSettings.speaker(otherActor, speaker, file.ref(), name -> {
                 speaker.setAudioFile("changed");
                 io.github.liquidcatmofu.abs.config.SpeakerTomlConfig.save(helper.getLevel(), speaker);
-            }), "Revoked save accepted");
+            }), "Non-owner save was accepted with allow_edit_others=false");
             helper.assertTrue(before.equals(speaker.saveWithoutMetadata()), "Rejected save mutated NBT");
-            helper.assertTrue(java.util.Arrays.equals(previous, Files.readAllBytes(toml)), "Rejected save mutated TOML");
-            helper.assertTrue(!speaker.deliver(active, session -> helper.fail("Revoked resync")),
-                    "Revoked session was offered to a new listener");
-            speaker.startPlaying(helper.getLevel());
-            helper.assertTrue(speaker.playbackId() == active, "Revocation interrupted or retriggered active interval");
-        }
-        helper.runAfterDelay(24, () -> {
-            helper.assertTrue(!speaker.isPlaying(), "Unauthorized level loop");
-            try { file.close(); } catch (Exception failure) { helper.fail(failure.toString()); }
+            helper.assertTrue(java.util.Arrays.equals(previousToml, Files.readAllBytes(toml)),
+                    "Rejected save mutated TOML");
+            helper.assertTrue(speaker.deliver(active, session -> {}),
+                    "Rejected edit invalidated the active interval");
+            helper.assertTrue(speaker.playbackId() == active,
+                    "Rejected edit replaced the active interval");
+            speaker.stopPlaying(helper.getLevel());
+            file.close();
             passed(helper, "deniedSaveAndRevokedSpeakerDoNotReplaceActiveInterval");
-        });
+        } finally {
+            if (previousConfig == null) Files.deleteIfExists(config);
+            else Files.write(config, previousConfig);
+            io.github.liquidcatmofu.abs.config.WorldOwnershipConfig.load(worldRoot);
+        }
     }
 
     @GameTest(template = "empty", timeoutTicks = 80)
     public static void controllerChecksPublicSpeakerAndRechecksSequence(GameTestHelper helper) throws Exception {
-        BlockPos pos = new BlockPos(1, 1, 1);
-        helper.setBlock(pos, ABSBlocks.AUDIO_CONTROLLER.get());
-        helper.setBlock(pos.east(), ABSBlocks.SPEAKER.get());
-        var controller = (AudioControllerBlockEntity) helper.getBlockEntity(pos);
-        var speaker = (SpeakerBlockEntity) helper.getBlockEntity(pos.east());
-        UUID owner = UUID.randomUUID();
-        UUID author = UUID.randomUUID();
-        controller.initializePersonalOwnership(owner);
-        speaker.initializeOwnership(WorldObjectOwner.publicOwnership());
-        var file = createAudioFixture(owner, "sequence_revocation", 12);
-        var sequenceFile = createAudioFixture(author, "sequence_folder", 12);
-        String folder = file.metadata().getParent().getParent().getFileName().toString();
-        String sequenceFolder = sequenceFile.metadata().getParent().getParent().getFileName().toString();
-        SequenceStep step = new SequenceStep();
-        step.audioRef = file.ref();
-        var show = LibrarySequence.create(sequenceFolder, "Show", List.of(step, step), author);
-        var access = new LibraryAccess(author, () -> false);
-        access.configure(sequenceFolder, 0, 8, false, false);
-        controller.applyLoadedConfig("check", List.of(new BlockPos(1, 0, 0)),
-                Map.of(15, List.of(LibraryRef.of(sequenceFolder, "sequence", show.id))),
-                RedstoneMode.PULSE, ControllerRetriggerMode.RESTART);
-        var player = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
-                new com.mojang.authlib.GameProfile(owner, "ABSQueue"));
-        var before = controller.saveWithoutMetadata();
-        helper.assertTrue(!BlockSettings.controller(player, controller, controller.getTargetSpeakerOffsets(),
-                controller.getRedstoneQueues(), () -> helper.fail("Denied controller commit ran")),
-                "A saved link bypassed the target speaker READ check");
-        helper.assertTrue(before.equals(controller.saveWithoutMetadata()), "Denied controller save changed NBT");
-        controller.triggerSignal(helper.getLevel(), 15);
-        helper.assertTrue(!speaker.isPlaying(), "Controller lent its private access to a Public speaker");
-        new LibraryAccess(owner, () -> false).configure(folder, 0, 8, false, false);
-        helper.assertTrue(BlockSettings.controller(player, controller, controller.getTargetSpeakerOffsets(),
-                controller.getRedstoneQueues(), () -> {}), "Valid controller save was denied");
-        controller.triggerSignal(helper.getLevel(), 15);
-        long interval = speaker.playbackId();
-        helper.assertTrue(interval != 0, "Public speaker could not use shared track");
-        access.configure(sequenceFolder, 1, 0, false, false);
-        helper.assertTrue(!speaker.deliver(interval, ignored -> helper.fail("Revoked sequence resync")),
-                "Sequence origin lost on delivery");
-        helper.assertTrue(speaker.playbackId() == interval, "Active sequence interval stopped early");
-        helper.runAfterDelay(16, () -> {
-            helper.assertTrue(!speaker.isPlaying(), "Second step started after loss of Sequence READ");
-            try { file.close(); sequenceFile.close(); } catch (Exception failure) { helper.fail(failure.toString()); }
-            passed(helper, "controllerChecksPublicSpeakerAndRechecksSequence");
-        });
+        Path worldRoot = helper.getLevel().getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
+        Path config = worldRoot.resolve("serverconfig").resolve(io.github.liquidcatmofu.abs.config.WorldOwnershipConfig.FILE_NAME);
+        byte[] previousConfig = Files.exists(config) ? Files.readAllBytes(config) : null;
+        Files.createDirectories(config.getParent());
+        Files.writeString(config, "[editing]\nallow_edit_others = true\n");
+        io.github.liquidcatmofu.abs.config.WorldOwnershipConfig.load(worldRoot);
+        try {
+            BlockPos pos = new BlockPos(1, 1, 1);
+            helper.setBlock(pos, ABSBlocks.AUDIO_CONTROLLER.get());
+            helper.setBlock(pos.east(), ABSBlocks.SPEAKER.get());
+            var controller = (AudioControllerBlockEntity) helper.getBlockEntity(pos);
+            var speaker = (SpeakerBlockEntity) helper.getBlockEntity(pos.east());
+            UUID owner = UUID.randomUUID();
+            UUID author = UUID.randomUUID();
+            controller.initializePersonalOwnership(owner);
+            speaker.initializeOwnership(WorldObjectOwner.publicOwnership());
+            var file = createAudioFixture(owner, "sequence_revocation", 12);
+            var sequenceFile = createAudioFixture(author, "sequence_folder", 12);
+            String sequenceFolder = sequenceFile.metadata().getParent().getParent().getFileName().toString();
+            SequenceStep step = new SequenceStep();
+            step.audioRef = file.ref();
+            var show = LibrarySequence.create(sequenceFolder, "Show", List.of(step, step), author);
+            controller.applyLoadedConfig("check", List.of(new BlockPos(1, 0, 0)),
+                    Map.of(15, List.of(LibraryRef.of(sequenceFolder, "sequence", show.id))),
+                    RedstoneMode.PULSE, ControllerRetriggerMode.RESTART);
+            var player = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
+                    new com.mojang.authlib.GameProfile(owner, "ABSQueue"));
+            helper.assertTrue(BlockSettings.controller(player, controller, controller.getTargetSpeakerOffsets(),
+                    controller.getRedstoneQueues(), () -> {}), "Standard collaborative controller save was denied");
+            controller.triggerSignal(helper.getLevel(), 15);
+            long interval = speaker.playbackId();
+            helper.assertTrue(interval != 0, "Public speaker could not use shared track");
+            helper.assertTrue(speaker.deliver(interval, ignored -> {}), "Active interval delivery was denied");
+
+            Files.writeString(config, "[editing]\nallow_edit_others = false\n");
+            io.github.liquidcatmofu.abs.config.WorldOwnershipConfig.load(worldRoot);
+            var before = controller.saveWithoutMetadata();
+            var otherPlayer = net.minecraftforge.common.util.FakePlayerFactory.get(helper.getLevel(),
+                    new com.mojang.authlib.GameProfile(author, "ABSAuthor"));
+            helper.assertTrue(!BlockSettings.controller(otherPlayer, controller,
+                    controller.getTargetSpeakerOffsets(), controller.getRedstoneQueues(),
+                    () -> helper.fail("Denied controller commit ran")),
+                    "Non-owner controller save was accepted with allow_edit_others=false");
+            helper.assertTrue(before.equals(controller.saveWithoutMetadata()),
+                    "Denied controller save changed NBT");
+            helper.assertTrue(speaker.deliver(interval, ignored -> {}),
+                    "Denied edit invalidated the active sequence interval");
+            helper.runAfterDelay(40, () -> {
+                helper.assertTrue(!speaker.isPlaying(), "Second step did not complete the active sequence");
+                try {
+                    file.close();
+                    sequenceFile.close();
+                } catch (Exception failure) {
+                    helper.fail(failure.toString());
+                }
+                passed(helper, "controllerChecksPublicSpeakerAndRechecksSequence");
+            });
+        } finally {
+            if (previousConfig == null) Files.deleteIfExists(config);
+            else Files.write(config, previousConfig);
+            io.github.liquidcatmofu.abs.config.WorldOwnershipConfig.load(worldRoot);
+        }
     }
 
     private static void passed(GameTestHelper helper, String name) {

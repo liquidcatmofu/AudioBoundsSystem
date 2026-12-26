@@ -67,3 +67,7 @@ ManagementState.class → ABSLibrary.class の順で直列化する。既存の�
 D3 の管理保存、D3 記録を含む以降の管理保存、v1 更新、フォルダー反映は原子的置換を必須とする。未対応なら通常置換へ移らない。他用途の AtomicFiles 契約は維持する。対象は単一サーバーのプロセス停止後の復旧。ファイルの force と原子的置換だけでは電源断時のディレクトリ永続性、媒体破損や外部編集からの復元は保証しない。
 
 検証範囲は [試験記録](testing.md) に記載する。
+
+## 2026-12-23 optional-detail addendum
+
+D3 folder records and `ManagementState` v2 remain unchanged. Standard ABS mode uses `StandardLibraryPolicy` and keeps READ/viewing usable for authenticated players while applying `[editing] allow_edit_others` to WRITE/CONFIGURE-style editing; folder ACL management and change/transfer endpoints require the optional `abs_permissions` addon. Existing `ownerUuid`, `organizationId`, `permissionBits` and history are not migrated or rewritten. See [authorization-addon.md](authorization-addon.md).

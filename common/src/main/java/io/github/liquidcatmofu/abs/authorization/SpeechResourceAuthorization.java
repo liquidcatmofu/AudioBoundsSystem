@@ -1,11 +1,8 @@
 package io.github.liquidcatmofu.abs.authorization;
 
-import io.github.liquidcatmofu.authorization.api.AuthorizationContent;
-import io.github.liquidcatmofu.authorization.api.ScopeKey;
-import io.github.liquidcatmofu.authorization.api.PermissionId;
-
 import java.time.Instant;
 import java.text.Normalizer;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -110,24 +107,62 @@ public final class SpeechResourceAuthorization {
         }
     }
 
-    public static SpeechAuthorizationDecision decision(ManagementStateContent content, SpeechActorRef actor,
-                                                       boolean operator, AuthorizationScope scope,
-                                                       SpeechPermission permission, Instant now) {
-        if (content == null || actor == null || scope == null || permission == null || now == null) {
-            return SpeechAuthorizationDecision.deny("AUTHORIZATION_CONTEXT_REQUIRED", "Authorization context is required");
+    public static SpeechAuthorizationDecision decision(ManagementStateSnapshot snapshot,
+                                                       SpeechActorRef actor, boolean operator,
+                                                       AuthorizationScope scope,
+                                                       SpeechPermission permission,
+                                                       SpeechResourceDescriptor resource, Instant now) {
+        if (snapshot == null || actor == null || scope == null || permission == null || now == null) {
+            return SpeechAuthorizationDecision.deny(
+                    "AUTHORIZATION_CONTEXT_REQUIRED", "Authorization context is required");
         }
-        return AuthorizationComposition.evaluate(AuthorizationMappings.content(content), actor, operator,
-                AuthorizationMappings.scope(scope), AuthorizationMappings.permission(permission), now);
+        return SpeechAuthorizationServiceRegistry.evaluate(snapshot,
+                new SpeechAuthorizationRequest(actor, operator, scope, permission, now, resource));
     }
 
-    public static SpeechAuthorizationDecision decision(ManagementStateContent content, SpeechActorRef actor,
-                                                       boolean operator, SpeechScope scope,
+    public static SpeechAuthorizationDecision decision(ManagementStateSnapshot snapshot,
+                                                       SpeechActorRef actor, boolean operator,
+                                                       SpeechScope scope, SpeechPermission permission,
+                                                       SpeechResourceDescriptor resource, Instant now) {
+        return decision(snapshot, actor, operator, speechScope(scope), permission, resource, now);
+    }
+
+    /** Compatibility overload without a concrete resource descriptor. */
+    public static SpeechAuthorizationDecision decision(ManagementStateContent content,
+                                                       SpeechActorRef actor, boolean operator,
+                                                       AuthorizationScope scope,
                                                        SpeechPermission permission, Instant now) {
+        if (content == null || actor == null || scope == null || permission == null || now == null) {
+            return SpeechAuthorizationDecision.deny(
+                    "AUTHORIZATION_CONTEXT_REQUIRED", "Authorization context is required");
+        }
+        ManagementStateSnapshot snapshot = new ManagementStateSnapshot(
+                ManagementStateSnapshot.CURRENT_SCHEMA_VERSION, 0, Instant.EPOCH, content,
+                List.of(), List.of());
+        return decision(snapshot, actor, operator, scope, permission,
+                SpeechResourceDescriptor.scopeOnly("content"), now);
+    }
+
+    public static SpeechAuthorizationDecision decision(ManagementStateContent content,
+                                                       SpeechActorRef actor, boolean operator,
+                                                       SpeechScope scope, SpeechPermission permission,
+                                                       Instant now) {
         return decision(content, actor, operator, speechScope(scope), permission, now);
     }
 
-    public static void requirePermission(ManagementStateContent content, SpeechActorRef actor, boolean operator,
-                                         SpeechScope scope, SpeechPermission permission, Instant now) {
+    public static void requirePermission(ManagementStateSnapshot snapshot, SpeechActorRef actor,
+                                         boolean operator, SpeechScope scope, SpeechPermission permission,
+                                         SpeechResourceDescriptor resource, Instant now) {
+        SpeechAuthorizationDecision decision = decision(snapshot, actor, operator, scope, permission,
+                resource, now);
+        if (!decision.allowed()) {
+            throw new SecurityException(decision.code() + ": " + decision.message());
+        }
+    }
+
+    public static void requirePermission(ManagementStateContent content, SpeechActorRef actor,
+                                         boolean operator, SpeechScope scope, SpeechPermission permission,
+                                         Instant now) {
         SpeechAuthorizationDecision decision = decision(content, actor, operator, scope, permission, now);
         if (!decision.allowed()) throw new SecurityException(decision.code() + ": " + decision.message());
     }

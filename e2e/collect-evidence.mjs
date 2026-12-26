@@ -29,7 +29,7 @@ for(const kind of ['mctest','distribution']) {
     const source=join(dir,entry.name,name);try{const size=(await stat(source)).size;if(bytes+size>512*1024*1024){skipped.push({rel:relative(stateRoot,source),size});continue;}const target=join(out,'cache',kind,entry.name,name);await mkdir(join(target,'..'),{recursive:true});await copyFile(source,target);copied++;bytes+=size;}catch(e){if(e.code!=='ENOENT')throw e;}
   }
 }
-for(const module of ['authorization-api','authorization-core','common','tts-addon','forge','fabric','tts-addon-forge','tts-addon-fabric']) {
+for(const module of ['authorization-api','authorization-core','common','tts-addon','forge','fabric','tts-addon-forge','tts-addon-fabric','permissions-addon','permissions-addon-forge','permissions-addon-fabric']) {
   const dir=join(root,module,'build/test-results/test');let entries=[];try{entries=await readdir(dir,{withFileTypes:true});}catch(e){if(e.code!=='ENOENT')throw e;}
   for(const entry of entries.filter(x=>x.isFile()&&x.name.startsWith('TEST-')&&x.name.endsWith('.xml'))) {
     const source=join(dir,entry.name),size=(await stat(source)).size;

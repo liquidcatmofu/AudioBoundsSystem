@@ -3,7 +3,8 @@ import groovy.json.JsonOutput
 gradle.projectsEvaluated {
     def root = gradle.rootProject
     root.tasks.register('exportDistributionArtifacts') {
-        def names = ['fabric', 'forge', 'tts-addon-fabric', 'tts-addon-forge']
+        def names = ['fabric', 'forge', 'tts-addon-fabric', 'tts-addon-forge',
+                     'permissions-addon-fabric', 'permissions-addon-forge']
         dependsOn names.collect { root.project(":$it").tasks.named('remapJar') }
         doLast {
             def files = names.collectEntries { name ->

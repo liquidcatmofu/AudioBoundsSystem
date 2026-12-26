@@ -15,6 +15,8 @@ public record FolderAccess(Kind kind, int permissions) {
 
         private final int mask;
         Permission(int mask) { this.mask = mask; }
+
+        public int mask() { return mask; }
     }
 
     private static final int ALL = 7;

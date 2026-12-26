@@ -29,7 +29,7 @@ async function init() {
   me = await meRes.json();
   document.getElementById('player-name').textContent = me.name + (me.isOp ? ' (OP)' : '');
   document.getElementById('btn-speech-admin').hidden = false;
-  document.getElementById('btn-org-admin').hidden = false;
+  document.getElementById('btn-org-admin').hidden = !me.organizationManagement;
   if (me.isOp) {
     document.getElementById('btn-speakers').hidden = false;
   }
@@ -51,7 +51,7 @@ async function reload(initial = false) {
     document.getElementById('change-folder').value = currentId ?? '';
     document.getElementById('change-recovery').hidden = !me.isOp;
   }
-  document.getElementById('library-changes').hidden = false;
+  document.getElementById('library-changes').hidden = !me.libraryAcl;
   render();
 }
 
@@ -529,7 +529,7 @@ function selectedPermissions(group) {
 
 function renderPermissions(folder) {
   const card = document.getElementById('permission-card');
-  card.hidden = !permitted(folder, 'CONFIGURE');
+  card.hidden = !me.libraryAcl || !permitted(folder, 'CONFIGURE');
   if (card.hidden) return;
   const fields = document.getElementById('permission-fields');
   fields.replaceChildren();

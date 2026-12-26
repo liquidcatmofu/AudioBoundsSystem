@@ -11,7 +11,7 @@ import java.util.Locale;
 public final class WorldOwnershipConfig {
     public static final String FILE_NAME = "abs-authorization.toml";
     private static final long MAX_CONFIG_BYTES = 64L * 1024L;
-    private static final Values DEFAULTS = new Values(false, DefaultPlacementOwner.PERSONAL);
+    private static final Values DEFAULTS = new Values(false, DefaultPlacementOwner.PERSONAL, true);
 
     private static volatile Values current = DEFAULTS;
 
@@ -37,14 +37,20 @@ public final class WorldOwnershipConfig {
                 DefaultPlacementOwner defaultOwner = readDefaultOwner(config,
                         "ownership.default_placement_owner",
                         DEFAULTS.defaultPlacementOwner());
+                boolean allowEditOthers = readBoolean(config,
+                        "editing.allow_edit_others",
+                        DEFAULTS.allowEditOthers());
                 config.set("ownership.public_requires_op", publicRequiresOp);
                 config.setComment("ownership.public_requires_op",
                         "When true, only Minecraft operators may place or operate Public world objects.");
                 config.set("ownership.default_placement_owner", defaultOwner.name());
                 config.setComment("ownership.default_placement_owner",
                         "Owner used before a player selects a scope: PERSONAL or PUBLIC.");
+                config.set("editing.allow_edit_others", allowEditOthers);
+                config.setComment("editing.allow_edit_others",
+                        "ABS standard-mode setting: when true, authenticated players may edit each other's resources and objects. Has no effect when the ABS Permissions addon is active.");
                 config.save();
-                current = new Values(publicRequiresOp, defaultOwner);
+                current = new Values(publicRequiresOp, defaultOwner, allowEditOthers);
             }
             if (current.publicOwnershipRequiresOperator()
                     && current.defaultPlacementOwner() == DefaultPlacementOwner.PUBLIC) {
@@ -52,8 +58,9 @@ public final class WorldOwnershipConfig {
                         "ABS: Public is the default placement owner but Public placement requires OP; non-OP players will default to Personal");
             }
             AudioBoundsSystem.LOGGER.info(
-                    "ABS: ownership config loaded (publicRequiresOp={}, defaultOwner={})",
-                    current.publicOwnershipRequiresOperator(), current.defaultPlacementOwner());
+                    "ABS: ownership config loaded (publicRequiresOp={}, defaultOwner={}, allowEditOthers={})",
+                    current.publicOwnershipRequiresOperator(), current.defaultPlacementOwner(),
+                    current.allowEditOthers());
         } catch (IOException | RuntimeException exception) {
             current = DEFAULTS;
             AudioBoundsSystem.LOGGER.error(
@@ -72,6 +79,11 @@ public final class WorldOwnershipConfig {
 
     public static DefaultPlacementOwner defaultPlacementOwner() {
         return current.defaultPlacementOwner();
+    }
+
+    /** ABS standard-mode editing policy. The Permissions addon never uses this setting. */
+    public static boolean allowEditOthers() {
+        return current.allowEditOthers();
     }
 
     public static DefaultPlacementOwner effectiveDefaultPlacementOwner(boolean operator) {
@@ -106,6 +118,7 @@ public final class WorldOwnershipConfig {
 
     private record Values(
             boolean publicOwnershipRequiresOperator,
-            DefaultPlacementOwner defaultPlacementOwner
+            DefaultPlacementOwner defaultPlacementOwner,
+            boolean allowEditOthers
     ) {}
 }

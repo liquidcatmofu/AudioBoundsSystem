@@ -2,6 +2,7 @@ package io.github.liquidcatmofu.abs.authorization;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
@@ -50,14 +51,17 @@ public final class ManagementStateStore {
     private ManagementStateSnapshot current;
     private boolean uncertain;
     private String savedHash;
+    private JsonObject template;
 
     private ManagementStateStore(Path snapshotPath, Path previousPath, Clock clock,
-                                 ManagementStateSnapshot current, String savedHash) {
+                                 ManagementStateSnapshot current, String savedHash,
+                                 JsonObject template) {
         this.snapshotPath = snapshotPath;
         this.previousPath = previousPath;
         this.clock = clock;
         this.current = current;
         this.savedHash = savedHash;
+        this.template = template;
     }
 
     public static ManagementStateStore open(Path worldRoot) throws IOException {
@@ -74,6 +78,7 @@ public final class ManagementStateStore {
             throw new IOException("Linked management state");
         ManagementStateSnapshot current;
         String savedHash = null;
+        JsonObject template = null;
         if (Files.notExists(snapshotPath)) {
             if (!Files.notExists(previousPath) || !Files.notExists(directory.resolve("management-state.initialized"))
                     || !Files.notExists(worldRoot.resolve("abs_pre_v2")))
@@ -83,9 +88,10 @@ public final class ManagementStateStore {
             String json = Files.readString(snapshotPath, StandardCharsets.UTF_8);
             current = decode(json);
             savedHash = AudioContent.sha256(json.getBytes(StandardCharsets.UTF_8));
+            template = JsonParser.parseString(json).getAsJsonObject();
             if (current.schemaVersion() == 1) ManagementBackup.capture(worldRoot);
         }
-        return new ManagementStateStore(snapshotPath, previousPath, clock, current, savedHash);
+        return new ManagementStateStore(snapshotPath, previousPath, clock, current, savedHash, template);
     }
 
     /** Backup was taken by open() while the world was offline. Do not repeat it on every idle startup. */
@@ -155,7 +161,10 @@ public final class ManagementStateStore {
     }
 
     private void persist(ManagementStateSnapshot proposed, boolean strict) throws IOException {
-        byte[] encoded = encode(proposed).getBytes(StandardCharsets.UTF_8);
+        JsonObject encodedTree = JsonParser.parseString(encode(proposed)).getAsJsonObject();
+        JsonObject mergedTree = template == null ? encodedTree
+                : JsonPreservation.merge(encodedTree, template);
+        byte[] encoded = GSON.toJson(mergedTree).getBytes(StandardCharsets.UTF_8);
         byte[] old = null;
         try {
             if (savedHash != null) {
@@ -191,6 +200,7 @@ public final class ManagementStateStore {
         }
         savedHash = AudioContent.sha256(encoded);
         current = proposed;
+        template = mergedTree;
     }
 
     private static void write(Path path, byte[] bytes, boolean strict) throws IOException {

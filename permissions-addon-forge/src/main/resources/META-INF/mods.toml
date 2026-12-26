@@ -1,0 +1,39 @@
+modLoader = "javafml"
+loaderVersion = "[47,)"
+license = "MIT"
+
+[[mods]]
+modId = "abs_permissions"
+version = "${version}"
+displayName = "ABS Permissions Addon"
+description = '''
+Optional organization, role, grant, Library ACL and review workflow authorization for AudioBoundsSystem
+'''
+
+[[dependencies.abs_permissions]]
+modId = "forge"
+mandatory = true
+versionRange = "[47,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.abs_permissions]]
+modId = "minecraft"
+mandatory = true
+versionRange = "[1.20.1,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.abs_permissions]]
+modId = "architectury"
+mandatory = true
+versionRange = "[9.2.14,)"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.abs_permissions]]
+modId = "abs"
+mandatory = true
+versionRange = "*"
+ordering = "AFTER"
+side = "BOTH"

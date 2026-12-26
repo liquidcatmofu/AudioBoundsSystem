@@ -39,7 +39,10 @@ public final class BlockLibrary {
         String[] parts = ref.substring(LibraryRef.PREFIX.length()).split("/", -1);
         if (parts.length != 3 || !ABSLibrary.isSafeId(parts[2])) throw new LibraryAccess.Denied();
         var folder = configuring ? view.require(parts[0], READ).folder() : view.checked(parts[0]);
-        if (!FolderAccess.execution(folder, owner, view.directory()).allows(READ)) throw new LibraryAccess.Denied();
+        if (!io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry
+                .libraryPolicy().execution(folder, owner, view.directory()).allows(READ)) {
+            throw new LibraryAccess.Denied();
+        }
         return parts;
     }
 

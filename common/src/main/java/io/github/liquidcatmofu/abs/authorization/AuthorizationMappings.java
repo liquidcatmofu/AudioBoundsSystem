@@ -4,9 +4,9 @@ import io.github.liquidcatmofu.authorization.api.*;
 import java.util.*;
 import java.util.stream.Collectors;
 /** Explicit, lossless ABS compatibility conversions. JSON and commands keep their existing enum spelling. */
-final class AuthorizationMappings {
+public final class AuthorizationMappings {
     private AuthorizationMappings() {}
-    static PermissionId permission(SpeechPermission value) {
+    public static PermissionId permission(SpeechPermission value) {
         if (value == null) return null;
         return switch (value) {
             case SPEECH_VIEW -> new PermissionId("abs", "speech.view");
@@ -28,11 +28,11 @@ final class AuthorizationMappings {
             case ORGANIZATION_MANAGE -> new PermissionId("abs", "organization.manage");
         };
     }
-    static SpeechPermission permission(PermissionId value) {
+    public static SpeechPermission permission(PermissionId value) {
         return Arrays.stream(SpeechPermission.values()).filter(p -> permission(p).equals(value)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("permission is not persistable by ABS"));
     }
-    static ScopeKey scope(AuthorizationScope value) {
+    public static ScopeKey scope(AuthorizationScope value) {
         if (value instanceof SpeechAuthorizationScope s) return new ScopeKey("abs:speech",
                 Map.of("kind", s.scope().kind().name()), s.scope().organizationId());
         if (value instanceof OrganizationAuthorizationScope s) return new ScopeKey("abs:organization", Map.of(), Optional.of(s.organizationId()));
@@ -45,7 +45,7 @@ final class AuthorizationMappings {
         if (value == GlobalAuthorizationScope.INSTANCE) return new ScopeKey("abs:global", Map.of(), Optional.empty());
         throw new IllegalArgumentException("unsupported authorization scope");
     }
-    static AuthorizationScope scope(ScopeKey key) {
+    public static AuthorizationScope scope(ScopeKey key) {
         Map<String,String> fields = key.identity();
         AuthorizationScope value = switch (key.type()) {
             case "abs:speech" -> new SpeechAuthorizationScope(new SpeechScope(SpeechScope.Kind.valueOf(fields.get("kind")), key.organizationId()));
@@ -64,24 +64,24 @@ final class AuthorizationMappings {
     private static Optional<UUID> player(String value) {
         return value == null || value.isEmpty() ? Optional.empty() : Optional.of(UUID.fromString(value));
     }
-    static Membership membership(OrganizationMembership value) {
+    public static Membership membership(OrganizationMembership value) {
         return new Membership(value.organizationId(), value.playerId(), value.roles().stream().map(Enum::name).collect(Collectors.toUnmodifiableSet()));
     }
-    static OrganizationMembership membership(Membership value) {
+    public static OrganizationMembership membership(Membership value) {
         return new OrganizationMembership(value.organizationId(), value.playerId(), value.roles().stream().map(OrganizationRole::valueOf).collect(Collectors.toUnmodifiableSet()));
     }
-    static Grant grant(AuthorizationGrant value) {
+    public static Grant grant(AuthorizationGrant value) {
         return new Grant(value.grantId(), value.actor(), scope(value.scope()), value.permissions().stream().map(AuthorizationMappings::permission)
                 .collect(Collectors.toUnmodifiableSet()), value.createdAt(), value.expiresAt());
     }
-    static AuthorizationGrant grant(Grant value) {
+    public static AuthorizationGrant grant(Grant value) {
         return new AuthorizationGrant(value.grantId(), value.actor(), scope(value.scope()), value.permissions().stream().map(AuthorizationMappings::permission)
                 .collect(Collectors.toUnmodifiableSet()), value.createdAt(), value.expiresAt());
     }
-    static AuthorizationState state(ManagementStateSnapshot value) {
+    public static AuthorizationState state(ManagementStateSnapshot value) {
         return new AuthorizationState(value.revision(), content(value.content()));
     }
-    static AuthorizationContent content(ManagementStateContent value) {
+    public static AuthorizationContent content(ManagementStateContent value) {
         return new AuthorizationContent(value.organizations(), value.memberships().stream().map(AuthorizationMappings::membership).toList(),
                 value.grants().stream().map(AuthorizationMappings::grant).toList());
     }

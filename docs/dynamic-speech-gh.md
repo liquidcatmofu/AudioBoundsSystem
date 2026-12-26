@@ -145,3 +145,7 @@ SpeechRequest は voiceProfile と content.locale を持つ。SpeechRequestId �
 5. 再生側にはサーバーが確認できる要求主体と選択キーを渡す。Speaker のブロック操作権と所有主体の音声利用権を確認する。現在の startTrack と deliver は静的参照を前提とするため、Dynamic Speech 用の認可を分離し、SpeakerPlaybackSession、配信、停止と追跡を共有する。開始時の ID、ハッシュ、時間、字幕を固定し、停止でトークンと追跡を解除する。新規配信・途中参加・次元再同期は現在の主体と承認状態を再確認し、同じ世代に限り経過時間を使う。新しいループでは再解決する。聴取者に所属を要求しない。
 
 N のレビューでは、代替キーの版、短命ハンドル失効後の実行主体の再取得、単一字幕の既存パケットへの対応、再生中の音源を GC から保護する期間を確認する。管理状態や通信形式の変更はここでは決めない。
+
+## 2026-12-23 standard-mode registration and optional review addon
+
+Catalog/pronunciation validation, scope derivation, canonical IDs, revisions, `STALE` invalidation and atomic `ManagementState` persistence remain in ABS common. In standard mode (no `abs_permissions`), a valid player registration is saved and becomes usable (`Catalog AVAILABLE` / pronunciation `APPROVED`) without another player's approval; existing unapproved/rejected/invalid/STALE states are preserved and never auto-approved. Review submission/approval/rejection, legacy recovery and provenance workflow are provided by `permissions-addon` (`PermissionsReviewOperations`) and return `REVIEW_WORKFLOW_UNAVAILABLE` without it. New registrants and existing registrants recovered from append-only audit events are trusted server context, not display names. See [authorization-addon.md](authorization-addon.md).

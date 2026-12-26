@@ -59,3 +59,7 @@ Automated build verification must confirm that guide resources are packaged in t
 6. launch Fabric without GuideME and confirm there is no missing-mod failure.
 
 English content and illustrated 3D scenes are follow-up documentation work. They must preserve the stable page paths so existing cross-links and item indices remain valid.
+
+## 2026-12-23 — Standard mode / Permissions addon
+
+ABS単体では `serverconfig/abs-authorization.toml` の `[editing] allow_edit_others`（既定 true）で通常の共同編集を制御します。閲覧・試聴・再生は両設定で認証済みプレイヤーに許可され、新規登録・設置も許可されます。詳細な組織・ROLE・grant・Library ACL・所有権移転・Dynamic Speech 審査ワークフローは任意の `abs_permissions` アドオン導入時に有効になり、単体モードの設定でアドオンの拒否を上書きしません。アドオン未導入時の詳細操作は機能なしの診断になります。既存の組織・ACL・所有者・審査状態は保持されます。詳細は `docs/authorization-addon.md` を参照してください。

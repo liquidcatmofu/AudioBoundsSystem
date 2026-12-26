@@ -94,5 +94,27 @@ class WorldOwnershipConfigTest {
         String normalized = Files.readString(config);
         assertTrue(normalized.contains("public_requires_op = false"));
         assertTrue(normalized.contains("default_placement_owner = \"PERSONAL\""));
+        assertTrue(WorldOwnershipConfig.allowEditOthers());
+        assertTrue(normalized.contains("allow_edit_others = true"));
+    }
+
+    @Test
+    void editingAllowEditOthersDefaultsTrueAndLoadsFalse() throws IOException {
+        Path config = temporary.resolve("serverconfig")
+                .resolve(WorldOwnershipConfig.FILE_NAME);
+        Files.createDirectories(config.getParent());
+        WorldOwnershipConfig.load(temporary);
+        assertTrue(WorldOwnershipConfig.allowEditOthers());
+        assertTrue(Files.readString(config).contains("[editing]"));
+        assertTrue(Files.readString(config).contains("allow_edit_others = true"));
+
+        Files.writeString(config, "[editing]\nallow_edit_others = false\n");
+        WorldOwnershipConfig.load(temporary);
+        assertFalse(WorldOwnershipConfig.allowEditOthers());
+        String written = Files.readString(config);
+        assertTrue(written.contains("allow_edit_others = false"));
+        // Existing ownership values remain present and normalized.
+        assertTrue(written.contains("[ownership]"));
+        assertTrue(written.contains("public_requires_op = false"));
     }
 }

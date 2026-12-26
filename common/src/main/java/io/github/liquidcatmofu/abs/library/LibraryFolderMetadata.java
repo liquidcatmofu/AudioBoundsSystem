@@ -29,12 +29,17 @@ final class LibraryFolderMetadata {
     static LibraryFolder read(Path file, String expectedId) throws IOException {
         try (JsonReader in = new JsonReader(Files.newBufferedReader(file, StandardCharsets.UTF_8))) {
             Map<String, String> fields = new HashMap<>();
+            Set<String> seen = new java.util.HashSet<>();
             in.beginObject();
             while (in.hasNext()) {
                 String key = in.nextName();
                 if (key.equals("allowedPlayers")) throw new IOException("Unsupported legacy allowedPlayers");
-                if (!FIELDS.contains(key) || fields.containsKey(key)) {
-                    throw new IOException("Unknown or duplicate folder field: " + key);
+                if (!seen.add(key)) {
+                    throw new IOException("Duplicate folder field: " + key);
+                }
+                if (!FIELDS.contains(key)) {
+                    in.skipValue();
+                    continue;
                 }
                 boolean number = key.equals("schemaVersion") || key.equals("permissionBits") || key.equals("revision");
                 if (in.peek() == JsonToken.NULL && (key.equals("parentId") || key.equals("organizationId"))) {
@@ -69,7 +74,22 @@ final class LibraryFolderMetadata {
     }
 
     static void write(Path file, LibraryFolder folder) throws IOException {
-        AtomicFiles.writeString(file, encode(folder), StandardCharsets.UTF_8);
+        AtomicFiles.writeString(file, encodePreserving(file, folder), StandardCharsets.UTF_8);
+    }
+
+    /** Preserves unknown fields from an existing metadata file when rewriting known fields. */
+    static String encodePreserving(Path file, LibraryFolder folder) throws IOException {
+        String encoded = encode(folder);
+        if (file == null || Files.notExists(file)) return encoded;
+        com.google.gson.JsonObject target = com.google.gson.JsonParser.parseString(encoded).getAsJsonObject();
+        com.google.gson.JsonObject template = com.google.gson.JsonParser.parseString(
+                Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+        for (var entry : template.entrySet()) {
+            if (!FIELDS.contains(entry.getKey()) && !target.has(entry.getKey())) {
+                target.add(entry.getKey(), entry.getValue().deepCopy());
+            }
+        }
+        return JSON.toJson(target);
     }
 
     static String encode(LibraryFolder folder) {

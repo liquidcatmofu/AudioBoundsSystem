@@ -15,11 +15,15 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 
 public final class LibraryAudio {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Set<String> ENTRY_FIELDS = Set.of("id", "displayName", "originalName",
+            "srcFile", "cacheFile", "contentHash", "durationTicks", "playbackVerification",
+            "volumeDb", "trimStartMs", "trimEndMs", "uploadedBy", "uploadedAt");
 
     private LibraryAudio() {}
 
@@ -113,7 +117,9 @@ public final class LibraryAudio {
     public static AudioEntry rename(String folderId, String id, String name) throws IOException {
         AudioEntry entry = load(folderId, id).orElseThrow(LibraryAccess.Denied::new);
         entry.displayName = name;
-        AtomicFiles.writeString(audioDir(folderId).resolve(id + ".json"), GSON.toJson(entry), StandardCharsets.UTF_8);
+        Path meta = audioDir(folderId).resolve(id + ".json");
+        AtomicFiles.writeString(meta, LibraryJson.preserve(meta, GSON.toJson(entry), ENTRY_FIELDS),
+                StandardCharsets.UTF_8);
         return entry;
     }
 

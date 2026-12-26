@@ -6,7 +6,8 @@ dependencies {
 }
 
 tasks.named('shadowJar') {
-    def owner = project.name.startsWith('tts-addon-') ? 'abs.tts' : 'abs'
+    def owner = project.name.startsWith('tts-addon-') ? 'abs.tts'
+            : project.name.startsWith('permissions-addon-') ? 'abs_permissions' : 'abs'
     relocate 'com.electronwill.nightconfig', "io.github.liquidcatmofu.${owner}.internal.nightconfig"
     from(rootProject.file('licenses')) {
         include 'nightconfig-3.6.7-*', 'GPL-3.0.txt'

@@ -27,6 +27,7 @@ import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationScope;
 import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.authorization.SpeechResourceAuthorization;
 import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry;
 import io.github.liquidcatmofu.abs.authorization.SpeechScope;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -109,8 +110,7 @@ public final class OrganizationAdminApiHandler implements HttpHandler {
     }
 
     private static OrganizationManagement defaultManagement() {
-        return new OrganizationManagementService(
-                SpeechAuthorizationServiceRegistry.get().orElseGet(DefaultSpeechAuthorizationService::new));
+        return new OrganizationManagementService();
     }
 
     private static final class UnauthorizedException extends RuntimeException {}
@@ -131,6 +131,7 @@ public final class OrganizationAdminApiHandler implements HttpHandler {
         if (!WebAuthHelper.validateMutationHeader(exchange)) return;
         try {
             rejectUntrustedQuery(exchange);
+            SpeechAuthorizationServiceRegistry.requireFeature("organization");
             String method = exchange.getRequestMethod();
             String path = exchange.getRequestURI().getPath();
             if (path.equals(ROOT) && "GET".equals(method)) {
@@ -155,6 +156,8 @@ public final class OrganizationAdminApiHandler implements HttpHandler {
             WebAuthHelper.sendError(exchange, 404, "Not Found");
         } catch (RequestBodyReader.PayloadTooLargeException e) {
             WebAuthHelper.sendError(exchange, 413, "Request body too large");
+        } catch (io.github.liquidcatmofu.abs.authorization.AuthorizationFeatureUnavailableException e) {
+            WebAuthHelper.sendFeatureError(exchange, e);
         } catch (OrganizationManagementConflict e) {
             WebAuthHelper.sendError(exchange, 409, "Organization or membership changed");
         } catch (SecurityException e) {

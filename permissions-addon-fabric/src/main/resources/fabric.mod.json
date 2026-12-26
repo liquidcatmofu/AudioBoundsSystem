@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "abs_permissions",
+  "version": "${version}",
+  "name": "ABS Permissions Addon",
+  "description": "Optional organization, role, grant, Library ACL and review workflow authorization for AudioBoundsSystem",
+  "authors": [
+    "LiquidCatMofu"
+  ],
+  "contact": {},
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "io.github.liquidcatmofu.abs.permissions.fabric.PermissionsAddonFabric"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.3",
+    "minecraft": "~1.20.1",
+    "java": ">=17",
+    "architectury": ">=9.2.14",
+    "fabric-api": "*",
+    "abs": "*"
+  }
+}

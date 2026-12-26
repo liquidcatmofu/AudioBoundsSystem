@@ -93,6 +93,7 @@ public final class LibraryAccess {
 
     public LibraryFolder configure(String id, long revision, int bits, boolean confirmOthers,
                                    boolean confirmLoss) throws IOException {
+        SpeechAuthorizationServiceRegistry.requireFeature("library_acl");
         return locked(view -> {
             Ticket current = view.require(id, CONFIGURE);
             LibraryFolder f = current.folder();
@@ -206,7 +207,8 @@ public final class LibraryAccess {
         }
 
         private FolderAccess evaluate(LibraryFolder folder) {
-            return FolderAccess.evaluate(folder, player, operator, directory);
+            return SpeechAuthorizationServiceRegistry.libraryPolicy()
+                    .evaluate(folder, player, operator, directory);
         }
 
         LibraryFolder checked(String id) {

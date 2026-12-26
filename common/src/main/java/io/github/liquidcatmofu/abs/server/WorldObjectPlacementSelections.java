@@ -7,6 +7,7 @@ import io.github.liquidcatmofu.abs.authorization.SpeechAccessHandle;
 import io.github.liquidcatmofu.abs.authorization.SpeechActorRef;
 import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationDecision;
 import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationService;
+import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry;
 import io.github.liquidcatmofu.abs.authorization.SpeechPermission;
 import io.github.liquidcatmofu.abs.authorization.WorldObjectOwner;
 import io.github.liquidcatmofu.abs.authorization.SpeechAuthorizationServiceRegistry;
@@ -67,6 +68,9 @@ public final class WorldObjectPlacementSelections {
             ServerPlayer player, OrganizationId organizationId,
             boolean operator, Instant now, Duration lifetime) {
         requireStarted();
+        if (!operator && !SpeechAuthorizationServiceRegistry.detailedAuthorization()) {
+            SpeechAuthorizationServiceRegistry.requireFeature("organization");
+        }
         validateOrganizationSelection(player, organizationId, operator, now);
         return selectTimed(player, WorldObjectOwner.organization(organizationId), now, lifetime);
     }
@@ -91,6 +95,9 @@ public final class WorldObjectPlacementSelections {
     public static void selectSessionOrganization(
             ServerPlayer player, OrganizationId organizationId, boolean operator, Instant now) {
         requireStarted();
+        if (!operator && !SpeechAuthorizationServiceRegistry.detailedAuthorization()) {
+            SpeechAuthorizationServiceRegistry.requireFeature("organization");
+        }
         validateOrganizationSelection(player, organizationId, operator, now);
         selectSession(player, WorldObjectOwner.organization(organizationId));
     }
@@ -108,6 +115,9 @@ public final class WorldObjectPlacementSelections {
     public static Optional<WorldObjectOwner> ownerForPlacement(
             ServerPlayer player, boolean operator, Instant now) {
         requireStarted();
+        if (SpeechAuthorizationServiceRegistry.capabilities().failed()) {
+            return Optional.empty();
+        }
         Selection selection = selections.get(player.getUUID());
         if (selection == null) return Optional.of(defaultOwner(player, operator));
         if (selection.expiresAt().filter(expiresAt -> !now.isBefore(expiresAt)).isPresent()) {
@@ -127,9 +137,14 @@ public final class WorldObjectPlacementSelections {
             } catch (SecurityException exception) {
                 return Optional.empty();
             }
-        } else if (owner.kind() == WorldObjectOwner.Kind.PUBLIC
-                && WorldOwnershipConfig.publicOwnershipRequiresOperator() && !operator) {
-            return Optional.empty();
+        } else if (owner.kind() == WorldObjectOwner.Kind.PUBLIC) {
+            if (WorldOwnershipConfig.publicOwnershipRequiresOperator() && !operator) {
+                return Optional.empty();
+            }
+            if (!operator && !SpeechAuthorizationServiceRegistry.detailedAuthorization()
+                    && !WorldOwnershipConfig.allowEditOthers()) {
+                return Optional.empty();
+            }
         }
         return Optional.of(owner);
     }
@@ -148,12 +163,13 @@ public final class WorldObjectPlacementSelections {
                 "自分の所有物として設置", true, personal.equals(selected)));
 
         var content = SpeechAuthorizationServiceRegistry.management().directory().snapshot();
+        boolean detailed = SpeechAuthorizationServiceRegistry.detailedAuthorization();
         content.organizations().stream()
-                .filter(organization -> operator || content.memberships().stream().anyMatch(membership ->
+                .filter(organization -> operator || (detailed && (content.memberships().stream().anyMatch(membership ->
                         membership.playerId().equals(player.getUUID())
                                 && membership.organizationId().equals(organization.id()))
                         || organization.status() == OrganizationStatus.ACTIVE
-                        && canPlaceForOrganization(player, organization.id(), false, now))
+                        && canPlaceForOrganization(player, organization.id(), false, now))))
                 .sorted(Comparator.comparing(
                         organization -> organization.displayName().toLowerCase(Locale.ROOT)))
                 .limit(MAXIMUM_MANAGEMENT_CHOICES - 2L)
@@ -177,7 +193,9 @@ public final class WorldObjectPlacementSelections {
 
         WorldObjectOwner publicOwner = WorldObjectOwner.publicOwnership();
         boolean publicSelectable = operator
-                || !WorldOwnershipConfig.publicOwnershipRequiresOperator();
+                || (!WorldOwnershipConfig.publicOwnershipRequiresOperator()
+                && (SpeechAuthorizationServiceRegistry.detailedAuthorization()
+                || WorldOwnershipConfig.allowEditOthers()));
         choices.add(new PlacementChoice(publicOwner, "Public",
                 WorldOwnershipConfig.publicOwnershipRequiresOperator()
                         ? "サーバー共有（OPのみ）" : "サーバー共有",
@@ -307,7 +325,9 @@ public final class WorldObjectPlacementSelections {
 
     private static WorldObjectOwner defaultOwner(ServerPlayer player, boolean operator) {
         if (WorldOwnershipConfig.effectiveDefaultPlacementOwner(operator)
-                == WorldOwnershipConfig.DefaultPlacementOwner.PUBLIC) {
+                == WorldOwnershipConfig.DefaultPlacementOwner.PUBLIC
+                && (SpeechAuthorizationServiceRegistry.detailedAuthorization()
+                || operator || WorldOwnershipConfig.allowEditOthers())) {
             return WorldObjectOwner.publicOwnership();
         }
         return WorldObjectOwner.personal(player.getUUID());
@@ -316,6 +336,11 @@ public final class WorldObjectPlacementSelections {
     private static void requirePublicPlacement(boolean operator) {
         if (WorldOwnershipConfig.publicOwnershipRequiresOperator() && !operator) {
             throw new SecurityException("Public placement requires OP on this server");
+        }
+        if (!operator && !SpeechAuthorizationServiceRegistry.detailedAuthorization()
+                && !WorldOwnershipConfig.allowEditOthers()) {
+            throw new SecurityException(
+                    "PUBLIC_WORLD_OBJECT_OP_ONLY: Public world object placement requires the Permissions addon or allow_edit_others");
         }
     }
 

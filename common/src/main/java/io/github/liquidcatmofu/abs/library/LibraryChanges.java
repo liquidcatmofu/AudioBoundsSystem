@@ -8,6 +8,7 @@ import io.github.liquidcatmofu.abs.io.AtomicFiles;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -170,8 +171,10 @@ public final class LibraryChanges {
         String id = decision.before().id();
         LibraryFolder stored = ABSLibrary.readStored(id);
         if (stored.equals(decision.before())) {
-            AtomicFiles.replaceAtomically(ABSLibrary.getRoot().resolve(id).resolve("meta.json"),
-                    LibraryFolderMetadata.encode(decision.after()).getBytes(StandardCharsets.UTF_8));
+            Path metadata = ABSLibrary.getRoot().resolve(id).resolve("meta.json");
+            AtomicFiles.replaceAtomically(metadata,
+                    LibraryFolderMetadata.encodePreserving(metadata, decision.after())
+                            .getBytes(StandardCharsets.UTF_8));
         } else if (!stored.equals(decision.after())) {
             throw new IOException("Neither expected Library generation matches " + id);
         }

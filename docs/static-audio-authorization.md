@@ -163,3 +163,7 @@ Archive は一致する Organization の既存ビットを READ だけに制限�
 サーバーの ManagementState.transact で TOMBSTONED への遷移を検出した時だけ、D3 と同じ順序で両ロックを取る。反映待ちの変更前後、フォルダーの関連付け、親子の完全性、ディレクトリとメタデータを確認する。保留・不整合、探索失敗、旧形式、欠損、循環がある場合は拒否する。確認用の集合は処理中だけ保持する。未確定の起案だけでは関連付けは成立せず、D3 の確定時に ACTIVE と所属を再確認する。
 
 静的側の検査が通っても Dynamic Speech と未ロードのワールドオブジェクトの撤去確認が未完了のため、Tombstone を保存しない。新規の撤去 API は設けない。
+
+## Standard-mode and optional-addon operation (2026-12-23)
+
+The ACL table above is the detailed policy supplied by the optional `abs_permissions` addon (`DetailedLibraryPolicy`). Without that addon, the server selects `StandardLibraryPolicy` from the session: authenticated players can always view/preview/use all folders, own folders remain editable, and `serverconfig/abs-authorization.toml` `[editing] allow_edit_others = true` allows collaborative editing of all folders while `false` restricts other folders to READ. Existing folder owner UUID, organization link and ACL bits remain persisted unchanged; `LibraryAccess.configure` and owner-transfer/ACL management endpoints are unavailable in standard mode (HTTP 501/feature diagnostic) and hidden by `/api/me` capabilities. Unknown metadata fields are preserved when known folder/entry fields are rewritten. No schema or ownership migration was performed. See [ABS standard editing mode and ABS Permissions](authorization-addon.md).
